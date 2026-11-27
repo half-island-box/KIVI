@@ -12,6 +12,7 @@ import unittest
 
 import torch
 
+from kivi_sink.attention_stats import repeat_kv
 from kivi_sink.fake_quant import (
     apply_k_protection,
     apply_v_protection,
@@ -26,6 +27,7 @@ try:  # Triton is only installed on the GPU machines.
     from quant.new_pack import (
         quant_and_pack_kcache,
         quant_and_pack_vcache,
+        triton_quantize_and_pack_along_last_dim,
         unpack_and_dequant_kcache,
         unpack_and_dequant_vcache,
     )
@@ -33,6 +35,13 @@ try:  # Triton is only installed on the GPU machines.
     HAS_TRITON = True
 except Exception:  # pragma: no cover - depends on the host
     HAS_TRITON = False
+
+try:  # The fused GEMV extension needs a CUDA build of quant/.
+    from quant.matmul import cuda_bmm_fA_qB_outer
+
+    HAS_GEMV = torch.cuda.is_available()
+except Exception:  # pragma: no cover - depends on the host
+    HAS_GEMV = False
 
 
 def _reference_k(key, group_size, bits):
@@ -117,6 +126,45 @@ class FakeQuantReferenceTest(unittest.TestCase):
                 self.assertTrue(
                     torch.allclose(fake_quantize_v(value, 8, bits), expected)
                 )
+
+
+class FusedGemvConsistencyTest(unittest.TestCase):
+    @unittest.skipUnless(
+        HAS_TRITON and HAS_GEMV, "needs Triton + a CUDA build of quant/"
+    )
+    def test_attention_scores_match_fake_quant_matmul(self):
+        """The real fused QK^T kernel vs fake-quant cache + matmul."""
+        device = torch.device("cuda")
+        batch, query_heads, kv_heads, head_dim = 1, 4, 2, 128
+        key_len, query_len, group_size = 128, 8, 32
+        torch.manual_seed(0)
+        for bits in (2, 4):
+            with self.subTest(bits=bits):
+                query = torch.randn(
+                    batch, query_heads, query_len, head_dim,
+                    device=device, dtype=torch.float16,
+                )
+                key = torch.randn(
+                    batch, kv_heads, key_len, head_dim,
+                    device=device, dtype=torch.float16,
+                )
+                code, scale, mn = triton_quantize_and_pack_along_last_dim(
+                    key.transpose(2, 3).contiguous(), group_size, bits
+                )
+                fused = cuda_bmm_fA_qB_outer(
+                    group_size, query, code, scale, mn, bits
+                )
+                dequantized = fake_quantize_k(key, group_size, bits)
+                reference = torch.matmul(
+                    query.float(),
+                    repeat_kv(
+                        dequantized, query_heads // kv_heads
+                    ).transpose(2, 3).float(),
+                )
+                relative = (
+                    (fused.float() - reference).norm() / reference.norm()
+                )
+                self.assertLess(float(relative), 5e-2)
 
 
 class ProtectionTest(unittest.TestCase):

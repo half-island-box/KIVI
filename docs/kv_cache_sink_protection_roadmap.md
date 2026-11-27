@@ -704,7 +704,7 @@ tests/test_fake_quant.py
 验证命令：
 
 ```bash
-# CPU：静态检查 + 152 项单元测试（不需要 GPU/模型）
+# CPU：静态检查 + 153 项单元测试（不需要 GPU/模型）
 python -m compileall kivi_sink scripts tests
 python -m unittest discover -s tests -v
 
