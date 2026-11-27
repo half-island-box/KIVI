@@ -275,11 +275,15 @@ python -m kivi_sink.calibration \
     --save-token-scores results/sink/calibration/llama31_proxy.npz
 
 # Prefix-aware pass: treat the first K tokens as always-protected, report the
-# prefix mass c_l and the residual A_l (top-M computed after excluding 0..K-1)
-python -m kivi_sink.calibration \
+# prefix mass c_l and the residual A_l (top-M computed after excluding 0..K-1).
+# nohup keeps the GPU run alive after the ssh session ends.
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 --force-prefix 2 \
-    --output results/sink/calibration/llama31_both_prefix2.json
+    --output results/sink/calibration/llama31_both_prefix2.json \
+    > logs/llama31_both_prefix2.log 2>&1 &
 
 # Evaluate M1 metrics (A_l heterogeneity, stability, proxy correlation, CI width)
 # and print pass/warn checks; works on any calibration JSON

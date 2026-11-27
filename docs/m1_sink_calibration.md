@@ -141,11 +141,15 @@ python -m kivi_sink.report \
     --input results/sink/calibration/llama31_proxy.json --min-samples 16
 
 # 前缀感知：Llama-3-Instruct 固定保护前 2 个 token，输出 c_l 与残差 A_l
-python -m kivi_sink.calibration \
+# nohup 保证 ssh 断开后进程继续
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 --force-prefix 2 \
     --output results/sink/calibration/llama31_both_prefix2.json \
-    --save-token-scores results/sink/calibration/llama31_both_prefix2.npz
+    --save-token-scores results/sink/calibration/llama31_both_prefix2.npz \
+    > logs/llama31_both_prefix2.log 2>&1 &
 python -m kivi_sink.report \
     --input results/sink/calibration/llama31_both_prefix2.json --min-samples 8
 ```
