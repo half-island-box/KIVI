@@ -140,6 +140,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write the generated plans to a JSON directory/prefix")
     parser.add_argument("--json_out", default=None)
     parser.add_argument("--plans_only", action="store_true")
+    parser.add_argument("--measure_only", action="store_true",
+                        help="measure A_l/E_l, write --calibration_out, and exit")
     parser.add_argument("--num_layers", type=int, default=None,
                         help="required with --plans_only when no score vector is given")
     return parser
@@ -433,6 +435,10 @@ def main(argv=None) -> int:
     needs_e = any(name in ("quant_error", "combined") for name in names)
     if plan_in is not None:
         needs_a = needs_e = False
+    if args.measure_only:
+        if not args.calibration_out:
+            parser.error("--measure_only requires --calibration_out")
+        needs_a = needs_e = True
 
     model = tokenizer = device = None
     segments = None
@@ -440,8 +446,9 @@ def main(argv=None) -> int:
         device = _resolve_device(args)
         model, tokenizer = _load_model_and_tokenizer(args, device)
         num_layers = len(model.model.layers)
-        segments = _segments(args, tokenizer)
         need_calibration = (needs_a and a_l is None) or (needs_e and e_l is None)
+        if args.measure_only:
+            need_calibration = True
         if need_calibration:
             if args.skip_calibration:
                 warnings.warn(
@@ -482,6 +489,14 @@ def main(argv=None) -> int:
                         },
                         args.calibration_out,
                     )
+        if args.measure_only:
+            if calibration_meta is None:
+                raise SystemExit(
+                    "--measure_only cannot run with --skip_calibration"
+                )
+            _log("measured A_l/E_l; no PPL evaluation requested")
+            return 0
+        segments = _segments(args, tokenizer)
 
     if num_layers is None:
         raise SystemExit(

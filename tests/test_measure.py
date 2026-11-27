@@ -56,7 +56,7 @@ class MeasureTest(unittest.TestCase):
         result = measure_layer_statistics(
             model,
             tokenizer,
-            ["a" * 16, "b" * 12],
+            ["abcdefghijklmnop", "bcdefghijklm"],
             max_length=32,
             top_m=2,
             force_prefix=1,
@@ -77,13 +77,26 @@ class MeasureTest(unittest.TestCase):
         result = measure_layer_statistics(
             model,
             _FakeTokenizer(),
-            ["x" * 16],
+            ["abcdefghijklmnop"],
             max_length=32,
             top_m=2,
             force_prefix=0,
             score_mode="full",
         )
         self.assertIsNotNone(result["e_l"])
+
+    def test_scores_without_errors(self):
+        model = _TinyModel(num_layers=1)
+        result = measure_layer_statistics(
+            model,
+            _FakeTokenizer(),
+            ["abcdefghijklmnop"],
+            max_length=32,
+            top_m=2,
+            collect_errors=False,
+        )
+        self.assertEqual(len(result["a_l"]), 1)
+        self.assertIsNone(result["e_l"])
 
     def test_skips_short_text(self):
         model = _TinyModel(num_layers=1)

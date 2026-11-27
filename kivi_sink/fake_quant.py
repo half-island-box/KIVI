@@ -87,7 +87,12 @@ def fake_quantize_k(
     mx = data.amax(dim=-1, keepdim=True)
     max_int = 2 ** bits - 1
     scale = (mx - mn) / max_int
-    quantized = ((data - mn) / scale).clamp(0, max_int).round()
+    # A constant group has scale 0.  The limit is 0 * 0 + mn = mn; return that
+    # instead of propagating 0/0 = NaN.  (KIVI never hits this for post-RoPE K
+    # groups, but repeated identical tokens can make it degenerate.)
+    safe_scale = torch.where(scale == 0, torch.ones_like(scale), scale)
+    quantized = ((data - mn) / safe_scale).clamp(0, max_int).round()
+    quantized = torch.where(scale == 0, torch.zeros_like(quantized), quantized)
     # ``unpack_and_dequant_kcache`` casts the integer code to float16 before
     # applying scale/mn; mirror that dtype promotion exactly.
     dequantized = quantized.to(torch.float16) * scale + mn
@@ -122,7 +127,9 @@ def fake_quantize_v(
     mx = data.amax(dim=-1, keepdim=True)
     max_int = 2 ** bits - 1
     scale = (mx - mn) / max_int
-    quantized = ((data - mn) / scale).clamp(0, max_int).round()
+    safe_scale = torch.where(scale == 0, torch.ones_like(scale), scale)
+    quantized = ((data - mn) / safe_scale).clamp(0, max_int).round()
+    quantized = torch.where(scale == 0, torch.zeros_like(quantized), quantized)
     dequantized = quantized.to(torch.float16) * scale + mn
     return dequantized.reshape(*value.shape)
 

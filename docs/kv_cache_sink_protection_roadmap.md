@@ -687,6 +687,74 @@ tests/test_fake_quant.py
 - [ ] oracle top-k 能产生可复现的正向信号；
 - [ ] 层间分数与代表层保护收益的相关性初步可见。
 
+### M2 实现与验证（2026-11-27）
+
+实现落在 `kivi_sink/` 与 `scripts/m2_oracle.py`，**不修改 `models/`、`quant/` 或 `use_flash=True` 断言**：prototype 在 runner 内通过 `enable_fake_quant` 逐实例 patch `self_attn.forward`。因此 `models/*_kivi.py` 的“最小 hook/开关”以运行时 patch 的形式实现，而不是改动主路径。
+
+| 模块 | 对应任务 |
+|---|---|
+| `kivi_sink/fake_quant.py` | K per-channel / V per-token quantize→dequantize；scale-preserving 保护；E_l |
+| `kivi_sink/config.py` | budget plan（P/S/D/R/force_prefix/eta/lambda）、JSON、FP byte 预算 |
+| `kivi_sink/allocation.py` | 最大余数分配；uniform/random/reverse/attention/quant_error/combined |
+| `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first |
+| `kivi_sink/prototype.py` | fake-quant attention、KIVI prefill/decode 调度、patch 入口 |
+| `kivi_sink/measure.py` | 从 prefill 提取 A_l / E_l |
+| `scripts/m2_oracle.py` | plan + PPL oracle runner（`--plans_only` 可无模型运行） |
+
+验证命令：
+
+```bash
+# CPU：静态检查 + 152 项单元测试（不需要 GPU/模型）
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+
+# CPU：只构建预算方案；确认 P/S/D 与等 FP byte 约束
+python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --plans_only --num_layers 32 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --e_l_json results/sink/m2/llama31_e_l.json \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform,attention,quant_error,combined \
+    --json_out results/sink/m2/plans.json
+
+# GPU：oracle go/no-go（4 窗口，512 prefill + 512 decode；nohup 保持进程）
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 512 --windows 4 \
+    --total_budget 256 --force_prefix 2 --selection attention \
+    --configs baseline,uniform,random,reverse,attention,oracle,all_prefill \
+    --json_out results/sink/m2/llama31_oracle_smoke.json \
+    > logs/m2_oracle_smoke.log 2>&1 &
+
+# GPU：正式口径（8 窗口，2048 decode）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 --selection attention \
+    --configs baseline,uniform,random,reverse,attention,quant_error,combined,oracle \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle.json \
+    > logs/m2_oracle.log 2>&1 &
+```
+
+判读顺序：先看 `baseline` vs `all_prefill` 的上界收益；再看 `attention`/`oracle` 是否显著高于 `uniform`/`random`；若 `oracle` 明显高于 `attention`，说明应改用 `attention × quant error` 或更强 proxy。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。
+
+验收状态：
+
+- [x] protected token 的 K/V 数值保持 FP（CPU 单测）；
+- [x] 所有分配策略满足相同总 FP byte budget（CPU 单测）；
+- [ ] fake-quant 与真实 KIVI fused kernel 的端到端容差（待 GPU；cache 层已与 `quant/new_pack.py` 对齐，Triton 测试已就绪）；
+- [ ] oracle top-k 正向信号（待 GPU PPL）；
+- [ ] 层间分数-保护收益相关性（待 GPU PPL）。
+
+完整说明见 `docs/m2_fake_quant_protection.md`。
+
 ---
 
 ## M3：主 baseline 矩阵与长上下文精度实验

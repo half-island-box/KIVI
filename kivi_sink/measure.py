@@ -101,10 +101,10 @@ def measure_layer_statistics(
             exclude = force_prefix if score_mode == "residual" else 0
             for layer in range(num_layers):
                 entry = stats[layer]
-                if "scores" not in entry or "error" not in entry:
+                if "scores" not in entry or (collect_errors and "error" not in entry):
                     raise RuntimeError(
-                        "prototype did not record scores/errors; was the model "
-                        "patched by enable_fake_quant?"
+                        "prototype did not record the requested stats; was the "
+                        "model patched by enable_fake_quant?"
                     )
                 scores = entry["scores"]
                 share = top_m_share(

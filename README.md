@@ -298,6 +298,48 @@ python -m unittest discover -s tests -v
 
 Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `--force-prefix K` treats the leading `K` tokens as an always-protected prefix (use `K=2` for Llama-3-Instruct: BOS + start-header; verify per model/template): the artifact then also carries the prefix mass `c_l` and a *residual* `A_l` whose top-M selection excludes those `K` positions and normalises by the residual total. `python -m kivi_sink.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
 
+### M2 fake-quant protection (prototype)
+
+M2 asks whether token-level sink protection is worth building, before any kernel work. It patches each attention instance with a plain-PyTorch fake-quant forward (`kivi_sink/prototype.py`): K is quantised per channel, V per token, protected tokens stay FP, and the prefill/decode schedule mirrors KIVI. The cache is still full FP plus dequantised values, so M2 measures **accuracy only** — no memory or latency benefit. `models/`, `quant/` and the `use_flash=True` assertion are untouched.
+
+```mermaid
+flowchart LR
+    CAL["M1 residual A_l<br/>+ calibration E_l"] --> PLAN["allocation.py<br/>P_l = S_l + D_l<br/>force_prefix outside P_l"]
+    PLAN --> OPT["LayerOptions per layer"]
+    OPT --> SEL["selection.py<br/>prefix + top-S residual"]
+    SEL --> CACHE["fake-quant K/V cache<br/>protected tokens FP"]
+    CACHE --> PPL["scripts/m2_oracle.py<br/>decode-based PPL"]
+```
+
+```bash
+# CPU: unit tests + build plans without loading a model
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+
+python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --plans_only --num_layers 32 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --e_l_json results/sink/m2/llama31_e_l.json \
+    --total_budget 256 --force_prefix 2 \
+    --json_out results/sink/m2/plans.json
+
+# GPU: oracle PPL sweep (nohup keeps it alive after ssh disconnects)
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 --selection attention \
+    --configs baseline,uniform,random,reverse,attention,quant_error,combined,oracle \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle.json \
+    > logs/m2_oracle.log 2>&1 &
+```
+
+The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling; `oracle` ranks by attention × per-token quantisation error. `--selection key_norm` exercises the flash-compatible proxy. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
+
 ## Repository layout
 
 ```text
@@ -305,8 +347,8 @@ models/        KIVI implementations for Llama and Mistral (*_kivi.py)
 quant/         Triton quantization/packing + CUDA extension (kivi_gemv)
 utils/         argument parsing and data helpers
 config/        model paths, max lengths, and LongBench prompts
-scripts/       long_test.sh, m0_baseline.py
-kivi_sink/     M1 calibration: attention stats, sink scores, calibration runner
+scripts/       long_test.sh, m0_baseline.py, m2_oracle.py
+kivi_sink/     M1 calibration + M2 fake-quant, allocation, selection, prototype
 tests/         unit tests for kivi_sink (CPU only)
 docs/          research plan, roadmap, code walkthrough, LongBench results
 example.py, long_context_example.py, mem_spd_test.py
@@ -329,6 +371,7 @@ Accuracy and efficiency will be compared under identical model, tokenization, ge
 - [Engineering roadmap (Chinese)](docs/kv_cache_sink_protection_roadmap.md) — M0–M7 tasks, deliverables, acceptance criteria, and verification commands.
 - [M0 Llama baseline record (Chinese)](docs/m0_llama_baseline.md) — L1 selection, fixed KIVI config, environment template, GPU TODO list.
 - [M1 calibration notes (Chinese)](docs/m1_sink_calibration.md) — attention stats, sink scores, calibration commands, output schema, GPU TODO list.
+- [M2 fake-quant protection notes (Chinese)](docs/m2_fake_quant_protection.md) — fake-quant contract, budget plan, online selection, oracle PPL runner, acceptance status.
 - [Code walkthrough (Chinese)](docs/KIVI_项目结构与代码链路分析.md) — cache state machine, kernel layout, and extension points.
 - [LongBench results](docs/long_bench.md) — upstream KIVI results for LongChat and Mistral.
 

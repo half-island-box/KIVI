@@ -482,8 +482,10 @@ def _record_stats(
                 key[:, :, :key_quant_len], group_size, self.k_bits
             )
             error_k = float(
-                ((key_hat.float() - key[:, :, :key_quant_len].float()) ** 2).sum()
-                / (key.float() ** 2).sum().clamp_min(1e-12)
+                (
+                    ((key_hat.float() - key[:, :, :key_quant_len].float()) ** 2).sum()
+                    / (key.float() ** 2).sum().clamp_min(1e-12)
+                ).detach()
             )
         value_quant_len = max(0, seq_len - residual)
         error_v = 0.0
@@ -492,8 +494,10 @@ def _record_stats(
                 value[:, :, :value_quant_len], group_size, self.v_bits
             )
             error_v = float(
-                ((value_hat.float() - value[:, :, :value_quant_len].float()) ** 2).sum()
-                / (value.float() ** 2).sum().clamp_min(1e-12)
+                (
+                    ((value_hat.float() - value[:, :, :value_quant_len].float()) ** 2).sum()
+                    / (value.float() ** 2).sum().clamp_min(1e-12)
+                ).detach()
             )
         self.m2_last_error = {
             "e_k": error_k,
