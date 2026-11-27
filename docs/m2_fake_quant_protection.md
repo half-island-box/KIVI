@@ -93,7 +93,7 @@ FP byte = Σ_l (force_prefix + S_l + D_l + R) × (K_token_bytes + V_token_bytes)
 
 ```bash
 python -m compileall kivi_sink scripts tests
-python -m unittest discover -s tests -v     # 153 项
+python -m unittest discover -s tests -v     # 154 项
 
 # 只构建预算方案，不加载模型（需要 a_l/e_l 或 --num_layers）
 python scripts/m2_oracle.py \

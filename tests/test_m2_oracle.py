@@ -7,8 +7,13 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
-from kivi_sink.prototype import LayerOptions
+import torch
+from torch import nn
+
+from kivi_sink.prototype import LayerOptions, enable_fake_quant
+from tests.test_prototype import _StubLayer
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "m2_oracle.py"
@@ -115,6 +120,69 @@ class RunnerWiringTest(unittest.TestCase):
         for option in options:
             self.assertEqual(option.budget, 64)
             self.assertEqual(option.mode, "first")
+
+
+class _TinyCausalModel(nn.Module):
+    """Minimal decoder used to exercise the runner's PPL loop on CPU."""
+
+    def __init__(self, num_layers=2, hidden_size=32, vocab_size=64):
+        super().__init__()
+        self.model = SimpleNamespace(
+            layers=nn.ModuleList([_StubLayer() for _ in range(num_layers)])
+        )
+        self.embed = nn.Embedding(vocab_size, hidden_size)
+        self.head = nn.Linear(hidden_size, vocab_size)
+
+    def forward(
+        self,
+        input_ids,
+        past_key_values=None,
+        use_cache=True,
+        attention_mask=None,
+        **kwargs,
+    ):
+        hidden = self.embed(input_ids)
+        batch, seq_len = input_ids.shape
+        past_len = past_key_values[0][-1] if past_key_values is not None else 0
+        position_ids = torch.arange(past_len, past_len + seq_len).unsqueeze(0)
+        next_cache = []
+        for index, layer in enumerate(self.model.layers):
+            past = past_key_values[index] if past_key_values is not None else None
+            hidden, _, cache = layer.self_attn(
+                hidden,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                past_key_value=past,
+                use_cache=use_cache,
+            )
+            next_cache.append(cache)
+        return SimpleNamespace(
+            logits=self.head(hidden),
+            past_key_values=tuple(next_cache) if use_cache else None,
+        )
+
+
+class PplLoopTest(unittest.TestCase):
+    def test_ppl_loop_runs_with_protection(self):
+        torch.manual_seed(0)
+        model = _TinyCausalModel(num_layers=2)
+        enable_fake_quant(
+            model,
+            [LayerOptions(budget=4, force_prefix=2) for _ in range(2)],
+        )
+        segments = [
+            [(index * 7 + offset) % 64 for offset in range(16)]
+            for index in range(2)
+        ]
+        args = Namespace(
+            prefill_length=8,
+            decode_length=8,
+            batch_size=2,
+        )
+        record = m2._run_ppl(model, segments, args, torch.device("cpu"))
+        self.assertGreater(record["ppl"], 0.0)
+        self.assertEqual(record["tokens"], 16)
+        self.assertLess(record["seconds"], 60)
 
 
 if __name__ == "__main__":
