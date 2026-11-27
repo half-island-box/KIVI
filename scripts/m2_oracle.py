@@ -403,6 +403,8 @@ def main(argv=None) -> int:
     names = _parse_configs(args.configs)
     if args.plans_only and args.plan_in:
         raise SystemExit("--plans_only and --plan_in are mutually exclusive")
+    if args.plans_only and args.measure_only:
+        raise SystemExit("--plans_only and --measure_only are mutually exclusive")
     if args.calibration_samples < 1:
         parser.error("--calibration_samples must be >= 1")
     if args.query_fraction <= 0 or args.query_fraction > 1:
@@ -469,6 +471,7 @@ def main(argv=None) -> int:
                     force_prefix=args.force_prefix,
                     score_mode=args.score_mode,
                     collect_errors=needs_e,
+                    query_fraction=args.query_fraction,
                 )
                 if needs_a and a_l is None:
                     a_l = calibration_meta["a_l"]

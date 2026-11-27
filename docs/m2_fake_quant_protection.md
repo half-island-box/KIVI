@@ -137,6 +137,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 ```
 
 - 校准默认使用 LongBench `narrativeqa`（与评测集隔离）；`--calibration_jsonl` 可换本地 held-out 集；`--a_l_json`/`--e_l_json` 可复用已有产物。
+- 复用 M1 的 `--a_l_json` 时，确认它的 `query_fraction` / `top_m` 与本次参数一致；M1 默认 `query_fraction=1.0`，M2 默认 `0.25`（更接近 decode）。不一致时用下面的 `--measure_only` 以 M2 口径重测。
 - 单独产出校准文件（供上面的 `--plans_only` 使用）：
 
 ```bash
@@ -153,7 +154,21 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - `all_prefill` 是“整段 prefill 都保护”的上界，用来判断剩余收益空间。
 - M2 的 PPL 是 `ppl_eval.py` 同一口径（prefill + teacher-forced decode），baseline 是未保护的 KIVI-2bit；与 FP16 的对比仍用 `ppl_eval.py`。
 
-### 6.3 与真实 KIVI 的数值对齐（GPU，待执行）
+### 6.3 LongBench（当前仍是未修改的基线路径）
+
+M2 没有改 `pred_long_bench.py`，因此 LongBench 仍然跑未保护的 KIVI/FP16 基线；受保护路径的 LongBench 接线在 M3 完成。基线与 M0 一致（GPU 命令用 nohup）：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    bash scripts/long_test.sh 4 2 2 32 128 LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    > logs/longbench_kivi2.log 2>&1 &
+# 预测完成后评分
+python eval_long_bench.py --model LLM-Research/Meta-Llama-3.1-8B-Instruct
+```
+
+M2 的 oracle 结论只来自 PPL；在 M3 接入 LongBench 前，不要把 M2 的 PPL delta 直接解读成任务分数收益。
+
+### 6.4 与真实 KIVI 的数值对齐（GPU，待执行）
 
 ```bash
 # fake-quant 的 pack/unpack 对齐测试（Triton 可用时自动执行，否则 skip）

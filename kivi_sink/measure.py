@@ -53,6 +53,7 @@ def measure_layer_statistics(
     force_prefix: int = 0,
     score_mode: str = "residual",
     collect_errors: bool = True,
+    query_fraction: float = 0.25,
 ) -> Dict[str, object]:
     """Return ``{"a_l", "e_l", "samples", "num_layers"}``.
 
@@ -66,6 +67,10 @@ def measure_layer_statistics(
         raise ValueError(f"top_m must be >= 1, got {top_m}")
     if force_prefix < 0:
         raise ValueError(f"force_prefix must be >= 0, got {force_prefix}")
+    if not (0.0 < query_fraction <= 1.0):
+        raise ValueError(
+            f"query_fraction must be in (0, 1], got {query_fraction}"
+        )
     import warnings
 
     device = next(model.parameters()).device
@@ -73,6 +78,7 @@ def measure_layer_statistics(
     options = LayerOptions(
         budget=0,
         force_prefix=0,
+        query_fraction=query_fraction,
         collect_scores=True,
         collect_error=collect_errors,
     )
@@ -137,4 +143,5 @@ def measure_layer_statistics(
         "force_prefix": force_prefix,
         "top_m": top_m,
         "max_length": max_length,
+        "query_fraction": query_fraction,
     }
