@@ -587,14 +587,33 @@ python -m kivi_sink.calibration \
     --output results/sink/calibration/llama31_proxy.json
 python -m kivi_sink.report \
     --input results/sink/calibration/llama31_proxy.json --min-samples 16
+    
+python -m kivi_sink.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode exact --max-length 512 --samples 8 \
+    --output results/sink/calibration/llama31_exact.json
+
+python -m kivi_sink.report \
+    --input results/sink/calibration/llama31_exact.json --min-samples 8
+
+# 4) 前缀感知：固定保护前 K 个 token，拆出 prefix mass c_l 与残差 A_l
+#    Llama-3-Instruct 取 K=2（BOS + start-header）；换模型 / template 需重扫前缀
+python -m kivi_sink.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode both --max-length 512 --samples 8 --force-prefix 2 \
+    --output results/sink/calibration/llama31_both_prefix2.json \
+    --save-token-scores results/sink/calibration/llama31_both_prefix2.npz
+python -m kivi_sink.report \
+    --input results/sink/calibration/llama31_both_prefix2.json --min-samples 8
 ```
 
 判读顺序：
 
 1. 先看 `layer_heterogeneity` 与 `excess_over_uniform`。若 `A_l` 接近 `top_M/T` 且层间 range 很小，说明层间 sink 差异不显著，按风险表转向 `E_l` 或 head 级统计。
-2. 再看 `proxy_token_spearman` / `proxy_layer_spearman`。若相关性不足，exact 仅用于短窗口诊断，长上下文结论必须换更强 proxy（如 logit-LSE / activation outlier）。
-3. 同时看 `cross_sample_stability` 与 `ci_width`。稳定性低时增加校准样本、改用 median 聚合或缩小 query 范围，并报告多校准集一致性。
-4. 最后执行 M0 回归与路径隔离检查；`report` 只读取校准 JSON，不加载模型、不修改任何基线产物。
+2. 若 `A_l` 的层间差异几乎全部由前几个位置的 `prefix mass c_l` 贡献（`A_l ≈ c_l`、层排序高度相关），说明 full `A_l` 度量的是“固定前缀吸走多少注意力”，而不是可分配的次级 sink。此时固定保护前 `K` 个 token，并用 `force_prefix>0` 输出的残差 `A_l` 与 `c_l` 分开解读；残差 `A_l` 的跨样本稳定性与 exact-proxy 相关性单独看，不要沿用 full `A_l` 的结论。
+3. 再看 `proxy_token_spearman` / `proxy_layer_spearman`。若相关性不足，exact 仅用于短窗口诊断，长上下文结论必须换更强 proxy（如 logit-LSE / activation outlier）。
+4. 同时看 `cross_sample_stability` 与 `ci_width`。稳定性低时增加校准样本、改用 median 聚合或缩小 query 范围，并报告多校准集一致性。
+5. 最后执行 M0 回归与路径隔离检查；`report` 只读取校准 JSON，不加载模型、不修改任何基线产物。
 
 ---
 

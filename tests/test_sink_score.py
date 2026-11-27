@@ -12,6 +12,7 @@ from kivi_sink.sink_score import (
     layer_sink_scores,
     mean_pairwise_spearman,
     normalize_token_scores,
+    prefix_mass_share,
     spearman_correlation,
     top_m_indices,
     top_m_share,
@@ -68,6 +69,71 @@ class TopMTest(unittest.TestCase):
         top_m_share(scores, 2)
         top_m_indices(scores, 2)
         self.assertTrue(torch.equal(scores, before))
+
+
+class ExcludePrefixTest(unittest.TestCase):
+    def test_indices_skip_the_prefix(self):
+        scores = torch.tensor([10.0, 9.0, 3.0, 1.0])
+        selected = top_m_indices(scores, 2, exclude_prefix=2)
+        self.assertEqual(selected.tolist(), [2, 3])
+
+    def test_share_normalises_by_residual_total(self):
+        scores = torch.tensor([10.0, 9.0, 3.0, 1.0])
+        # Residual tokens are [3, 1]; top-1 is 3, so the residual A_l is 0.75.
+        self.assertAlmostEqual(
+            top_m_share(scores, 1, normalize=True, exclude_prefix=2), 0.75
+        )
+        self.assertAlmostEqual(
+            top_m_share(scores, 1, normalize=False, exclude_prefix=2), 3.0
+        )
+
+    def test_padding_and_prefix_compose(self):
+        scores = torch.tensor(
+            [[10.0, 9.0, 3.0, 1.0], [10.0, 9.0, 3.0, 1.0]]
+        )
+        shares = top_m_share(
+            scores, 1, normalize=True, lengths=[4, 3], exclude_prefix=2
+        )
+        self.assertAlmostEqual(float(shares[0]), 0.75)
+        # Row 2 has only two eligible tokens ([3]); its residual A_l is 1.0.
+        self.assertAlmostEqual(float(shares[1]), 1.0)
+        indices = top_m_indices(scores, 1, lengths=[4, 3], exclude_prefix=2)
+        self.assertEqual(indices.tolist(), [[2], [2]])
+
+    def test_prefix_mass_share(self):
+        scores = torch.tensor([1.0, 3.0, 1.0, 0.0])
+        self.assertAlmostEqual(prefix_mass_share(scores, 2), 0.8)
+        self.assertAlmostEqual(prefix_mass_share(scores, 0), 0.0)
+        batch = prefix_mass_share(
+            torch.tensor([[1.0, 1.0, 2.0], [3.0, 1.0, 0.0]]),
+            1,
+            lengths=[3, 2],
+        )
+        self.assertAlmostEqual(float(batch[0]), 0.25)
+        self.assertAlmostEqual(float(batch[1]), 0.75)
+
+    def test_invalid_exclude_prefix(self):
+        with self.assertRaises(ValueError):
+            top_m_share(torch.ones(4), 1, exclude_prefix=-1)
+        with self.assertRaises(ValueError):
+            top_m_share(torch.ones(4), 1, exclude_prefix=4)
+        with self.assertRaises(ValueError):
+            top_m_share(torch.ones(4), 2, exclude_prefix=3)
+        with self.assertRaises(TypeError):
+            top_m_share(torch.ones(4), 1, exclude_prefix=1.0)
+        with self.assertRaises(ValueError):
+            prefix_mass_share(torch.ones(4), -1)
+        with self.assertRaises(ValueError):
+            prefix_mass_share(torch.ones(4), 5)
+
+    def test_layer_scores_forward_the_prefix(self):
+        layer0 = torch.tensor([10.0, 9.0, 3.0, 1.0])
+        layer1 = torch.tensor([1.0, 0.0, 3.0, 9.0])
+        scores = layer_sink_scores(
+            {0: layer0, 1: layer1}, 1, exclude_prefix=2
+        )
+        self.assertAlmostEqual(float(scores[0]), 0.75)
+        self.assertAlmostEqual(float(scores[1]), 0.75)
 
 
 class NormalizationTest(unittest.TestCase):

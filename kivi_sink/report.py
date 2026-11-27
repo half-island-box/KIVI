@@ -76,16 +76,47 @@ def _uniform_reference(payload: Dict) -> Optional[float]:
     return None
 
 
+def _residual_uniform_reference(payload: Dict) -> Optional[float]:
+    """``top_m / (T - force_prefix)``: the residual-A_l uniform baseline."""
+    config = payload.get("config") or {}
+    top_m = config.get("top_m")
+    force_prefix = config.get("force_prefix") or 0
+    if not isinstance(top_m, int) or top_m < 1:
+        return None
+    if not isinstance(force_prefix, int) or force_prefix < 0:
+        return None
+    token_counts = [
+        sample.get("num_tokens")
+        for sample in payload.get("samples") or []
+        if isinstance(sample.get("num_tokens"), int)
+        and sample["num_tokens"] > force_prefix
+    ]
+    if token_counts:
+        return statistics.fmean(
+            top_m / (tokens - force_prefix) for tokens in token_counts
+        )
+    max_length = config.get("max_length")
+    if (
+        isinstance(max_length, int)
+        and max_length > force_prefix
+        and max_length - force_prefix >= top_m
+    ):
+        return top_m / (max_length - force_prefix)
+    return None
+
+
 def _summarise_layers(
     layers: Sequence[Dict],
     prefix: str,
     uniform_reference: Optional[float],
+    field: str = "A_mean",
 ) -> Optional[Dict]:
     means: List[float] = []
     ci_widths: List[float] = []
     per_layer: List[Dict] = []
+    stem = field[: -len("_mean")] if field.endswith("_mean") else field
     for entry in layers:
-        key = f"{prefix}_A_mean"
+        key = f"{prefix}_{field}"
         if key not in entry:
             continue
         mean = entry[key]
@@ -93,20 +124,21 @@ def _summarise_layers(
             continue
         means.append(float(mean))
         width = None
-        if _finite(entry.get(f"{prefix}_A_ci_low")) and _finite(
-            entry.get(f"{prefix}_A_ci_high")
-        ):
-            width = float(entry[f"{prefix}_A_ci_high"]) - float(entry[f"{prefix}_A_ci_low"])
+        low_key = f"{prefix}_{stem}_ci_low"
+        high_key = f"{prefix}_{stem}_ci_high"
+        if _finite(entry.get(low_key)) and _finite(entry.get(high_key)):
+            width = float(entry[high_key]) - float(entry[low_key])
             ci_widths.append(width)
+        ci_key = (
+            f"{prefix}_ci_width"
+            if field == "A_mean"
+            else f"{prefix}_{stem}_ci_width"
+        )
         per_layer.append(
             {
                 "layer": entry.get("layer"),
-                f"{prefix}_A_mean": float(mean),
-                **(
-                    {f"{prefix}_ci_width": width}
-                    if width is not None
-                    else {}
-                ),
+                key: float(mean),
+                **({ci_key: width} if width is not None else {}),
             }
         )
     if not means:
@@ -197,8 +229,21 @@ def evaluate_calibration(
     config = payload.get("config") or {}
 
     uniform_reference = _uniform_reference(payload)
+    residual_reference = _residual_uniform_reference(payload)
     exact_summary = _summarise_layers(layers, "exact", uniform_reference)
     proxy_summary = _summarise_layers(layers, "proxy", uniform_reference)
+    exact_residual_summary = _summarise_layers(
+        layers, "exact", residual_reference, field="A_resid_mean"
+    )
+    proxy_residual_summary = _summarise_layers(
+        layers, "proxy", residual_reference, field="A_resid_mean"
+    )
+    exact_prefix_summary = _summarise_layers(
+        layers, "exact", None, field="prefix_mass_mean"
+    )
+    proxy_prefix_summary = _summarise_layers(
+        layers, "proxy", None, field="prefix_mass_mean"
+    )
     proxy_validity = _proxy_validity(correlation)
 
     stability = {
@@ -336,6 +381,7 @@ def evaluate_calibration(
         },
         "config": {
             "top_m": config.get("top_m"),
+            "force_prefix": config.get("force_prefix"),
             "max_length": config.get("max_length"),
             "query_fraction": config.get("query_fraction"),
             "n_boot": config.get("n_boot"),
@@ -343,8 +389,13 @@ def evaluate_calibration(
         },
         "layer_scores": {
             "uniform_reference": uniform_reference,
+            "residual_uniform_reference": residual_reference,
             "exact": exact_summary,
             "proxy": proxy_summary,
+            "exact_residual": exact_residual_summary,
+            "proxy_residual": proxy_residual_summary,
+            "exact_prefix_mass": exact_prefix_summary,
+            "proxy_prefix_mass": proxy_prefix_summary,
         },
         "proxy_validity": proxy_validity,
         "stability": stability,
@@ -388,6 +439,23 @@ def _print_report(report: Dict) -> None:
             f"excess_over_uniform="
             f"{_format_optional(summary['excess_over_uniform'])}"
         )
+    for prefix in ("exact", "proxy"):
+        residual = report["layer_scores"][f"{prefix}_residual"]
+        if residual is not None:
+            print(
+                f"[M1 metrics] {prefix} residual A_l: "
+                f"mean={residual['mean_over_layers']:.4f} "
+                f"range={residual['range']:.4f} "
+                f"excess_over_residual_uniform="
+                f"{_format_optional(residual['excess_over_uniform'])}"
+            )
+        prefix_mass = report["layer_scores"][f"{prefix}_prefix_mass"]
+        if prefix_mass is not None:
+            print(
+                f"[M1 metrics] {prefix} prefix mass c_l: "
+                f"mean={prefix_mass['mean_over_layers']:.4f} "
+                f"range={prefix_mass['range']:.4f}"
+            )
     validity = report["proxy_validity"]
     if validity is not None:
         print(

@@ -236,7 +236,9 @@ flowchart LR
         EXACT --> SCORE["token score [T]<br/>heads × query range"]
         PROXY --> SCORE
         SCORE --> AL["top-M per layer -> A_l"]
+        SCORE --> RESID["--force-prefix K<br/>residual A_l + prefix mass c_l"]
         AL --> OUT["JSON + CSV<br/>optional token-score NPZ"]
+        RESID --> OUT
         EXACT -. "both: same forward, Spearman" .-> PROXY
     end
 
@@ -272,6 +274,13 @@ python -m kivi_sink.calibration \
     --output results/sink/calibration/llama31_proxy.json \
     --save-token-scores results/sink/calibration/llama31_proxy.npz
 
+# Prefix-aware pass: treat the first K tokens as always-protected, report the
+# prefix mass c_l and the residual A_l (top-M computed after excluding 0..K-1)
+python -m kivi_sink.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode both --max-length 512 --samples 8 --force-prefix 2 \
+    --output results/sink/calibration/llama31_both_prefix2.json
+
 # Evaluate M1 metrics (A_l heterogeneity, stability, proxy correlation, CI width)
 # and print pass/warn checks; works on any calibration JSON
 python -m kivi_sink.report \
@@ -283,7 +292,7 @@ python -m kivi_sink.report \
 python -m unittest discover -s tests -v
 ```
 
-Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `python -m kivi_sink.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
+Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `--force-prefix K` treats the leading `K` tokens as an always-protected prefix (use `K=2` for Llama-3-Instruct: BOS + start-header; verify per model/template): the artifact then also carries the prefix mass `c_l` and a *residual* `A_l` whose top-M selection excludes those `K` positions and normalises by the residual total. `python -m kivi_sink.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
 
 ## Repository layout
 

@@ -117,6 +117,9 @@ class SyntheticCalibrationTest(unittest.TestCase):
                 self.assertIn("exact_token_spearman_mean", entry)
                 self.assertGreaterEqual(entry["exact_A_mean"], 0.0)
                 self.assertLessEqual(entry["exact_A_mean"], 1.0)
+                # force_prefix defaults to 0, so no residual/prefix fields.
+                self.assertNotIn("exact_A_resid_mean", entry)
+                self.assertNotIn("exact_prefix_mass_mean", entry)
             correlation = payload["correlation"]
             self.assertIn("token_spearman_mean", correlation)
             self.assertIn("layer_A_spearman_mean", correlation)
@@ -126,6 +129,65 @@ class SyntheticCalibrationTest(unittest.TestCase):
             self.assertIn("exact_A_mean", csv_text.splitlines()[0])
             self.assertEqual(len(csv_text.strip().splitlines()), 4)  # header + 3 layers
             self.assertIn("wrote", stdout)
+
+    def test_force_prefix_outputs_residual_and_prefix_mass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output, stdout, _ = self._run(Path(tmp), ["--force-prefix", "2"])
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(payload["config"]["force_prefix"], 2)
+            for entry in payload["layers"]:
+                for key in (
+                    "exact_A_resid_mean",
+                    "exact_A_resid_ci_low",
+                    "exact_prefix_mass_mean",
+                    "proxy_A_resid_mean",
+                    "proxy_prefix_mass_mean",
+                ):
+                    self.assertIn(key, entry)
+                self.assertGreaterEqual(entry["exact_A_resid_mean"], 0.0)
+                self.assertLessEqual(entry["exact_A_resid_mean"], 1.0)
+                self.assertGreaterEqual(entry["exact_prefix_mass_mean"], 0.0)
+                self.assertLessEqual(entry["exact_prefix_mass_mean"], 1.0)
+            for sample in payload["samples"]:
+                self.assertEqual(len(sample["exact_A_resid"]), 3)
+                self.assertEqual(len(sample["exact_prefix_mass"]), 3)
+            correlation = payload["correlation"]
+            self.assertEqual(correlation["residual_exclude_prefix"], 2)
+            self.assertIn(
+                "exact_layer_A_resid_stability_spearman", correlation
+            )
+            self.assertIn("exact_prefix_mass_stability_spearman", correlation)
+            csv_header = output.with_suffix(".csv").read_text(
+                encoding="utf-8"
+            ).splitlines()[0]
+            self.assertIn("exact_A_resid_mean", csv_header)
+            self.assertIn("exact_prefix_mass_mean", csv_header)
+            self.assertIn("residual A_l", stdout)
+
+    def test_force_prefix_must_fit_with_top_m(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "bad.json"
+            argv = [
+                "--synthetic",
+                "--samples",
+                "1",
+                "--synthetic-layers",
+                "1",
+                "--max-length",
+                "8",
+                "--top-m",
+                "4",
+                "--force-prefix",
+                "5",
+                "--output",
+                str(output),
+            ]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                with self.assertRaises(ValueError):
+                    main(argv)
+            self.assertFalse(output.exists())
 
     def test_saves_token_scores(self):
         with tempfile.TemporaryDirectory() as tmp:

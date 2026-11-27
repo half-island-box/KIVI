@@ -60,6 +60,17 @@ A_l = sum(top-M token scores) / sum(all token scores)
 
 exact 分数本身已归一化，因此 `A_l` 就是 top-M attention mass 占比。跨校准样本报告 mean / median / std / bootstrap 置信区间，并给出样本间 `A_l` 排序的 Spearman 稳定性。
 
+### 3.4 前缀排除：`c_l` 与残差 `A_l`
+
+实测中，前两个位置（Llama-3-Instruct 下为 BOS 与 `<|start_header_id|>`）在每个层都吸收大部分注意力，导致 full `A_l` 几乎等价于“前缀质量占比”，层间差异主要来自前缀而不是可选择的次级 sink。`--force-prefix K` 把这件事显式拆开：
+
+- **`c_l`（prefix mass）**：前 `K` 个有效 token 的分数占该层总分数的比例，`prefix_mass_share` 计算，分母仍是全序列；
+- **残差 `A_l`**：top-M 只在位置 `>= K` 的有效 token 中选择，分母改为残差分数总和（`top_m_share(..., exclude_prefix=K)`）。它衡量“固定前缀之外还剩多少注意力集中在少数 token 上”，对应可自由分配的动态预算。
+
+`--force-prefix 0`（默认）时只输出原有 full `A_l`，向后兼容。只有右 padding 受支持：有效 token 是前 `lengths` 个位置，因此排除的永远是前 `K` 个有效 token。`K` 依赖模型与 chat template，不要硬编码；Llama-3-Instruct 用 2，plain text / Mistral / Qwen2.5 需先扫描前几个位置的 mass 再确定。
+
+输出同时保留 full `A_l`、残差 `A_l`、`c_l` 三套统计，便于把“前缀保护是否固定”作为消融变量，而不是静默替换 M1 的指标定义。
+
 ## 4. 校准数据与泄漏隔离
 
 - 默认来源：LongBench `narrativeqa`（不属于 `pred_long_bench.py` 的默认 8 任务，也不属于 LongBench-E 13 任务）；
@@ -73,8 +84,9 @@ exact 分数本身已归一化，因此 `A_l` 就是 top-M attention mass 占比
 ### 5.1 CPU 可执行（无需模型/GPU）
 
 ```bash
-# 静态检查 + 单元测试（67 项：causal mask、归一化、top-M、批量/多头聚合、
-# bootstrap 确定性、Spearman、hook 只读性、import 无副作用、指标 report 正负例）
+# 静态检查 + 单元测试（75 项：causal mask、归一化、top-M、前缀排除、
+# 批量/多头聚合、bootstrap 确定性、Spearman、hook 只读性、import 无副作用、
+# 指标 report 正负例）
 python -m compileall kivi_sink tests
 python -m unittest discover -s tests -v
 
@@ -84,10 +96,16 @@ python -m kivi_sink.calibration --synthetic --mode both \
     --output results/sink/calibration/synthetic.json \
     --save-token-scores results/sink/calibration/synthetic.npz
 
+# 前缀排除链路 smoke：输出 full A_l、残差 A_l 与 prefix mass c_l
+python -m kivi_sink.calibration --synthetic --mode both \
+    --samples 3 --synthetic-layers 4 --max-length 64 --top-m 2 \
+    --force-prefix 2 \
+    --output results/sink/calibration/synthetic_prefix2.json
+
 # 计算 M1 指标与告警（合成数据只验证指标链路，不代表研究结论）
 python -m kivi_sink.report \
-    --input results/sink/calibration/synthetic.json \
-    --json-out results/sink/calibration/synthetic.report.json
+    --input results/sink/calibration/synthetic_prefix2.json \
+    --json-out results/sink/calibration/synthetic_prefix2.report.json
 
 # 路径隔离检查：M1 不修改 KIVI / LongBench 默认执行路径
 git diff 20aa8dd -- models quant pred_long_bench.py eval_long_bench.py utils
@@ -121,6 +139,15 @@ python -m kivi_sink.calibration \
     --output results/sink/calibration/llama31_proxy.json
 python -m kivi_sink.report \
     --input results/sink/calibration/llama31_proxy.json --min-samples 16
+
+# 前缀感知：Llama-3-Instruct 固定保护前 2 个 token，输出 c_l 与残差 A_l
+python -m kivi_sink.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode both --max-length 512 --samples 8 --force-prefix 2 \
+    --output results/sink/calibration/llama31_both_prefix2.json \
+    --save-token-scores results/sink/calibration/llama31_both_prefix2.npz
+python -m kivi_sink.report \
+    --input results/sink/calibration/llama31_both_prefix2.json --min-samples 8
 ```
 
 exact 模式的显存约为 `batch × heads × T² × 每层`，512 token、32 head、32 层的 fp32 attention 合计约 1 GB，适合做诊断；长上下文 `A_l` 应使用 proxy 模式，并先用 `both` 在短窗口验证 proxy 相关性。
@@ -134,10 +161,10 @@ JSON 顶层字段：
 | `schema_version` | 当前为 1 |
 | `metadata` | git commit/branch/dirty、python/torch/transformers/flash-attn 版本、device、dtype、模型路径与层数 |
 | `config` | 本次 CLI 参数全量回显 |
-| `samples` | 每个样本的 `id`、`num_tokens`、`exact_A` / `proxy_A`（逐层 `A_l`） |
-| `samples_skipped` | 长度小于 top-M 而跳过的样本 id |
-| `layers` | 逐层 `A_l` 的 mean/median/std/CI、exact-proxy token Spearman |
-| `correlation` | proxy 名称、逐层 token Spearman、逐样本层分数 Spearman、跨样本稳定性 |
+| `samples` | 每个样本的 `id`、`num_tokens`、`exact_A` / `proxy_A`（逐层 full `A_l`）；`--force-prefix K>0` 时另有 `*_A_resid` 与 `*_prefix_mass` |
+| `samples_skipped` | 长度小于 `top_m + force_prefix` 而跳过的样本 id |
+| `layers` | 逐层 `A_l` 的 mean/median/std/CI、exact-proxy token Spearman；`force_prefix>0` 时另有 `*_A_resid_*`（残差 `A_l`）与 `*_prefix_mass_*`（`c_l`） |
+| `correlation` | proxy 名称、逐层 token Spearman、逐样本层分数 Spearman、跨样本稳定性；`force_prefix>0` 时另有 `residual_exclude_prefix`、残差 `A_l` / `c_l` 的跨样本稳定性与 exact-proxy 残差相关性 |
 
 `samples` 中的 `A_l` 与 `layers` 的顺序一致（按解码层号升序）。完整 token score 通过 `--save-token-scores out.npz` 另存，键名为 `{mode}_sample{i}_layer{l}`。
 
@@ -162,6 +189,7 @@ JSON 顶层字段：
 
 - [x] 每个样本每层可输出 token score（`--save-token-scores`）；
 - [x] 可汇总 `A_l` 与跨样本稳定性（mean/median/std/bootstrap CI/样本间 Spearman）；
+- [x] 前缀感知：`--force-prefix K` 输出 full `A_l`、残差 `A_l` 与 prefix mass `c_l`，并分别报告跨样本稳定性（真实模型数值待 GPU）；
 - [x] exact 与 proxy 的 Spearman 报告路径可用（合成数据已跑通；真实模型数值待 GPU）；
 - [x] M1 指标报告可用：`kivi_sink.report` 输出 A_l 异质性、跨样本稳定性、proxy 相关性、CI 宽度与 `pass/warn` 告警（正负例单元测试覆盖）；
 - [x] 校准不改变原模型输出（hook 只读、`torch.no_grad()`、独立进程；单元测试覆盖）；
@@ -173,5 +201,6 @@ JSON 顶层字段：
 
 1. exact 模式依赖 HF `output_attentions=True`，会物化每层 attention；默认 `--max-length 512` 是有意保守的设置。
 2. proxy 模式假设模型具有 `layers.<i>.self_attn.k_proj`（Llama / Mistral / Qwen2 结构）；其他结构需新增 proxy。
-3. 校准默认使用单条样本、batch=1、无 padding；left padding 不在 M1 阻塞项内。
+3. 校准默认使用单条样本、batch=1、无 padding；left padding 不在 M1 阻塞项内。`--force-prefix` 只支持右 padding：有效 token 是前 `lengths` 个位置，排除的永远是前 `K` 个有效 token。
 4. key norm 只是第一个 proxy；M1 的相关性报告用于判断是否需要更强 proxy（如 logit-LSE 或 activation outlier）。
+5. `--force-prefix K` 的 `K` 依赖模型与 chat template（Llama-3-Instruct 为 BOS + start-header，取 2；Qwen2 无 BOS、plain text 可能只需 1）。预算 JSON 必须记录该值，跨模型对比前先重新扫描前缀 mass。

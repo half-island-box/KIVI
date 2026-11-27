@@ -50,6 +50,15 @@ Long-context proxy pass::
         --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode proxy \
         --max-length 4096 --samples 16 \
         --output results/sink/calibration/llama31_proxy.json
+
+The first tokens usually absorb most of the attention mass.  ``--force-prefix K``
+treats them as an always-protected prefix, reports the prefix share ``c_l`` and
+a *residual* ``A_l`` computed after removing those ``K`` positions::
+
+    python -m kivi_sink.calibration \
+        --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode both \
+        --max-length 512 --samples 8 --force-prefix 2 \
+        --output results/sink/calibration/llama31_both_prefix2.json
 """
 
 from __future__ import annotations
@@ -81,6 +90,7 @@ from kivi_sink.sink_score import (
     aggregate_layer_statistics,
     layer_sink_scores,
     mean_pairwise_spearman,
+    prefix_mass_share,
     spearman_correlation,
 )
 from utils.device_utils import resolve_device
@@ -394,11 +404,13 @@ def _collect_model_scores(
             input_ids = encoded.input_ids.to(device)
             attention_mask = encoded.attention_mask.to(device)
             num_tokens = int(input_ids.shape[1])
-            if num_tokens < args.top_m:
+
+            required = args.top_m + args.force_prefix
+            if num_tokens < required: # 该seq长度不足以容纳前缀排除 + top_m 则跳过
                 skipped.append(record["id"])
                 print(
                     f"[calibration] skipping {record['id']}: {num_tokens} tokens "
-                    f"< top_m={args.top_m}",
+                    f"< top_m+force_prefix={required}",
                     file=sys.stderr,
                 )
                 continue
@@ -420,6 +432,7 @@ def _collect_model_scores(
 
             exact = None
             if eager:
+                # outputs.attentions: 每层一个[batch, heads, T, T]
                 weights = getattr(outputs, "attentions", None)
                 if not weights:
                     raise RuntimeError(
@@ -437,7 +450,7 @@ def _collect_model_scores(
 
             proxy = None
             if capture is not None:
-                proxy = _proxy_scores(capture, model.config)
+                proxy = _proxy_scores(capture, model.config) # capture.captured 算 key norm
                 if exact is not None and set(proxy) != set(exact):
                     raise RuntimeError(
                         "captured k_proj layers do not match attention layers: "
@@ -445,6 +458,7 @@ def _collect_model_scores(
                     )
 
             results.append(
+                # 同时装exact 和 proxy
                 _SampleResult(
                     sample_id=record["id"],
                     num_tokens=num_tokens,
@@ -481,8 +495,10 @@ def _collect_synthetic_scores(
     args: argparse.Namespace,
 ) -> Tuple[List[_SampleResult], List[str], Dict[str, object]]:
     """Random Q/K pass; exercises the full pipeline without transformers."""
-    if args.max_length < args.top_m:
-        raise ValueError("--max-length must be >= --top-m")
+    if args.max_length < args.top_m + args.force_prefix:
+        raise ValueError(
+            "--max-length must be >= --top-m + --force-prefix"
+        )
     query_heads, kv_heads, head_dim = 4, 2, 16
     want_exact = args.mode in ("exact", "both")
     want_proxy = args.mode in ("proxy", "both")
@@ -592,6 +608,7 @@ def _layer_matrix(
     mode: str,
     layer_ids: Sequence[int],
     top_m: int,
+    exclude_prefix: int = 0,
 ) -> torch.Tensor:
     rows = []
     for result in results:
@@ -603,6 +620,30 @@ def _layer_matrix(
                 {layer: scores[layer] for layer in layer_ids},
                 top_m,
                 normalize=True,
+                exclude_prefix=exclude_prefix,
+            )
+        )
+    return torch.stack(rows)
+
+
+def _prefix_matrix(
+    results: Sequence[_SampleResult],
+    mode: str,
+    layer_ids: Sequence[int],
+    prefix: int,
+) -> torch.Tensor:
+    rows = []
+    for result in results:
+        scores = getattr(result, mode)
+        if scores is None:
+            raise ValueError(f"sample {result.sample_id} has no {mode} scores")
+        rows.append(
+            torch.as_tensor(
+                [
+                    prefix_mass_share(scores[layer], prefix)
+                    for layer in layer_ids
+                ],
+                dtype=torch.float32,
             )
         )
     return torch.stack(rows)
@@ -626,11 +667,44 @@ def _summarize(
     exact_layers = _layer_ids(results, "exact") if has_exact else []
     proxy_layers = _layer_ids(results, "proxy") if has_proxy else []
 
+    force_prefix = int(getattr(args, "force_prefix", 0) or 0)
     exact_matrix = (
         _layer_matrix(results, "exact", exact_layers, args.top_m) if has_exact else None
     )
     proxy_matrix = (
         _layer_matrix(results, "proxy", proxy_layers, args.top_m) if has_proxy else None
+    )
+    exact_residual_matrix = (
+        _layer_matrix(
+            results,
+            "exact",
+            exact_layers,
+            args.top_m,
+            exclude_prefix=force_prefix,
+        )
+        if has_exact and force_prefix > 0
+        else None
+    )
+    proxy_residual_matrix = (
+        _layer_matrix(
+            results,
+            "proxy",
+            proxy_layers,
+            args.top_m,
+            exclude_prefix=force_prefix,
+        )
+        if has_proxy and force_prefix > 0
+        else None
+    )
+    exact_prefix_matrix = (
+        _prefix_matrix(results, "exact", exact_layers, force_prefix)
+        if has_exact and force_prefix > 0
+        else None
+    )
+    proxy_prefix_matrix = (
+        _prefix_matrix(results, "proxy", proxy_layers, force_prefix)
+        if has_proxy and force_prefix > 0
+        else None
     )
 
     exact_stats = (
@@ -645,6 +719,34 @@ def _summarize(
             proxy_matrix, n_boot=args.n_boot, ci=args.ci, seed=args.seed
         )
         if proxy_matrix is not None
+        else None
+    )
+    exact_residual_stats = (
+        aggregate_layer_statistics(
+            exact_residual_matrix, n_boot=args.n_boot, ci=args.ci, seed=args.seed
+        )
+        if exact_residual_matrix is not None
+        else None
+    )
+    proxy_residual_stats = (
+        aggregate_layer_statistics(
+            proxy_residual_matrix, n_boot=args.n_boot, ci=args.ci, seed=args.seed
+        )
+        if proxy_residual_matrix is not None
+        else None
+    )
+    exact_prefix_stats = (
+        aggregate_layer_statistics(
+            exact_prefix_matrix, n_boot=args.n_boot, ci=args.ci, seed=args.seed
+        )
+        if exact_prefix_matrix is not None
+        else None
+    )
+    proxy_prefix_stats = (
+        aggregate_layer_statistics(
+            proxy_prefix_matrix, n_boot=args.n_boot, ci=args.ci, seed=args.seed
+        )
+        if proxy_prefix_matrix is not None
         else None
     )
 
@@ -687,6 +789,42 @@ def _summarize(
         layer_correlation["proxy_layer_A_stability_spearman"] = (
             mean_pairwise_spearman(proxy_matrix)
         )
+    if force_prefix > 0:
+        layer_correlation["residual_exclude_prefix"] = force_prefix
+    if exact_residual_matrix is not None:
+        layer_correlation["exact_layer_A_resid_stability_spearman"] = (
+            mean_pairwise_spearman(exact_residual_matrix)
+        )
+    if proxy_residual_matrix is not None:
+        layer_correlation["proxy_layer_A_resid_stability_spearman"] = (
+            mean_pairwise_spearman(proxy_residual_matrix)
+        )
+    if (
+        exact_residual_matrix is not None
+        and proxy_residual_matrix is not None
+    ):
+        per_sample_residual_layer_corr = [
+            spearman_correlation(
+                exact_residual_matrix[i], proxy_residual_matrix[i]
+            )
+            for i in range(len(results))
+        ]
+        layer_correlation.update(
+            {
+                "layer_A_resid_spearman_per_sample": per_sample_residual_layer_corr,
+                "layer_A_resid_spearman_mean": _nanmean(
+                    per_sample_residual_layer_corr
+                ),
+            }
+        )
+    if exact_prefix_matrix is not None:
+        layer_correlation["exact_prefix_mass_stability_spearman"] = (
+            mean_pairwise_spearman(exact_prefix_matrix)
+        )
+    if proxy_prefix_matrix is not None:
+        layer_correlation["proxy_prefix_mass_stability_spearman"] = (
+            mean_pairwise_spearman(proxy_prefix_matrix)
+        )
 
     layer_entries: List[Dict[str, object]] = []
     layer_count = max(len(exact_layers), len(proxy_layers))
@@ -704,6 +842,28 @@ def _summarize(
             entry[f"{prefix}_A_std"] = stats["std"][index]
             entry[f"{prefix}_A_ci_low"] = stats["ci_low"][index]
             entry[f"{prefix}_A_ci_high"] = stats["ci_high"][index]
+        for prefix, stats in (
+            ("exact", exact_residual_stats),
+            ("proxy", proxy_residual_stats),
+        ):
+            if stats is None:
+                continue
+            entry[f"{prefix}_A_resid_mean"] = stats["mean"][index]
+            entry[f"{prefix}_A_resid_median"] = stats["median"][index]
+            entry[f"{prefix}_A_resid_std"] = stats["std"][index]
+            entry[f"{prefix}_A_resid_ci_low"] = stats["ci_low"][index]
+            entry[f"{prefix}_A_resid_ci_high"] = stats["ci_high"][index]
+        for prefix, stats in (
+            ("exact", exact_prefix_stats),
+            ("proxy", proxy_prefix_stats),
+        ):
+            if stats is None:
+                continue
+            entry[f"{prefix}_prefix_mass_mean"] = stats["mean"][index]
+            entry[f"{prefix}_prefix_mass_median"] = stats["median"][index]
+            entry[f"{prefix}_prefix_mass_std"] = stats["std"][index]
+            entry[f"{prefix}_prefix_mass_ci_low"] = stats["ci_low"][index]
+            entry[f"{prefix}_prefix_mass_ci_high"] = stats["ci_high"][index]
         if index < len(token_spearman):
             entry["exact_token_spearman_mean"] = token_spearman[index]
         layer_entries.append(entry)
@@ -718,6 +878,22 @@ def _summarize(
             entry["exact_A"] = [float(value) for value in exact_matrix[sample_index]]
         if proxy_matrix is not None:
             entry["proxy_A"] = [float(value) for value in proxy_matrix[sample_index]]
+        if exact_residual_matrix is not None:
+            entry["exact_A_resid"] = [
+                float(value) for value in exact_residual_matrix[sample_index]
+            ]
+        if proxy_residual_matrix is not None:
+            entry["proxy_A_resid"] = [
+                float(value) for value in proxy_residual_matrix[sample_index]
+            ]
+        if exact_prefix_matrix is not None:
+            entry["exact_prefix_mass"] = [
+                float(value) for value in exact_prefix_matrix[sample_index]
+            ]
+        if proxy_prefix_matrix is not None:
+            entry["proxy_prefix_mass"] = [
+                float(value) for value in proxy_prefix_matrix[sample_index]
+            ]
         sample_entries.append(entry)
 
     return {
@@ -747,6 +923,26 @@ _CSV_FIELDS = [
     "proxy_A_std",
     "proxy_A_ci_low",
     "proxy_A_ci_high",
+    "exact_A_resid_mean",
+    "exact_A_resid_median",
+    "exact_A_resid_std",
+    "exact_A_resid_ci_low",
+    "exact_A_resid_ci_high",
+    "proxy_A_resid_mean",
+    "proxy_A_resid_median",
+    "proxy_A_resid_std",
+    "proxy_A_resid_ci_low",
+    "proxy_A_resid_ci_high",
+    "exact_prefix_mass_mean",
+    "exact_prefix_mass_median",
+    "exact_prefix_mass_std",
+    "exact_prefix_mass_ci_low",
+    "exact_prefix_mass_ci_high",
+    "proxy_prefix_mass_mean",
+    "proxy_prefix_mass_median",
+    "proxy_prefix_mass_std",
+    "proxy_prefix_mass_ci_low",
+    "proxy_prefix_mass_ci_high",
     "exact_token_spearman_mean",
 ]
 
@@ -888,6 +1084,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Top-M tokens per layer used for the layer score A_l.",
     )
     parser.add_argument(
+        "--force-prefix",
+        type=int,
+        default=0,
+        help="Leading tokens that are assumed always protected (e.g. 2 for "
+        "Llama-3-Instruct: BOS + start-header). When > 0, the residual A_l "
+        "excludes these positions and normalises by the residual total, and "
+        "the prefix mass c_l is reported separately. Verify the value per "
+        "model/template.",
+    )
+    parser.add_argument(
         "--chat-template",
         default="auto",
         choices=("auto", "none", "always"),
@@ -950,6 +1156,13 @@ def _validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--max-length must be >= 2")
     if args.top_m < 1:
         raise ValueError("--top-m must be >= 1")
+    if args.force_prefix < 0:
+        raise ValueError("--force-prefix must be >= 0")
+    if args.force_prefix + args.top_m > args.max_length:
+        raise ValueError(
+            "--force-prefix + --top-m must not exceed --max-length "
+            f"({args.force_prefix} + {args.top_m} > {args.max_length})"
+        )
     if not (0.0 < args.query_fraction <= 1.0):
         raise ValueError("--query-fraction must be in (0, 1]")
     if args.n_boot < 1:
@@ -966,6 +1179,8 @@ def _default_output_path(args: argparse.Namespace) -> Path:
     else:
         name = re.sub(r"[^A-Za-z0-9._-]+", "-", (args.model or "model").rstrip("/").split("/")[-1])
         stem = f"{name}_{args.mode}_{args.samples}samples_len{args.max_length}"
+    if getattr(args, "force_prefix", 0):
+        stem = f"{stem}_prefix{args.force_prefix}"
     return DEFAULT_OUTPUT_DIR / f"{stem}.json"
 
 
@@ -987,6 +1202,29 @@ def _print_summary(payload: Dict[str, object], paths: Sequence[Path]) -> None:
                 f"[calibration] {prefix} A_l mean={sum(values) / len(values):.4f} "
                 f"min={min(values):.4f} max={max(values):.4f}"
             )
+    for prefix in ("exact", "proxy"):
+        values = [
+            entry[f"{prefix}_A_resid_mean"]
+            for entry in layers
+            if f"{prefix}_A_resid_mean" in entry
+        ]
+        if values:
+            print(
+                f"[calibration] {prefix} residual A_l mean="
+                f"{sum(values) / len(values):.4f} "
+                f"min={min(values):.4f} max={max(values):.4f}"
+            )
+        mass = [
+            entry[f"{prefix}_prefix_mass_mean"]
+            for entry in layers
+            if f"{prefix}_prefix_mass_mean" in entry
+        ]
+        if mass:
+            print(
+                f"[calibration] {prefix} prefix mass c_l mean="
+                f"{sum(mass) / len(mass):.4f} "
+                f"min={min(mass):.4f} max={max(mass):.4f}"
+            )
     correlation = payload["correlation"]
     if "token_spearman_mean" in correlation:
         print(
@@ -1000,9 +1238,9 @@ def _print_summary(payload: Dict[str, object], paths: Sequence[Path]) -> None:
 def run_calibration(args: argparse.Namespace) -> Dict[str, object]:
     _validate_args(args)
     if args.synthetic:
-        results, skipped, extra_metadata = _collect_synthetic_scores(args)
+        results, skipped, extra_metadata = _collect_synthetic_scores(args) # 不加载真实模型
     else:
-        results, skipped, extra_metadata = _collect_model_scores(args)
+        results, skipped, extra_metadata = _collect_model_scores(args) # 加载真实模型
 
     payload = _summarize(args, results, skipped, extra_metadata)
     output_path = Path(args.output) if args.output else _default_output_path(args)

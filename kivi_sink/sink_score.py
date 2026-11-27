@@ -13,6 +13,15 @@ A *layer score* ``A_l`` is the normalised score mass of the top-M tokens in
 layer ``l``.  It is computed per sample and then aggregated across calibration
 samples (mean / median / bootstrap CI), which keeps batch samples independent.
 
+The leading tokens (positions ``0..K-1``) can be excluded with
+``exclude_prefix=K``.  They are the universal attention sinks (BOS / chat
+template header), so including them makes ``A_l`` mostly a prefix-mass
+measurement; the *residual* ``A_l`` selects top-M among the remaining tokens
+and normalises by the residual total.  ``prefix_mass_share`` reports the
+excluded share ``c_l`` separately.  Only right padding is supported: valid
+tokens are the leading ``lengths`` positions, so the exclusion always drops the
+first ``K`` valid tokens.
+
 All functions are pure tensor operations; nothing here touches global RNG
 state (bootstrap sampling uses a local ``torch.Generator``).
 """
@@ -30,6 +39,7 @@ __all__ = [
     "layer_sink_scores",
     "mean_pairwise_spearman",
     "normalize_token_scores",
+    "prefix_mass_share",
     "spearman_correlation",
     "top_m_indices",
     "top_m_share",
@@ -113,16 +123,42 @@ def normalize_token_scores(
     return normalised.squeeze(0) if single else normalised
 
 
+def _eligible_mask(
+    valid_mask: torch.Tensor,
+    exclude_prefix: int,
+    lengths_tensor: torch.Tensor,
+) -> torch.Tensor:
+    """Valid positions that are not part of the excluded leading prefix."""
+    if not isinstance(exclude_prefix, int) or isinstance(exclude_prefix, bool):
+        raise TypeError(
+            f"exclude_prefix must be an int, got {type(exclude_prefix).__name__}"
+        )
+    if exclude_prefix < 0:
+        raise ValueError(f"exclude_prefix must be >= 0, got {exclude_prefix}")
+    if exclude_prefix > int(lengths_tensor.min()):
+        raise ValueError(
+            f"exclude_prefix={exclude_prefix} exceeds the shortest valid sequence "
+            f"({int(lengths_tensor.min())})"
+        )
+    positions = torch.arange(
+        valid_mask.shape[1], device=valid_mask.device
+    ).unsqueeze(0)
+    return valid_mask & (positions >= exclude_prefix)
+
+
 def top_m_indices(
     scores: ScoreLike,
     m: int,
     lengths: Optional[Sequence[int]] = None,
+    exclude_prefix: int = 0,
 ) -> torch.Tensor:
     """Indices of the top-``m`` tokens per row (descending score, stable ties).
 
-    Padding positions (beyond ``lengths``) are never selected.  ``m`` must not
-    exceed the shortest valid row, so the result always has exactly ``m``
-    entries per row.
+    Padding positions (beyond ``lengths``) are never selected.  With
+    ``exclude_prefix=K`` the first ``K`` valid tokens are also ineligible, so
+    the ``M`` reserved token slots (e.g. a forced-protection prefix) can be
+    removed from the selection.  ``m`` must not exceed the shortest eligible
+    row, so the result always has exactly ``m`` entries per row.
     """
     tensor, valid_mask, single, lengths_tensor = _prepare_score_matrix(
         scores, lengths
@@ -131,11 +167,14 @@ def top_m_indices(
         raise TypeError(f"m must be an int, got {type(m).__name__}")
     if m < 1:
         raise ValueError(f"m must be >= 1, got {m}")
-    if m > int(lengths_tensor.min()):
+    eligible = _eligible_mask(valid_mask, exclude_prefix, lengths_tensor)
+    available = int((eligible.sum(dim=1)).min())
+    if m > available:
         raise ValueError(
-            f"m={m} exceeds the shortest valid sequence ({int(lengths_tensor.min())})"
+            f"m={m} exceeds the shortest eligible sequence ({available} after "
+            f"exclude_prefix={exclude_prefix})"
         )
-    masked = tensor.masked_fill(~valid_mask, float("-inf"))
+    masked = tensor.masked_fill(~eligible, float("-inf"))
     order = torch.argsort(masked, dim=1, descending=True, stable=True)
     selected = order[:, :m]
     return selected.squeeze(0) if single else selected
@@ -146,6 +185,7 @@ def top_m_share(
     m: int,
     normalize: bool = True,
     lengths: Optional[Sequence[int]] = None,
+    exclude_prefix: int = 0,
 ) -> Union[float, torch.Tensor]:
     """Score mass carried by the top-``m`` tokens.
 
@@ -153,6 +193,11 @@ def top_m_share(
     of the row's total valid score: this is the per-sample ``A_l``.  With
     ``normalize=False`` the raw summed score is returned (useful when the
     scores are already exact attention mass).
+
+    With ``exclude_prefix=K`` the first ``K`` valid tokens cannot be selected
+    and the normalisation denominator becomes the *residual* total (the sum
+    over eligible tokens), i.e. the returned value is the residual ``A_l``.
+    Use :func:`prefix_mass_share` to report the excluded share ``c_l``.
 
     Returns a Python ``float`` for 1D input and a ``[batch]`` tensor for 2D
     input.
@@ -164,23 +209,67 @@ def top_m_share(
         raise TypeError(f"m must be an int, got {type(m).__name__}")
     if m < 1:
         raise ValueError(f"m must be >= 1, got {m}")
-    if m > int(lengths_tensor.min()):
+    eligible = _eligible_mask(valid_mask, exclude_prefix, lengths_tensor)
+    available = int(eligible.sum(dim=1).min())
+    if m > available:
         raise ValueError(
-            f"m={m} exceeds the shortest valid sequence ({int(lengths_tensor.min())})"
+            f"m={m} exceeds the shortest eligible sequence ({available} after "
+            f"exclude_prefix={exclude_prefix})"
         )
 
-    masked = tensor.masked_fill(~valid_mask, float("-inf"))
+    masked = tensor.masked_fill(~eligible, float("-inf"))
     order = torch.argsort(masked, dim=1, descending=True, stable=True)
     selected_mass = torch.gather(masked, 1, order[:, :m]).sum(dim=1)
 
     if not normalize:
         result = selected_mass
     else:
-        total = tensor.masked_fill(~valid_mask, 0.0).sum(dim=1)
+        total = tensor.masked_fill(~eligible, 0.0).sum(dim=1)
         if (total <= 0).any():
-            raise ValueError("cannot normalise a row whose valid scores sum to zero")
+            raise ValueError(
+                "cannot normalise a row whose eligible scores sum to zero"
+            )
         result = selected_mass / total
 
+    return float(result[0]) if single else result
+
+
+def prefix_mass_share(
+    scores: ScoreLike,
+    prefix: int,
+    lengths: Optional[Sequence[int]] = None,
+) -> Union[float, torch.Tensor]:
+    """Share of the row's valid score carried by the leading ``prefix`` tokens.
+
+    This is the ``c_l`` diagnostic: in the calibration data the first two
+    positions carry most of the attention mass, so ``A_l`` computed on all
+    tokens is almost entirely ``c_l``.  The denominator stays the full valid
+    total (the prefix is not removed from it).
+
+    Returns a Python ``float`` for 1D input and a ``[batch]`` tensor for 2D
+    input.
+    """
+    if not isinstance(prefix, int) or isinstance(prefix, bool):
+        raise TypeError(f"prefix must be an int, got {type(prefix).__name__}")
+    if prefix < 0:
+        raise ValueError(f"prefix must be >= 0, got {prefix}")
+    tensor, valid_mask, single, lengths_tensor = _prepare_score_matrix(
+        scores, lengths
+    )
+    if prefix > int(lengths_tensor.min()):
+        raise ValueError(
+            f"prefix={prefix} exceeds the shortest valid sequence "
+            f"({int(lengths_tensor.min())})"
+        )
+    positions = torch.arange(
+        valid_mask.shape[1], device=valid_mask.device
+    ).unsqueeze(0)
+    prefix_mask = valid_mask & (positions < prefix)
+    prefix_sum = tensor.masked_fill(~prefix_mask, 0.0).sum(dim=1)
+    total = tensor.masked_fill(~valid_mask, 0.0).sum(dim=1)
+    if (total <= 0).any():
+        raise ValueError("cannot normalise a row whose valid scores sum to zero")
+    result = prefix_sum / total
     return float(result[0]) if single else result
 
 
@@ -189,6 +278,7 @@ def layer_sink_scores(
     top_m: int,
     normalize: bool = True,
     lengths: Optional[Sequence[int]] = None,
+    exclude_prefix: int = 0,
 ) -> torch.Tensor:
     """Compute ``A_l`` for every layer.
 
@@ -200,6 +290,9 @@ def layer_sink_scores(
         normalize: whether to return the normalised share (default) or the raw
             top-M mass.
         lengths: optional valid-token lengths when the scores are batched.
+        exclude_prefix: number of leading valid tokens removed from the
+            selection; the share is then normalised by the residual total
+            (the residual ``A_l``).
 
     Returns:
         ``[num_layers]`` float32 tensor.
@@ -225,7 +318,14 @@ def layer_sink_scores(
     if not rows:
         raise ValueError("per_layer_scores must contain at least one layer")
     values = [
-        top_m_share(row, top_m, normalize=normalize, lengths=lengths) for row in rows
+        top_m_share(
+            row,
+            top_m,
+            normalize=normalize,
+            lengths=lengths,
+            exclude_prefix=exclude_prefix,
+        )
+        for row in rows
     ]
     return torch.as_tensor(values, dtype=torch.float32)
 
