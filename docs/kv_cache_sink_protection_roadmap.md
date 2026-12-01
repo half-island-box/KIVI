@@ -901,8 +901,8 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 ### 任务
 
 1. 扩展 `benchmark.py` 或新增 experiment runner，**层间分配与 token 选择保持两条正交轴**：
-   - 层间分配 `--configs`：baseline / uniform / random / reverse / attention / quant_error / combined / all_prefill；
-   - token 选择 `--selection`：attention / oracle / fixed_window / random / first；`key_norm` 只作旧版 proxy 诊断，不进入主矩阵、不作对照；
+   - 层间分配 `--configs`：M3 只跑 `attention`（主方法）与 `uniform`（层间异质性消融）；`baseline` / `all_prefill` 作为特殊表行；`random` / `reverse` / `quant_error` / `combined` 不在 M3 重跑，只引用 M2 的 PPL 诊断（budget-only 全距 0.0018）。代码保留这些选项供附录复核；
+   - token 选择 `--selection`：M3 主实验只跑 `attention`（主方法）、`fixed_window`（主对照）、`random`（机会基线）；`oracle` / `first` 可选、不进主表；`key_norm` 只作旧版 proxy 诊断，不进入 M3；
    - `force_prefix`、`total_budget`、`selection_offset`、`eta`、`lambda`、`top_m`；
    - budget plan 路径与校准集 ID。
 2. 公平对比与口径：
@@ -919,7 +919,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
      - `all_prefill`：保护全部 prefill token，是保护族内的上界；decode token 仍走量化，**不等同于 FP16**；
      - budget-only attention（fp=0，320 槽）↔ fixed_window：同预算、同无前缀，隔离“选 token”信号；
      - prefix-only（fp=2，0 槽）与 full random（fp=2，256 槽）：拆分前缀贡献与随机选 token 的机会基线；
-     - 其他层间分配策略（random / reverse / attention-only / quant-error-only / combined）：M2 实测差异在噪声内，只作诊断；
+     - 层间异质性消融：`uniform` 分配 + attention 选 token（一次），与主方法比较；`random` / `reverse` / `quant_error` / `combined` 只引用 M2 的 PPL 诊断（全距 0.0018），不在 M3 重跑；
      - 旧版 `key_norm`：proxy 模式诊断，**永不进入对照组**。
 4. 优先评测仓库已有 LongBench 长输入短输出任务；沿用 `pred_long_bench.py` / `eval_long_bench.py` 的 8 任务口径（或 M3 明确子集），评分口径与 M0 一致。
 5. 补充 PPL 与 RULER/NIAH runner：
@@ -941,13 +941,14 @@ results/sink/
 
 ### 验收标准
 
-- [ ] 主矩阵完成：FP16/BF16、KIVI default、本方法、`fixed_window` 主对照；上界 / 机制拆解行（`all_prefill`、budget-only attention、prefix-only、full random）齐全；
+- [ ] 主矩阵完成：FP16/BF16、KIVI default、本方法、`fixed_window` 主对照；上界 / 机制拆解行（`all_prefill`、budget-only attention、prefix-only、full random、`uniform` 层间消融）齐全；
+- [ ] M3 不重跑 `random` / `reverse` / `quant_error` / `combined` 分配策略；正文引用 M2 的 PPL 诊断（budget-only 全距 0.0018）并注明；
 - [ ] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动；
 - [ ] 主表格包含精度（LongBench / PPL / RULER-NIAH）、理论 FP bytes/token、metadata 估计；
 - [ ] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数；
 - [ ] 量化三个差值：本方法 vs KIVI default；本方法 vs `fixed_window`；budget-only attention vs `fixed_window`（同预算、同无前缀，隔离 selection）；
 - [ ] 固定前缀贡献明确（M2 8×2048：占主方法增益 85.5% / 占 `all_prefill` 上界 79.5%），并在 LongBench 上复核或说明不可比；
-- [ ] 层间分配策略差异是否在噪声内给出明确结论（正 / 负结果均可）；
+- [ ] 层间异质性只跑 `attention` vs `uniform` 一次，结合 M2 的 0.0018 给出“噪声内 / 外”的明确结论（正 / 负结果均可）；
 - [ ] “静态 top-k vs 在线选择”机制消融有明确结果；
 - [ ] `key_norm` 不进入对照组；其数字仅作旧版 proxy 诊断；
 - [ ] MultiAlloc 的预算口径差异在表注中说明（或明确标注未复现）。
@@ -1241,9 +1242,9 @@ results/sink/
 2. 本方法：$A_l$ 层间异质预算 + attention 选 token；
 3. 层间统一 `fixed_window` 主对照（fp=0，320 槽，位置 2–11，不读分数）；
 4. 机制拆解：budget-only attention vs `fixed_window`（隔离 selection）、prefix-only、full random；
-5. 其余层间分配策略：uniform / random / reverse / attention-only / quant-error-only / combined（诊断，不进入主表）；
+5. 层间异质性消融：`uniform` 分配一次；`random` / `reverse` / `quant-error-only` / `combined` 只引用 M2 PPL 诊断（全距 0.0018），M3 不重跑；
 6. 静态组内 top-$k$ vs 在线 prefill 选择；
-7. oracle token selection；
+7. oracle token selection（可选，不进主表）；
 8. MultiAlloc 外部 baseline（预算口径允许时复现，否则单列并注明差异）；
 9. combined static vs full dynamic（dynamic 在 M4 验证）；
 10. 核心预算与 eta 消融。
