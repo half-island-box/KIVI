@@ -362,8 +362,31 @@ def _normalise_static_payload(payload, num_layers: int) -> List[List[int]]:
     return result
 
 
-def _load_static_selection(path: str, num_layers: int) -> List[List[int]]:
+def _load_static_selection(
+    path: str,
+    num_layers: int,
+    expected_force_prefix: Optional[int] = None,
+    expected_total_budget: Optional[int] = None,
+) -> List[List[int]]:
     payload = json.loads(Path(os.path.expanduser(path)).read_text(encoding="utf-8"))
+    if (
+        expected_force_prefix is not None
+        and payload.get("force_prefix") is not None
+        and int(payload["force_prefix"]) != expected_force_prefix
+    ):
+        raise SystemExit(
+            f"{path}: force_prefix={payload['force_prefix']} does not match the "
+            f"M3 method ({expected_force_prefix})"
+        )
+    if (
+        expected_total_budget is not None
+        and payload.get("total_budget") is not None
+        and int(payload["total_budget"]) != expected_total_budget
+    ):
+        raise SystemExit(
+            f"{path}: total_budget={payload['total_budget']} does not match the "
+            f"M3 method ({expected_total_budget})"
+        )
     return _normalise_static_payload(payload, num_layers)
 
 
@@ -684,7 +707,10 @@ def main(argv=None) -> int:
     if any(spec.selection == "static" for spec in methods):
         if args.static_selection_json:
             static_positions = _load_static_selection(
-                args.static_selection_json, num_layers
+                args.static_selection_json,
+                num_layers,
+                expected_force_prefix=get_method("method").force_prefix,
+                expected_total_budget=get_method("method").total_budget,
             )
         elif args.freeze_static_out:
             _log("freezing static selection on a calibration prefill ...")

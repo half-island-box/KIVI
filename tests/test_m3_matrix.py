@@ -125,6 +125,33 @@ class StaticPayloadTest(unittest.TestCase):
                 m3._load_static_selection(str(path), 2), [[1, 2], [3, 4]]
             )
 
+    def test_file_loader_validates_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "static.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "force_prefix": 2,
+                        "total_budget": 256,
+                        "layers": [[1, 2], [3, 4]],
+                    }
+                )
+            )
+            self.assertEqual(
+                m3._load_static_selection(
+                    str(path), 2, expected_force_prefix=2, expected_total_budget=256
+                ),
+                [[1, 2], [3, 4]],
+            )
+            with self.assertRaises(SystemExit):
+                m3._load_static_selection(
+                    str(path), 2, expected_force_prefix=0
+                )
+            with self.assertRaises(SystemExit):
+                m3._load_static_selection(
+                    str(path), 2, expected_total_budget=320
+                )
+
 
 class RunRecordsTest(unittest.TestCase):
     def test_filters_by_contract_and_dedupes(self):

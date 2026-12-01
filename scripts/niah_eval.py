@@ -287,7 +287,10 @@ def main(argv=None) -> int:
                 raise SystemExit("static_attention needs --static_selection_json")
             matrix = longbench._matrix_module()
             static_positions = matrix._load_static_selection(
-                args.static_selection_json, num_layers
+                args.static_selection_json,
+                num_layers,
+                expected_force_prefix=spec.force_prefix,
+                expected_total_budget=spec.total_budget,
             )
         # Borrow the LongBench wiring with the NIAH length basis.
         options = longbench._matrix_module()._options_for_spec(
