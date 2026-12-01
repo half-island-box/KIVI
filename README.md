@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_baseline_v1.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
+> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
 
 ## Overview
 
