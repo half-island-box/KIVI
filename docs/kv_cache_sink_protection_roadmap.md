@@ -600,9 +600,10 @@ python -m kivi_sink.report \
 #    Llama-3-Instruct 取 K=2（BOS + start-header）；换模型 / template 需重扫前缀
 python -m kivi_sink.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --mode both --max-length 512 --samples 8 --force-prefix 2 \
+    --mode both --max-length 512 --samples 8 --force-prefix 2 --device 7\
     --output results/sink/calibration/llama31_both_prefix2.json \
-    --save-token-scores results/sink/calibration/llama31_both_prefix2.npz
+    --save-token-scores results/sink/calibration/llama31_both_prefix2.npz \
+    > logs/m1_prefix2.log 2>&1 &
 python -m kivi_sink.report \
     --input results/sink/calibration/llama31_both_prefix2.json --min-samples 8
 ```
@@ -624,6 +625,56 @@ python -m kivi_sink.report \
 ### 目标
 
 在不修改 CUDA kernel 的情况下验证核心算法收益。
+
+### M2 架构图
+
+M2 的关键边界是：**离线算预算，在线用运行时 patch 验证，评测只跑 PPL**。`models/`、`quant/`、CUDA kernel 与 `use_flash=True` 断言都不改动；fake-quant 保留一份 FP 参照，因此精度信号可用，但没有显存/速度收益。
+
+```mermaid
+flowchart TD
+    subgraph CAL["校准（独立进程，与评测集隔离）"]
+        M1["M1 calibration JSON<br/>full / residual A_l"]
+        CTX["LongBench narrativeqa<br/>或 --calibration-jsonl held-out 文本"]
+        MEAS["kivi_sink.measure<br/>prototype prefill（全 FP，不走量化 kernel）"]
+        CTX --> MEAS
+        MEAS --> VEC["A_l：top-M attention mass<br/>E_l：K/V fake-quant 重构误差"]
+        M1 --> VEC
+    end
+
+    subgraph PLAN["离线预算（CPU 可独立运行）"]
+        VEC --> ALLOC["kivi_sink.allocation<br/>最大余数法 → P_l<br/>uniform / random / reverse /<br/>attention / quant_error / combined"]
+        ALLOC --> SPLIT["约束 1 ≤ P_l ≤ P_max<br/>S_l + D_l 按 eta 拆分<br/>force_prefix 不参与 P_l"]
+        SPLIT --> PLANJSON["kivi_sink.config<br/>budget plan JSON（P/S/D/R）<br/>等 FP byte 校验"]
+    end
+
+    subgraph RUN["在线 prefill / decode（kivi_sink.prototype，运行时 patch）"]
+        PLANJSON --> OPT["每层 LayerOptions<br/>budget = force_prefix + P_l"]
+        OPT --> PATCH["enable_fake_quant<br/>替换 self_attn.forward<br/>（disable 可原样还原）"]
+        PATCH --> SEL["kivi_sink.selection<br/>固定前缀 + 残差 top-S<br/>attention / oracle / key_norm /<br/>random / first"]
+        SEL --> CACHE["fake-quant cache<br/>K per-channel / V per-token<br/>scale-preserving：保护 token 覆盖回 FP"]
+        CACHE --> ATTN["prototype attention<br/>量化池（替换后）+ FP 残差 / recent window<br/>普通 matmul + 单次 softmax"]
+    end
+
+    subgraph EVAL["评测（scripts/m2_oracle.py）"]
+        ATTN --> PPL["decode-based WikiText PPL<br/>baseline / 各分配策略 / all_prefill"]
+        PPL --> OUT["JSON：plans + A_l/E_l + PPL<br/>delta_vs_baseline + peak_mem"]
+        OUT --> JUDGE["判读顺序<br/>all_prefill 上界 → attention vs uniform →<br/>oracle vs attention"]
+    end
+
+    KIVI["真实 KIVI：models/*_kivi.py + quant/ + kivi_gemv<br/>use_flash=True 断言（M2 不修改）"]
+    CACHE -. "数值契约：与 quant/new_pack.py pack/unpack 对齐" .-> KIVI
+    ATTN -. "fused GEMV 对齐 / 显存收益留到 M4 kernel" .-> KIVI
+```
+
+读图要点：
+
+- **三条边界**：离线预算（CPU，可 `--plans_only` 无模型运行）→ 在线 prefill/decode（`enable_fake_quant` 逐实例 patch `self_attn.forward`）→ PPL 评测。patch 只作用于本次进程，`disable_fake_quant` 可恢复原 forward，`models/` 与 `quant/` 的源码不变。
+- **A_l / E_l 来源**：`A_l` 可复用 M1 的 calibration JSON（注意 `query_fraction`/`top_m` 要与本次一致），也可用 `--measure_only` 按 M2 口径重测；`E_l` 是同一份 K/V 在 prefill 调度下的 fake-quant 重构误差。两者都通过 `--a_l_json`/`--e_l_json` 进入分配器。
+- **预算口径**：`P_l = S_l + D_l` 是唯一可自由分配的槽位；`force_prefix`（默认 2）每层固定保护、不参与 `P_l`；`R` 是 recent FP window，不占 `P_l` 但计入 FP byte。所有策略 `ΣP_l` 相同，比较才满足等 FP byte。
+- **保护语义**：先按全量 token 算 K per-channel / V per-token 的 scale/min，非保护 token 用 fake-quant 值，保护 token 覆盖回原始 FP——保护谁不改变其余 token 的量化网格。
+- **两条正交轴**：`--configs` 只选层间分配策略，`--selection` 只选 token（`oracle` 是保护上界参照，`key_norm` 是 flash-compatible proxy）。不要把它们混写进同一个参数。
+- **数值契约**：fake-quant cache 与 `quant/new_pack.py` 的 pack/unpack 对齐；attention 用普通 matmul 而非 fused GEMV，因此 M2 只证明“量化数值 + 调度语义”正确，真实 kernel 对齐与显存收益留到 M4。
+- 模块职责与更多细节见 `docs/m2_fake_quant_protection.md`；命令与验收状态见下文“M2 实现与验证”。
 
 ### 任务
 
@@ -723,7 +774,7 @@ mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 --force_prefix 2 \
+    --device 7 --k_bits 2 --v_bits 2 --force_prefix 2 \
     --measure_only --calibration_samples 8 --calibration_max_length 512 \
     --calibration_out results/sink/m2/llama31_e_l.json \
     > logs/m2_measure.log 2>&1 &
@@ -733,7 +784,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 \
+    --device 7 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 512 --windows 4 \
     --total_budget 256 --force_prefix 2 --selection attention \
     --configs baseline,uniform,random,reverse,attention,all_prefill \
@@ -744,7 +795,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 \
+    --device 7 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 256 --force_prefix 2 --selection attention \
     --configs baseline,uniform,random,reverse,attention,quant_error,combined \
@@ -757,7 +808,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 \
+    --device 7 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 256 --force_prefix 2 \
     --configs attention --selection oracle \
@@ -768,7 +819,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 \
+    --device 1 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 256 --force_prefix 2 \
     --configs attention --selection key_norm \
@@ -780,6 +831,35 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑。
 
 判读顺序：先看 `baseline` vs `all_prefill` 的上界收益；再看层间分配 `attention` 是否显著高于 `uniform`/`random`；最后在固定分配下比较 token 选择，若 `oracle` 明显高于 `attention`，说明应改用 `attention × quant error` 或更强 proxy。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。
+
+#### force_prefix 消融（前缀贡献 vs 层间预算贡献）
+
+所有正式口径都固定 `--force_prefix 2`（每层前 2 个 token 恒保护），合计 `2×32=64` 槽，占总保护槽 `320` 的 20%；而 BOS 通常是每层最强的 sink。因此“attention≈uniform≈random”很可能被固定前缀掩盖。用下面的 4 点分解把两种贡献分开（等 FP 预算 `320 = force_prefix×32 + total_budget`）：
+
+| 实验 | force_prefix | total_budget | 隔离的量 |
+| --- | --- | --- | --- |
+| baseline | 0 | 0 | 纯 2-bit |
+| prefix-only | 2 | 0 | 只保护前缀（P_l=0） |
+| budget-only | 0 | 320 | 只靠层间分配选 token |
+| full | 2 | 256 | 当前口径（=320 槽） |
+
+一键脚本（nohup 保活，GPU 号/模型可传参）：
+
+```bash
+bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B-Instruct
+# 产物：results/sink/m2/llama31_{prefix_only,budget_only,full_320}.json
+# 日志：logs/m2_{prefix_only,budget_only,full_320}.log
+```
+
+脚本内三条命令与上表一一对应（`--force_prefix 2 --total_budget 0` / `--force_prefix 0 --total_budget 320` / `--force_prefix 2 --total_budget 256`），并让每个作业按自身 `force_prefix` 自动重测 `A_l`（`query_fraction=0.25`，避免复用 qf=1.0 的 `llama31_both_prefix2.json`）。
+
+判读：
+
+- 若 prefix-only 已接近 full → 增益主要来自固定前缀，层间“异质性分配”的卖点需重新论证；
+- 若 budget-only 下 attention 明显高于 uniform/random → 之前的无区分度是被固定前缀掩盖，M2 可判 pass；
+- 若 budget-only 仍无区分 → 层间分配在该 benchmark 上不敏感，转向 token 级分配。
+
+> token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。
 
 验收状态：
 

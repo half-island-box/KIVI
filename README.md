@@ -296,7 +296,7 @@ python -m kivi_sink.report \
 python -m unittest discover -s tests -v
 ```
 
-Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `--force-prefix K` treats the leading `K` tokens as an always-protected prefix (use `K=2` for Llama-3-Instruct: BOS + start-header; verify per model/template): the artifact then also carries the prefix mass `c_l` and a *residual* `A_l` whose top-M selection excludes those `K` positions and normalises by the residual total. `python -m kivi_sink.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
+Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `--force-prefix K` treats the leading `K` tokens as an always-protected prefix (use `K=2` for Llama-3-Instruct: BOS + start-header; verify per model/template): the artifact then also carries the prefix mass `c_l` and a *residual* `A_l` whose top-M selection excludes those `K` positions and normalises by the residual total. `python -m kivi_sink.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. Proxy validity now also reports a **residual top-m recall / Jaccard** (`proxy_residual_recall`): the overlap between the proxy's top-`m` and the exact attention top-`m` on post-prefix tokens, which is the metric that matches how `select_tokens` ranks tokens. The current key-norm proxy scores recall@4/8 = 0.000 against a chance floor of ~0.008/0.016, so it is not yet usable in the flash path. See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
 
 ### M2 fake-quant protection (prototype)
 
@@ -340,6 +340,22 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling. `--configs` only takes layer-allocation strategies — `oracle`, `key_norm`, `random` and `first` are **token-selection modes** passed via `--selection` (e.g. `--selection oracle` ranks by attention × per-token quantisation error; `--selection key_norm` uses the flash-compatible proxy), so compare them by rerunning with a different `--selection`. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
 
+**force_prefix ablation.** Every formal run keeps `--force_prefix 2`, so 64 of the 320 protected slots (20%) are always the first two tokens per layer — and BOS is usually each layer's strongest sink, which may be masking the layer-allocation effect. `scripts/m2_force_prefix_ablation.sh` launches a four-point decomposition under `nohup`, all at the same 320-slot FP budget:
+
+| run | force_prefix | total_budget | isolates |
+| --- | --- | --- | --- |
+| baseline | 0 | 0 | plain KIVI-2bit |
+| prefix-only | 2 | 0 | forced prefix only (`P_l=0`) |
+| budget-only | 0 | 320 | layer allocation only |
+| full | 2 | 256 | current setting (=320 slots) |
+
+```bash
+bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B-Instruct
+# -> results/sink/m2/llama31_{prefix_only,budget_only,full_320}.json
+```
+
+Each job re-measures `A_l` at `query_fraction=0.25` with its own `force_prefix` basis, so the calibration basis matches the run (no reuse of the qf=1.0 `llama31_both_prefix2.json`). If prefix-only ≈ full, the gain is mostly the fixed sink; if `attention` beats `uniform`/`random` only under budget-only, the fixed prefix had been hiding the layer signal.
+
 ## Repository layout
 
 ```text
@@ -347,7 +363,7 @@ models/        KIVI implementations for Llama and Mistral (*_kivi.py)
 quant/         Triton quantization/packing + CUDA extension (kivi_gemv)
 utils/         argument parsing and data helpers
 config/        model paths, max lengths, and LongBench prompts
-scripts/       long_test.sh, m0_baseline.py, m2_oracle.py
+scripts/       long_test.sh, m0_baseline.py, m2_oracle.py, m2_force_prefix_ablation.sh
 kivi_sink/     M1 calibration + M2 fake-quant, allocation, selection, prototype
 tests/         unit tests for kivi_sink (CPU only)
 docs/          research plan, roadmap, code walkthrough, LongBench results
