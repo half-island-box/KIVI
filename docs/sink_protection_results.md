@@ -300,3 +300,22 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | `llama31_uniform_first.json` | **待跑**：纯位置基线 |
 | `llama31_windows16.json` | **待跑**：16 窗口复核，检验小差距是否泛化 |
 | `llama31_uniform_random_seed{0,1,2}.json` | **待跑**：`random` 选 token 的多 seed 平均 |
+
+---
+
+## M3：主 baseline 矩阵（实现完成，GPU 待跑）
+
+M3 的矩阵与三条评测链路已冻结在 `kivi_sink/m3.py` / `scripts/m3_*.py`，完整口径见 `docs/m3_main_matrix.md`。**本文不预填 M3 的 GPU 数字**：PPL / LongBench / NIAH 均需在 3090 上执行 `scripts/m3_gpu_runs.sh` 后由 `scripts/m3_summary.py` 生成。
+
+| 行 | 层间分配 | token 选择 | force_prefix | 槽位 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| `method` | `attention` | `attention` | 2 | 256+64 | runner 就绪 |
+| `fixed_window` | `uniform` | `fixed_window [2,12)` | 0 | 320 | runner 就绪 |
+| `budget_only_attention` | `attention` | `attention` | 0 | 320 | runner 就绪 |
+| `prefix_only` | — | 前缀 | 2 | 0+64 | runner 就绪 |
+| `all_prefill` | — | 全 prefill | 0 | 512/层 | runner 就绪（仅 PPL） |
+| `full_random` | `attention` | `random`（3 seeds） | 2 | 256+64 | runner 就绪 |
+| `uniform_attention` | `uniform` | `attention` | 2 | 256+64 | runner 就绪 |
+| `static_attention` | `attention` | 冻结 top-k | 2 | 256+64 | runner 就绪 |
+
+不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的 budget-only 全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。

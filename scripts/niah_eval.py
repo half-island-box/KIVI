@@ -259,16 +259,18 @@ def main(argv=None) -> int:
     if args.method not in REFERENCE_METHODS:
         longbench = _longbench_runner()
         spec = get_method(args.method)
-        a_l = longbench._load_scores(args.a_l_json, "a_l", 2, "residual")
-        a_l_full = None
-        if spec.force_prefix == 0:
-            try:
-                a_l_full = longbench._load_scores(args.a_l_json, "a_l", 0, "full")
-            except SystemExit:
-                a_l_full = a_l
-        basis = a_l if spec.force_prefix > 0 else (a_l_full or a_l)
-        if basis is None:
-            raise SystemExit(f"{args.method} needs --a_l_json")
+        basis = None
+        if spec.allocation == "attention":
+            a_l = longbench._load_scores(args.a_l_json, "a_l", 2, "residual")
+            a_l_full = None
+            if spec.force_prefix == 0:
+                try:
+                    a_l_full = longbench._load_scores(args.a_l_json, "a_l", 0, "full")
+                except SystemExit:
+                    a_l_full = a_l
+            basis = a_l if spec.force_prefix > 0 else (a_l_full or a_l)
+            if basis is None:
+                raise SystemExit(f"{args.method} needs --a_l_json")
         plan = longbench._plan_for_method(args.method, args, num_layers, basis)
 
         # ``_options_for_spec`` only reads these fields; the NIAH length basis

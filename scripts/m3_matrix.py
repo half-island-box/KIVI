@@ -601,10 +601,7 @@ def main(argv=None) -> int:
         num_layers = len(model.model.layers)
         config = model.config
         args.num_kv_heads = int(getattr(config, "num_key_value_heads", args.num_kv_heads))
-        args.head_dim = int(
-            getattr(config, "hidden_size", args.head_dim * args.num_kv_heads)
-            // getattr(config, "num_attention_heads", 1)
-        )
+        args.head_dim = int(config.hidden_size // config.num_attention_heads)
 
     if num_layers is None:
         raise SystemExit(
@@ -678,7 +675,8 @@ def main(argv=None) -> int:
             },
         }
         _write_json(payload, str(json_out))
-        _log(f"built {len(plans)} plan(s); no model loaded")
+        built = sum(1 for plan in plans.values() if plan is not None)
+        _log(f"built {built} plan(s); no model loaded")
         return 0
 
     if any(spec.selection == "static" for spec in methods):

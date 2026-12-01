@@ -289,16 +289,20 @@ def main(argv=None) -> int:
     metadata = None
     if args.method not in REFERENCE_METHODS:
         spec = get_method(args.method)
-        a_l = _load_scores(args.a_l_json, "a_l", 2, "residual")
-        a_l_full = None
-        if spec.force_prefix == 0:
-            try:
-                a_l_full = _load_scores(args.a_l_json, "a_l", 0, "full")
-            except SystemExit:
-                a_l_full = a_l
-        basis = a_l if spec.force_prefix > 0 else (a_l_full or a_l)
-        if basis is None:
-            raise SystemExit(f"{args.method} needs --a_l_json")
+        basis = None
+        if spec.allocation == "attention":
+            a_l = _load_scores(args.a_l_json, "a_l", 2, "residual")
+            a_l_full = None
+            if spec.force_prefix == 0:
+                try:
+                    a_l_full = _load_scores(args.a_l_json, "a_l", 0, "full")
+                except SystemExit:
+                    a_l_full = a_l
+            basis = a_l if spec.force_prefix > 0 else (a_l_full or a_l)
+            if basis is None:
+                raise SystemExit(f"{args.method} needs --a_l_json")
+        elif args.plan_in:
+            basis = None
         plan = _plan_for_method(args.method, args, num_layers, basis)
         if spec.selection == "static":
             if not args.static_selection_json:

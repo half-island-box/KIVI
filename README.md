@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-11-22):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). The upstream KIVI baseline is runnable today; the sink-aware research modules are **not implemented yet**. Milestone **M0** is in progress: the **Llama-first (L1)** strategy is confirmed, the Llama model configs and the baseline recorder are in place, and the static check passes. GPU-dependent smoke tests and baseline repeats still need to run on an NVIDIA GPU. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md) and the [M0 baseline record](docs/m0_llama_baseline.md).
+> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_baseline_v1.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
 
 ## Overview
 
@@ -51,10 +51,10 @@ Design constraints:
 
 | Stage | Scope | Status |
 |---|---|---|
-| M0 | Run the original KIVI project end to end; agree on the new test model; freeze baselines | In progress — non-GPU setup done; GPU runs pending |
-| M1 | Attention statistics and sink-score prototype | Not started |
-| M2 | Fake-quant protection and layer-wise budget allocation | Not started |
-| M3 | Main baseline matrix and long-context accuracy experiments | Not started |
+| M0 | Run the original KIVI project end to end; agree on the new test model; freeze baselines | `baseline_v1` frozen (FP16 51.32 / KIVI-2bit 50.73 / KIVI-4bit 51.18); repeats pending |
+| M1 | Attention statistics and sink-score prototype | Done — exact `A_l`, proxy diagnostics, calibration artifacts |
+| M2 | Fake-quant protection and layer-wise budget allocation | Done — 8×2048 PPL: baseline 7.4027 → method 7.0577; control 7.3477 |
+| M3 | Main baseline matrix and long-context accuracy experiments | Implemented — CPU verified; GPU main matrix pending |
 | M4 | Decode-time delayed quantization and dynamic-slot simulation | Not started |
 | M5 | Logical dual-pool cache and segmented attention | Not started |
 | M6 | Efficiency systematization and kernel prototype | Not started |
@@ -370,6 +370,102 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 Each job re-measures `A_l` at `query_fraction=0.25` with its own `force_prefix` basis, so the calibration basis matches the run (no reuse of the qf=1.0 `llama31_both_prefix2.json`). If prefix-only ≈ full, the gain is mostly the fixed sink; if `attention` beats `uniform`/`random` only under budget-only, the fixed prefix had been hiding the layer signal.
 
+### M3 main matrix and long-context evaluation
+
+M3 freezes the comparison the rest of the project refers to. The matrix lives in `kivi_sink/m3.py` and is shared by three runners, so PPL, LongBench and NIAH cannot drift apart:
+
+- **`method`** — layer-wise `A_l` allocation + attention token selection (`force_prefix=2`, 256 dynamic slots = 320 total);
+- **`fixed_window`** — the layer-uniform control: every layer protects positions `[2,12)`, 320 slots, no prefix, no scores;
+- **`budget_only_attention`** — same 320 slots and no prefix, but attention-selected: isolates token *selection*;
+- **`prefix_only`**, **`all_prefill`** (PPL ceiling), **`full_random`** (3 seeds), **`uniform_attention`** (layer-heterogeneity ablation), **`static_attention`** (static top-k vs online selection).
+
+`random` / `reverse` / `quant_error` / `combined` layer allocations are **not re-run**: M3 cites the M2 PPL diagnostic (budget-only spread 0.0018). `key_norm` remains a proxy-mode diagnostic and is never a control.
+
+```mermaid
+flowchart LR
+    REG["kivi_sink/m3.py<br/>M3_MATRIX"] --> PLAN["allocation.py<br/>P_l per layer"]
+    A_L["M1 A_l"] --> PLAN
+    PLAN --> OPT["LayerOptions<br/>fp + P_l"]
+    OPT --> SEL["selection.py<br/>attention / fixed_window /<br/>random / static"]
+    SEL --> PROTO["prototype.py<br/>chunked eager prefill<br/>fake-quant cache"]
+    PROTO --> PPL["m3_matrix.py<br/>512 + 2048 PPL, seeds"]
+    PROTO --> LB["m3_longbench.py<br/>pred/&lt;run&gt; → eval_long_bench.py"]
+    PROTO --> NIAH["niah_eval.py<br/>≤8k single needle"]
+    PPL --> SUM["m3_summary.py"]
+    LB --> SUM
+    NIAH --> SUM
+```
+
+CPU checks (no GPU):
+
+```bash
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+
+# Build every plan and its FP-byte / index metadata without loading a model.
+python scripts/m3_matrix.py \
+    --plans_only --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --num_layers 32 --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m3/plans_only
+
+# Build and inspect the NIAH cases (tokenizer only).
+python scripts/niah_eval.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --cases_only --lengths 1024,2048 --depths 0,0.5,1 --case_seeds 0 \
+    --json_out results/sink/m3/niah/cases.json
+```
+
+GPU runs on one 24GB card, sequential and detached from ssh (`nohup`):
+
+```bash
+mkdir -p logs
+nohup bash scripts/m3_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m3_all.log 2>&1 &
+tail -f logs/m3_all.log
+```
+
+The stages can be run separately:
+
+```bash
+# PPL main matrix (full_random included; 3 seeds, deterministic rows 1 seed)
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --freeze_static_out results/sink/m3/plans/static_selection.json \
+    --out_dir results/sink/m3 --resume > logs/m3_ppl.log 2>&1 &
+
+# LongBench protected row (predictions then the unchanged M0 scorer)
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --max_length 4096 --prefill_chunk 512 --resume \
+    > logs/m3_longbench_method.log 2>&1 &
+python eval_long_bench.py --model Meta-Llama-3.1-8B-Instruct_m3-method_4096_2bits_group32_residual128
+
+# NIAH subset
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/niah_eval.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --lengths 1024,2048,4096,8192 --depths 0,0.25,0.5,0.75,1 \
+    --case_seeds 0,1,2 --prefill_chunk 512 --resume \
+    --json_out results/sink/m3/niah/method.json > logs/m3_niah_method.log 2>&1 &
+
+# Join the three stages into the M3 table
+python scripts/m3_summary.py \
+    --ppl_json results/sink/m3/matrix.json \
+    --longbench_root pred --niah_dir results/sink/m3/niah \
+    --out_md results/sink/m3/summaries/combined.md
+```
+
+LongBench keeps the `baseline_v1` contract: `max_length=4096` and the eight English tasks, scored by `eval_long_bench.py`; FP16 51.32 and KIVI-default 50.73 come from `baseline_v1`, so method rows are reported as deltas against both. The NIAH runner is a controlled ≤8k single-needle subset, not the full RULER suite. MultiAlloc is **not reproduced** in this phase because its budget granularity differs; the table does not mix its numbers. See the [M3 notes](docs/m3_main_matrix.md) (Chinese) for the matrix, metadata accounting, static-selection semantics and the pending GPU checklist.
+
 ## Repository layout
 
 ```text
@@ -377,8 +473,9 @@ models/        KIVI implementations for Llama and Mistral (*_kivi.py)
 quant/         Triton quantization/packing + CUDA extension (kivi_gemv)
 utils/         argument parsing and data helpers
 config/        model paths, max lengths, and LongBench prompts
-scripts/       long_test.sh, m0_baseline.py, m2_oracle.py, m2_force_prefix_ablation.sh
-kivi_sink/     M1 calibration + M2 fake-quant, allocation, selection, prototype
+scripts/       long_test.sh, m0_baseline.py, m2_oracle.py, m3_matrix.py,
+               m3_longbench.py, niah_eval.py, m3_gpu_runs.sh, m3_summary.py
+kivi_sink/     M1 calibration + M2 fake-quant/prototype + M3 matrix/NIAH
 tests/         unit tests for kivi_sink (CPU only)
 docs/          research plan, roadmap, code walkthrough, LongBench results
 example.py, long_context_example.py, mem_spd_test.py
@@ -402,6 +499,7 @@ Accuracy and efficiency will be compared under identical model, tokenization, ge
 - [M0 Llama baseline record (Chinese)](docs/m0_llama_baseline.md) — L1 selection, fixed KIVI config, environment template, GPU TODO list.
 - [M1 calibration notes (Chinese)](docs/m1_sink_calibration.md) — attention stats, sink scores, calibration commands, output schema, GPU TODO list.
 - [M2 fake-quant protection notes (Chinese)](docs/m2_fake_quant_protection.md) — fake-quant contract, budget plan, online selection, oracle PPL runner, acceptance status.
+- [M3 main-matrix notes (Chinese)](docs/m3_main_matrix.md) — frozen matrix, multi-seed rules, static top-k ablation, LongBench/NIAH runners, GPU checklist.
 - [Code walkthrough (Chinese)](docs/KIVI_项目结构与代码链路分析.md) — cache state machine, kernel layout, and extension points.
 - [LongBench results](docs/long_bench.md) — upstream KIVI results for LongChat and Mistral.
 

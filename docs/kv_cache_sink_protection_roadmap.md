@@ -941,17 +941,80 @@ results/sink/
 
 ### 验收标准
 
-- [ ] 主矩阵完成：FP16/BF16、KIVI default、本方法、`fixed_window` 主对照；上界 / 机制拆解行（`all_prefill`、budget-only attention、prefix-only、full random、`uniform` 层间消融）齐全；
-- [ ] M3 不重跑 `random` / `reverse` / `quant_error` / `combined` 分配策略；正文引用 M2 的 PPL 诊断（budget-only 全距 0.0018）并注明；
-- [ ] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动；
-- [ ] 主表格包含精度（LongBench / PPL / RULER-NIAH）、理论 FP bytes/token、metadata 估计；
-- [ ] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数；
-- [ ] 量化三个差值：本方法 vs KIVI default；本方法 vs `fixed_window`；budget-only attention vs `fixed_window`（同预算、同无前缀，隔离 selection）；
-- [ ] 固定前缀贡献明确（M2 8×2048：占主方法增益 85.5% / 占 `all_prefill` 上界 79.5%），并在 LongBench 上复核或说明不可比；
-- [ ] 层间异质性只跑 `attention` vs `uniform` 一次，结合 M2 的 0.0018 给出“噪声内 / 外”的明确结论（正 / 负结果均可）；
-- [ ] “静态 top-k vs 在线选择”机制消融有明确结果；
-- [ ] `key_norm` 不进入对照组；其数字仅作旧版 proxy 诊断；
-- [ ] MultiAlloc 的预算口径差异在表注中说明（或明确标注未复现）。
+> **实现状态（2026-12-01）**：矩阵、三条评测链路、静态消融与汇总工具已实现并通过 CPU 单测；以下带数字的验收项需要在 3090 上执行 `scripts/m3_gpu_runs.sh` 后勾选。如实标注，不预填 GPU 数字。
+
+- [ ] 主矩阵完成：FP16/BF16、KIVI default、本方法、`fixed_window` 主对照；上界 / 机制拆解行（`all_prefill`、budget-only attention、prefix-only、full random、`uniform` 层间消融）齐全（**runner 已实现，GPU 待跑**）；
+- [x] M3 不重跑 `random` / `reverse` / `quant_error` / `combined` 分配策略；正文引用 M2 的 PPL 诊断（budget-only 全距 0.0018）并注明；
+- [x] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动（`kivi_sink/m3.py` 的 `run_seeds` / `aggregate_seed_records`）；
+- [ ] 主表格包含精度（LongBench / PPL / RULER-NIAH）、理论 FP bytes/token、metadata 估计（**汇总脚本已实现，数字待 GPU**）；
+- [ ] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数（**`m3_summary.py` 已固定两列，数字待 GPU**）；
+- [ ] 量化三个差值：本方法 vs KIVI default；本方法 vs `fixed_window`；budget-only attention vs `fixed_window`（同预算、同无前缀，隔离 selection）（**汇总脚本已实现，数字待 GPU**）；
+- [ ] 固定前缀贡献明确（M2 8×2048：占主方法增益 85.5% / 占 `all_prefill` 上界 79.5%），并在 LongBench 上复核或说明不可比（**runner 已实现，LongBench 待跑**）；
+- [ ] 层间异质性只跑 `attention` vs `uniform` 一次，结合 M2 的 0.0018 给出“噪声内 / 外”的明确结论（正 / 负结果均可）（**runner 已实现，PPL 待跑**）；
+- [ ] “静态 top-k vs 在线选择”机制消融有明确结果（**静态模式、冻结产物与 `static_attention` 行已实现，GPU 待跑**）；
+- [x] `key_norm` 不进入对照组；其数字仅作旧版 proxy 诊断；
+- [x] MultiAlloc 的预算口径差异在表注中说明（本阶段明确标注**未复现**：其预算粒度绑定层比特配置，不与 FP 保护槽位直接换算，数字不混表）。
+
+### M3 验证命令
+
+设计、口径、矩阵与限制见 `docs/m3_main_matrix.md`。CPU 与 GPU 命令如下。
+
+```bash
+# CPU：静态检查、单测、只构建预算方案与 metadata、NIAH 用例、合并空表
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+python scripts/m3_matrix.py \
+    --plans_only --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --num_layers 32 --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m3/plans_only
+python scripts/niah_eval.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --cases_only --lengths 1024,2048 --depths 0,0.5,1 --case_seeds 0 \
+    --json_out results/sink/m3/niah/cases.json
+python scripts/m3_summary.py \
+    --ppl_json results/sink/m3/matrix.json \
+    --longbench_root pred --niah_dir results/sink/m3/niah \
+    --out_md results/sink/m3/summaries/combined.md
+
+# GPU：单卡顺序执行 PPL → LongBench → NIAH（nohup 保持 ssh 断开后继续）
+mkdir -p logs
+nohup bash scripts/m3_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m3_all.log 2>&1 &
+tail -f logs/m3_all.log
+
+# GPU：PPL 主矩阵（full_random 自动 3 seeds；冻结静态选择）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --freeze_static_out results/sink/m3/plans/static_selection.json \
+    --out_dir results/sink/m3 --resume > logs/m3_ppl.log 2>&1 &
+
+# GPU：LongBench 主方法与主对照（先预测，再用 M0 评分器）
+for method in method fixed_window; do
+  nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+      python scripts/m3_longbench.py \
+      --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+      --device 4 --k_bits 2 --v_bits 2 --method "$method" \
+      --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+      --max_length 4096 --prefill_chunk 512 --resume \
+      > "logs/m3_longbench_${method}.log" 2>&1
+  run=$(ls -td "pred/Meta-Llama-3.1-8B-Instruct_m3-${method}_"* | head -1)
+  python eval_long_bench.py --model "$(basename "$run")"
+done
+
+# GPU：NIAH 子集（≤8k，单 needle）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/niah_eval.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --lengths 1024,2048,4096,8192 --depths 0,0.25,0.5,0.75,1 \
+    --case_seeds 0,1,2 --prefill_chunk 512 --resume \
+    --json_out results/sink/m3/niah/method.json > logs/m3_niah_method.log 2>&1 &
+```
 
 ---
 
