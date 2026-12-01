@@ -22,7 +22,7 @@ KV Cache 低比特 PTQ 中，attention sink token 对长上下文性能很重要
 
 核心问题：
 
-1. 在相同 FP byte budget 下，基于层间 sink 依赖分数的 token 保护是否优于 uniform、random、reverse 和单一指标分配？
+1. 在相同 FP byte budget 下，基于 sink attention 分数的 token 保护相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为上界），以及它相对“层间统一预算 + key_norm 选 token”对照的优势有多大；层间异质分配作为方法设定保留，其单独贡献按方向性证据报告。
 2. 新生成 token 是否需要延迟量化与动态保留，而不是仅依赖 KIVI 默认 recent FP window？
 
 ## 2. 底座选择：为什么主实验使用 KIVI
