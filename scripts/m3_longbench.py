@@ -347,6 +347,7 @@ def main(argv=None) -> int:
         "max_length": args.max_length,
         "prefill_chunk": args.prefill_chunk,
         "query_fraction": args.query_fraction,
+        "seed": args.seed,
         "plan": plan.to_dict() if plan is not None else None,
         "metadata": metadata,
         "tasks": tasks,
