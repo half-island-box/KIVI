@@ -313,6 +313,7 @@ def main(argv=None) -> int:
                 num_layers,
                 expected_force_prefix=spec.force_prefix,
                 expected_total_budget=spec.total_budget,
+                expected_plan_fingerprint=matrix._plan_fingerprint(plan),
             )
         options = _options_for_method(
             args.method, plan, args, num_layers, static_positions

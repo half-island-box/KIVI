@@ -24,6 +24,11 @@ def _args(**overrides):
         windows=8,
         query_fraction=0.25,
         prefill_chunk=0,
+        score_mode="residual",
+        a_l_json=None,
+        static_selection_json=None,
+        a_l_fingerprint=None,
+        a_l_full_fingerprint=None,
         residual_length=128,
         num_kv_heads=8,
         head_dim=128,
@@ -125,6 +130,40 @@ class StaticPayloadTest(unittest.TestCase):
                 m3._load_static_selection(str(path), 2), [[1, 2], [3, 4]]
             )
 
+    def test_plan_fingerprint_and_stale_artifact(self):
+        plan = SimpleNamespace(P=[8, 8, 8])
+        fingerprint = m3._plan_fingerprint(plan)
+        self.assertEqual(fingerprint, m3._value_fingerprint([8.0, 8.0, 8.0]))
+        self.assertNotEqual(
+            fingerprint, m3._plan_fingerprint(SimpleNamespace(P=[9, 8, 7]))
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "static.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "force_prefix": 2,
+                        "total_budget": 24,
+                        "plan_fingerprint": fingerprint,
+                        "layers": [[1, 2], [3, 4], [5, 6]],
+                    }
+                )
+            )
+            self.assertEqual(
+                m3._load_static_selection(
+                    str(path),
+                    3,
+                    expected_plan_fingerprint=fingerprint,
+                ),
+                [[1, 2], [3, 4], [5, 6]],
+            )
+            with self.assertRaises(SystemExit):
+                m3._load_static_selection(
+                    str(path),
+                    3,
+                    expected_plan_fingerprint="different",
+                )
+
     def test_file_loader_validates_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "static.json"
@@ -167,6 +206,12 @@ class RunRecordsTest(unittest.TestCase):
             "decode_length": 2048,
             "windows": 8,
             "query_fraction": 0.25,
+            "score_mode": "residual",
+            "prefill_chunk": 0,
+            "a_l_json": None,
+            "static_selection_json": None,
+            "a_l_fingerprint": None,
+            "a_l_full_fingerprint": None,
             "ppl": 7.0,
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -188,6 +233,57 @@ class RunRecordsTest(unittest.TestCase):
             done = m3._existing_runs(records)
             self.assertIn(("method", 0), done)
 
+    def test_match_rejects_changed_plan_or_calibration(self):
+        args = _args(
+            score_mode="residual",
+            prefill_chunk=0,
+            a_l_json="a.json",
+            static_selection_json=None,
+            a_l_fingerprint="abc",
+            a_l_full_fingerprint="def",
+        )
+        record = {
+            "k_bits": 2,
+            "v_bits": 2,
+            "group_size": 32,
+            "residual_length": 128,
+            "prefill_length": 512,
+            "decode_length": 2048,
+            "windows": 8,
+            "query_fraction": 0.25,
+            "score_mode": "residual",
+            "prefill_chunk": 0,
+            "a_l_json": "a.json",
+            "static_selection_json": None,
+            "a_l_fingerprint": "abc",
+            "a_l_full_fingerprint": "def",
+        }
+        self.assertTrue(m3._record_matches(record, args))
+        self.assertFalse(m3._record_matches(record, _args(
+            score_mode="full",
+            prefill_chunk=0,
+            a_l_json="a.json",
+            static_selection_json=None,
+            a_l_fingerprint="abc",
+            a_l_full_fingerprint="def",
+        )))
+        self.assertFalse(m3._record_matches(record, _args(
+            score_mode="residual",
+            prefill_chunk=512,
+            a_l_json="a.json",
+            static_selection_json=None,
+            a_l_fingerprint="abc",
+            a_l_full_fingerprint="def",
+        )))
+        self.assertFalse(m3._record_matches(record, _args(
+            score_mode="residual",
+            prefill_chunk=0,
+            a_l_json="b.json",
+            static_selection_json=None,
+            a_l_fingerprint="abc",
+            a_l_full_fingerprint="def",
+        )))
+
     def test_match_allows_legacy_record_without_model(self):
         args = _args()
         record = {
@@ -201,6 +297,12 @@ class RunRecordsTest(unittest.TestCase):
             "decode_length": 2048,
             "windows": 8,
             "query_fraction": 0.25,
+            "score_mode": "residual",
+            "prefill_chunk": 0,
+            "a_l_json": None,
+            "static_selection_json": None,
+            "a_l_fingerprint": None,
+            "a_l_full_fingerprint": None,
         }
         self.assertTrue(m3._record_matches(record, args))
         self.assertFalse(m3._record_matches(record, _args(k_bits=4)))

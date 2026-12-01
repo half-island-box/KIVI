@@ -41,6 +41,7 @@ GPU main matrix (nohup survives ssh disconnect)::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -369,8 +370,19 @@ def _load_static_selection(
     num_layers: int,
     expected_force_prefix: Optional[int] = None,
     expected_total_budget: Optional[int] = None,
+    expected_plan_fingerprint: Optional[str] = None,
 ) -> List[List[int]]:
     payload = json.loads(Path(os.path.expanduser(path)).read_text(encoding="utf-8"))
+    recorded_plan = payload.get("plan_fingerprint")
+    if (
+        expected_plan_fingerprint is not None
+        and recorded_plan is not None
+        and recorded_plan != expected_plan_fingerprint
+    ):
+        raise SystemExit(
+            f"{path}: frozen positions were selected under a different layer "
+            "plan; re-freeze with --freeze_static_out"
+        )
     if (
         expected_force_prefix is not None
         and payload.get("force_prefix") is not None
@@ -436,7 +448,7 @@ def _freeze_static_selection(
             mode="attention",
             query_fraction=args.query_fraction,
             seed=layer,
-            prefill_chunk=0,
+            prefill_chunk=args.prefill_chunk,
         )
         for layer in range(num_layers)
     ]
@@ -480,6 +492,7 @@ def _freeze_static_selection(
         "prefill_length": args.calibration_max_length,
         "force_prefix": method.force_prefix,
         "total_budget": method.total_budget,
+        "plan_fingerprint": _plan_fingerprint(plan),
         "query_fraction": args.query_fraction,
         "samples": used,
         "layers": [
@@ -540,13 +553,34 @@ _MATCH_FIELDS = (
     "decode_length",
     "windows",
     "query_fraction",
+    "score_mode",
+    "prefill_chunk",
+    "a_l_json",
+    "static_selection_json",
+    "a_l_fingerprint",
+    "a_l_full_fingerprint",
 )
+
+
+def _value_fingerprint(values: Optional[Sequence[float]]) -> Optional[str]:
+    """Short stable hash of a score vector (detects a different calibration)."""
+    if values is None:
+        return None
+    text = ",".join(f"{float(value):.6f}" for value in values)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _plan_fingerprint(plan) -> Optional[str]:
+    """Hash the per-layer P distribution (same total, different allocation)."""
+    if plan is None:
+        return None
+    return _value_fingerprint([float(value) for value in plan.P])
 
 
 def _record_matches(record: Dict[str, object], args) -> bool:
     """Only aggregate runs measured under this invocation's contract."""
     for field in _MATCH_FIELDS:
-        if record.get(field) != getattr(args, field):
+        if record.get(field) != getattr(args, field, None):
             return False
     model = record.get("model")
     return model is None or model == args.model_name_or_path
@@ -672,6 +706,9 @@ def main(argv=None) -> int:
                 {"a_l": a_l, "e_l": e_l, **calibration_meta}, args.calibration_out
             )
 
+    args.a_l_fingerprint = _value_fingerprint(a_l_resid)
+    args.a_l_full_fingerprint = _value_fingerprint(a_l_full)
+
     plans: Dict[str, object] = {}
     for spec in methods:
         basis = a_l_resid if spec.force_prefix > 0 else (a_l_full or a_l_resid)
@@ -708,11 +745,17 @@ def main(argv=None) -> int:
 
     if any(spec.selection == "static" for spec in methods):
         if args.static_selection_json:
+            method_plan = plans.get("method")
+            if method_plan is None:
+                method_plan = _build_plan_for_spec(
+                    get_method("method"), args, num_layers, a_l_resid, e_l
+                )
             static_positions = _load_static_selection(
                 args.static_selection_json,
                 num_layers,
                 expected_force_prefix=get_method("method").force_prefix,
                 expected_total_budget=get_method("method").total_budget,
+                expected_plan_fingerprint=_plan_fingerprint(method_plan),
             )
         elif args.freeze_static_out:
             _log("freezing static selection on a calibration prefill ...")
@@ -783,6 +826,13 @@ def main(argv=None) -> int:
                         "decode_length": args.decode_length,
                         "windows": args.windows,
                         "query_fraction": args.query_fraction,
+                        "score_mode": args.score_mode,
+                        "prefill_chunk": args.prefill_chunk,
+                        "a_l_json": args.a_l_json,
+                        "static_selection_json": args.static_selection_json,
+                        "a_l_fingerprint": args.a_l_fingerprint,
+                        "a_l_full_fingerprint": args.a_l_full_fingerprint,
+                        "plan_fingerprint": _plan_fingerprint(plan),
                     }
                 )
                 run_records.append(record)

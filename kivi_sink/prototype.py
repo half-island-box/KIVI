@@ -194,12 +194,17 @@ def _attend(
     attention_mask: Optional[torch.Tensor],
     causal: bool,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Scaled dot-product attention; returns ``(output, probabilities)``."""
+    """Scaled dot-product attention; returns ``(output, probabilities)``.
+
+    Probabilities stay float32 (the token scores / selection are computed from
+    them); only the output matmul is cast back to the value dtype.  This keeps
+    the monolithic and chunked prefill paths numerically consistent.
+    """
     scale = query.shape[-1] ** -0.5
     scores = torch.matmul(query.float(), key.float().transpose(2, 3)) * scale
     scores = _additive_mask(scores, attention_mask, causal)
-    probabilities = torch.softmax(scores, dim=-1).to(value.dtype)
-    output = torch.matmul(probabilities, value)
+    probabilities = torch.softmax(scores, dim=-1)
+    output = torch.matmul(probabilities.to(value.dtype), value)
     return output, probabilities
 
 

@@ -273,14 +273,6 @@ def main(argv=None) -> int:
                 raise SystemExit(f"{args.method} needs --a_l_json")
         plan = longbench._plan_for_method(args.method, args, num_layers, basis)
 
-        # ``_options_for_spec`` only reads these fields; the NIAH length basis
-        # is ``max_length`` set above.
-        option_args = SimpleNamespace(
-            max_length=max_length,
-            query_fraction=args.query_fraction,
-            prefill_chunk=args.prefill_chunk,
-            seed=args.seed,
-        )
         static_positions = None
         if spec.selection == "static":
             if not args.static_selection_json:
@@ -291,15 +283,12 @@ def main(argv=None) -> int:
                 num_layers,
                 expected_force_prefix=spec.force_prefix,
                 expected_total_budget=spec.total_budget,
+                expected_plan_fingerprint=matrix._plan_fingerprint(plan),
             )
-        # Borrow the LongBench wiring with the NIAH length basis.
-        options = longbench._matrix_module()._options_for_spec(
-            spec,
-            plan,
-            option_args,
-            num_layers,
-            seed=args.seed,
-            static_positions=static_positions,
+        # ``_options_for_method`` uses args.max_length as the length basis,
+        # which was set to the longest NIAH case above.
+        options = longbench._options_for_method(
+            args.method, plan, args, num_layers, static_positions
         )
         metadata = longbench._matrix_module()._metadata_for_spec(
             spec,
