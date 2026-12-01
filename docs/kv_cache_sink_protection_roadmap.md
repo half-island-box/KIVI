@@ -40,7 +40,7 @@
 
 在固定 KIVI 量化设定与固定有效 FP byte budget 下验证：
 
-1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为 FP 上界），并用一个“层间统一固定窗口（32 层保护同一段位置 2–11，320 槽）”的对照说明 sink attention 信号的不可替代性；`key_norm` 属于 **proxy 模式**的方法，只作旧版 proxy 诊断、**永不作为对照组**（proxy 模式后续会优化）；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
+1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为保护族上界；它保护全部 prefill token、decode token 仍量化，LongBench 另用真实 FP16 参考），并用一个“层间统一固定窗口（32 层保护同一段位置 2–11，320 槽）”的对照说明 sink attention 信号的不可替代性；`key_norm` 属于 **proxy 模式**的方法，只作旧版 proxy 诊断、**永不作为对照组**（proxy 模式后续会优化）；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
 2. 解码期延迟量化与动态 FP slot，是否优于仅在 prefill 后冻结保护集合或仅依赖 KIVI recent FP window；
 3. 该方法在精度、显存、延迟和 metadata 开销之间能否取得可解释 trade-off。
 
@@ -843,7 +843,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first`/`fixed_window` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` 重跑；`key_norm` 只作旧版 proxy 诊断，**不进入对照组**；`fixed_window` 用 `--force_prefix 0 --total_budget 320 --selection_offset 2`，32 层保护同一段位置 2–11。
 
-判读顺序（2026-12-01 修订）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一固定窗口（位置 2–11，320 槽）”的对照说明收益不是来自任意额外 FP 存储。主对照不用任何本项目分数，也不共享 `force_prefix`，因此它与主方法的差异同时包含前缀收益；若要把“attention 选 token”单独隔离，再跑一版 `--force_prefix 2` 的固定窗口（窗口与主方法共享 0、1）。`key_norm` 属于 **proxy 模式**，只保留为旧版 proxy 诊断，**永不进入对照组**；proxy 模式后续会优化。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
+判读顺序（2026-12-01 修订）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一固定窗口（位置 2–11，320 槽）”的对照说明收益不是来自任意额外 FP 存储。主对照不用任何本项目分数，也不共享 `force_prefix`，因此它与主方法的差异同时包含前缀收益；若要把“attention 选 token”单独隔离，用同预算、同无前缀的 budget-only attention（fp=0，320 槽）与 fixed_window 比较（M2 8×2048：7.0608 vs 7.3477，差 +0.2869）。`key_norm` 属于 **proxy 模式**，只保留为旧版 proxy 诊断，**永不进入对照组**；proxy 模式后续会优化。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
 
 #### force_prefix 消融（前缀贡献 vs 层间预算贡献）
 
@@ -892,39 +892,43 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 ## M3：主 baseline 矩阵与长上下文精度实验
 
-**周期建议：1–1.5 周**
+**周期建议：1–1.5 周；若包含“静态 top-k vs 在线选择”消融与 MultiAlloc 外部对照，按 2 周排。**
 
 ### 目标
 
-回答研究问题 1（2026-12-01 修订为主叙事）：相同预算下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益、与“层间统一固定窗口（位置 2–11，320 槽）”对照的差距多大；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断、不作对照；层间异质分配作为方法设定保留，其单独贡献作方向性验证。
+回答研究问题 1（2026-12-01 定调）：相同 FP budget 下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益（以 `all_prefill` 为保护族上界；LongBench 另用真实 FP16）；相对“层间统一固定窗口（32 层固定保护位置 2–11，320 槽）”对照的优势多大；并把 prefix、selection、layer allocation 三个来源拆开。`key_norm` 属 proxy 模式，只作旧版 proxy 诊断、**永不作为对照组**；层间异质分配作为方法设定保留，其单独贡献作方向性证据。M3 仍是静态 prefill 保护，decode 动态槽位留到 M4。
 
 ### 任务
 
-1. 扩展 `benchmark.py` 或新增 experiment runner，支持：
-   - `sink_mode`: none / uniform / random / reverse / attention / quant_error / combined / oracle；
-   - `total_budget`、`eta`、`lambda`、`top_m`；
-   - budget plan 路径与校准集 ID；
-   - position 0 是否强制保护。
-2. 保持公平对比：
-   - 相同模型、tokenizer、生成参数；
-   - 相同 KIVI bits/group/recent window；
-   - 相同有效 FP byte budget；
-   - 报告 metadata 与索引开销。
-3. 建立主 baseline（收敛为四组，其余策略只作诊断）：
-   - FP16/BF16（`all_prefill` 上界）；
+1. 扩展 `benchmark.py` 或新增 experiment runner，**层间分配与 token 选择保持两条正交轴**：
+   - 层间分配 `--configs`：baseline / uniform / random / reverse / attention / quant_error / combined / all_prefill；
+   - token 选择 `--selection`：attention / oracle / fixed_window / random / first；`key_norm` 只作旧版 proxy 诊断，不进入主矩阵、不作对照；
+   - `force_prefix`、`total_budget`、`selection_offset`、`eta`、`lambda`、`top_m`；
+   - budget plan 路径与校准集 ID。
+2. 公平对比与口径：
+   - 相同模型 / tokenizer / 生成参数；相同 KIVI bits / group_size / residual window；相同有效 FP byte budget；
+   - LongBench 沿用 M0 的 4096 max_length，不与其他 120k 结果混表；
+   - 报告 metadata / 索引开销；
+   - deterministic 方法（attention / uniform / fixed_window / first / all_prefill）不跑多 seed；`random` 至少 3 seeds 取平均并报波动。
+3. 主矩阵（四组主表 + 上界/机制拆解）：
+   - FP16/BF16（真实全精度；LongBench 用 `baseline_v1` 的 51.32）；
    - KIVI default；
-   - 本方法：sink attention 保护（$A_l$ 层间异质预算 + attention 选 token）；
-   - 层间统一 token 精度保留对照（uniform 预算 + `fixed_window` 固定位置 2–11；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断、不作对照）；
-   - 其余分配策略（random / reverse / attention-only / quant-error-only / combined）已在 M2 评估，差异在噪声内，只作诊断记录。
-4. 优先评测仓库已有 LongBench 长输入短输出任务；
+   - **本方法**：$A_l$ 层间异质预算 + attention 选 token（`force_prefix=2`）；
+   - **主对照**：层间统一 `fixed_window`（32 层固定保护位置 2–11，320 槽，`force_prefix=0`，不读任何分数）。
+   - 上界与机制拆解（附表，不冒充主对照）：
+     - `all_prefill`：保护全部 prefill token，是保护族内的上界；decode token 仍走量化，**不等同于 FP16**；
+     - budget-only attention（fp=0，320 槽）↔ fixed_window：同预算、同无前缀，隔离“选 token”信号；
+     - prefix-only（fp=2，0 槽）与 full random（fp=2，256 槽）：拆分前缀贡献与随机选 token 的机会基线；
+     - 其他层间分配策略（random / reverse / attention-only / quant-error-only / combined）：M2 实测差异在噪声内，只作诊断；
+     - 旧版 `key_norm`：proxy 模式诊断，**永不进入对照组**。
+4. 优先评测仓库已有 LongBench 长输入短输出任务；沿用 `pred_long_bench.py` / `eval_long_bench.py` 的 8 任务口径（或 M3 明确子集），评分口径与 M0 一致。
 5. 补充 PPL 与 RULER/NIAH runner：
-   - PPL：`ppl_eval.py` 已在 M0 落地（WikiText-2、4096 窗口、相对 FP16 报 delta），M3 直接复用同一口径，不另写实现；
+   - PPL 复用 decode-based WikiText-2 口径（512 prefill + 2048 decode，8 窗口；与 M0/M2 一致），相对 FP16 报 delta；
    - RULER/NIAH：先实现可复现小子集（24GB 单卡下受 logits 张量限制，先做 ≤8k 的版本）；
    - 输出逐任务分数与平均分。
-6. 结果表格必须区分：
-   - 算法收益；
-   - 额外 FP 存储；
-   - 校准/在线统计开销。
+6. 机制消融：**静态组内 top-k vs 在线 prefill 选择**。静态版用与在线版相同的 attention 分数，但保护位置由校准集冻结；在线版按当前序列重新选 token。用同一预算、同一 prefix 口径比较，隔离的是“选择时机”而不是分数差异。
+7. 外部 baseline：MultiAlloc。优先在相同 KV 预算与相同量化后端下复现；若其实现绑定自身的层比特配置，则报告原文数字并明确标注预算口径差异，不把不同口径的数字直接混表。
+8. 结果表格必须区分：算法收益、额外 FP 存储、校准/在线统计开销；并单列 prefix / selection / layer allocation 三个来源。
 
 ### 实验记录建议
 
@@ -937,11 +941,16 @@ results/sink/
 
 ### 验收标准
 
-- [ ] 每个方法至少 3 个随机种子或明确说明确定性任务；
-- [ ] 主表格包含精度、理论 FP bytes/token、metadata 估计；
-- [ ] 主表格同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数；
-- [ ] sink attention 保护相对 KIVI default 的收益、以及相对层间统一固定窗口对照的差距可量化；
-- [ ] 层间分配策略差异是否在噪声内给出明确结论（正/负结果均可）。
+- [ ] 主矩阵完成：FP16/BF16、KIVI default、本方法、`fixed_window` 主对照；上界 / 机制拆解行（`all_prefill`、budget-only attention、prefix-only、full random）齐全；
+- [ ] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动；
+- [ ] 主表格包含精度（LongBench / PPL / RULER-NIAH）、理论 FP bytes/token、metadata 估计；
+- [ ] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数；
+- [ ] 量化三个差值：本方法 vs KIVI default；本方法 vs `fixed_window`；budget-only attention vs `fixed_window`（同预算、同无前缀，隔离 selection）；
+- [ ] 固定前缀贡献明确（M2 8×2048：占主方法增益 85.5% / 占 `all_prefill` 上界 79.5%），并在 LongBench 上复核或说明不可比；
+- [ ] 层间分配策略差异是否在噪声内给出明确结论（正 / 负结果均可）；
+- [ ] “静态 top-k vs 在线选择”机制消融有明确结果；
+- [ ] `key_norm` 不进入对照组；其数字仅作旧版 proxy 诊断；
+- [ ] MultiAlloc 的预算口径差异在表注中说明（或明确标注未复现）。
 
 ---
 
@@ -1215,7 +1224,7 @@ results/sink/
 | 第 0.5–1 周 | M0 Llama 跑通、基线冻结与模型策略确认 | Llama-3.1-8B 基线（Llama-2 已暂停）、环境记录、L1 选型记录 | Llama smoke 通过且 L1 经用户确认；否则先解决环境问题 |
 | 第 1.5–2 周 | M1 可观察 | token score、`A_l`、proxy 相关性 | 层间分数存在非平凡差异；否则转向 head 级或误差项 |
 | 第 3 周 | M2 可保护 | fake-quant、预算分配、oracle 验证 | oracle 保护必须有增益；否则重新定义 score |
-| 第 4–5 周 | M3 主矩阵 | 相同预算 baseline 对比（Llama） | combined 优于 uniform/random/reverse，或形成负结果 |
+| 第 4–5 周 | M3 主矩阵 | 相同预算 baseline 对比（Llama） | 主方法稳定优于 KIVI default；budget-only attention 显著优于 fixed_window（同预算无前缀）；层间分配差异如实标注（噪声内亦可） |
 | 第 5–6 周 | M4 decode | 观察窗与动态槽位（Llama） | 长输出任务显示动态保护必要性 |
 | 第 6–7 周 | M5 logical cache | 三段 cache 与正确性测试（Llama） | 输出对齐 fake-quant；否则保留 dense simulation |
 | 第 7–8.5 周 | M5.5 Qwen2.5 移植 + 1.5B/7B 冒烟 | `qwen2_kivi.py`、cache 契约与移植 smoke | 冒烟通过；否则 Llama 保底 |
@@ -1228,15 +1237,15 @@ results/sink/
 
 ### 必做实验
 
-1. FP16/BF16 与 KIVI default；
-2. Uniform-N；
-3. attention-only allocation；
-4. quant-error-only allocation；
-5. combined allocation；
-6. random allocation；
-7. reverse allocation；
-8. oracle token selection；
-9. combined static vs full dynamic；
+1. FP16/BF16 与 KIVI default；`all_prefill` 作为保护族上界单独列出（不等同于 FP16）；
+2. 本方法：$A_l$ 层间异质预算 + attention 选 token；
+3. 层间统一 `fixed_window` 主对照（fp=0，320 槽，位置 2–11，不读分数）；
+4. 机制拆解：budget-only attention vs `fixed_window`（隔离 selection）、prefix-only、full random；
+5. 其余层间分配策略：uniform / random / reverse / attention-only / quant-error-only / combined（诊断，不进入主表）；
+6. 静态组内 top-$k$ vs 在线 prefill 选择；
+7. oracle token selection；
+8. MultiAlloc 外部 baseline（预算口径允许时复现，否则单列并注明差异）；
+9. combined static vs full dynamic（dynamic 在 M4 验证）；
 10. 核心预算与 eta 消融。
 
 ### 应做实验
@@ -1246,7 +1255,7 @@ results/sink/
 3. lambda；
 4. 校准样本数；
 5. exact query vs last 25% query；
-6. proxy 与 exact score 相关性。
+6. proxy 与 exact score 相关性（`key_norm` 仅作 proxy 诊断，**永不作为对照组**）。
 
 ### 可选实验
 
@@ -1461,7 +1470,7 @@ models/kivi_common.py
 
 L1 不在 Qwen 上重复全部消融。必须复跑：
 
-- [ ] **M3 主矩阵**：FP16、KIVI default、uniform、attention-only、quant-error-only、combined、random、reverse、oracle；
+- [ ] **M3 主矩阵**：FP16、KIVI default、本方法（attention 选 token）、`fixed_window` 主对照、budget-only attention（隔离 selection）；其余分配策略与 `key_norm` 旧版 proxy 诊断可不重复；
 - [ ] **M4 核心对比**：combined static + recent window vs full dynamic，至少一个长输出任务；
 - [ ] **M5 正确性与代表性精度**：dual-pool 与 dense fake-quant 对齐；一个代表性预算下的精度对比；
 - [ ] 层间 `A_l` 异质性与预算分布图，用于和 Llama 对比。
