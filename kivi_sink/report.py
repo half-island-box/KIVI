@@ -42,6 +42,9 @@ DEFAULT_MIN_LAYER_SPEARMAN = 0.5
 DEFAULT_MIN_STABILITY = 0.7
 DEFAULT_MIN_SAMPLES = 3
 DEFAULT_MIN_AL_RANGE = 0.0
+# Residual top-m recall: chance for m/T is ~0.008; require the proxy to more
+# than double a random ranker before treating it as usable for selection.
+DEFAULT_MIN_RESIDUAL_RECALL = 0.5
 
 
 def _finite(value) -> bool:
@@ -183,6 +186,14 @@ def _proxy_validity(correlation: Dict) -> Optional[Dict]:
             1 for value in finite_layer if value > 0
         ),
         "layer_A_spearman_samples": len(finite_layer),
+        "residual_top_m": correlation.get("residual_top_m"),
+        "residual_top_m_recall_mean": _finite_mean(
+            correlation.get("residual_top_m_recall_per_layer") or []
+        ),
+        "residual_top_m_jaccard_mean": correlation.get("residual_top_m_jaccard_mean"),
+        "residual_top_m_chance_recall_mean": correlation.get(
+            "residual_top_m_chance_recall_mean"
+        ),
     }
 
 
@@ -219,6 +230,7 @@ def evaluate_calibration(
     min_samples: int = DEFAULT_MIN_SAMPLES,
     min_al_range: float = DEFAULT_MIN_AL_RANGE,
     max_ci_width: Optional[float] = None,
+    min_residual_recall: float = DEFAULT_MIN_RESIDUAL_RECALL,
 ) -> Dict:
     """Compute M1 metrics and a provisional pass/warn verdict for one artifact."""
     if not isinstance(payload, dict):
@@ -296,6 +308,9 @@ def evaluate_calibration(
         checks.append(
             _check("proxy_layer_spearman", "skip", "exact/proxy comparison not available")
         )
+        checks.append(
+            _check("proxy_residual_recall", "skip", "exact/proxy comparison not available")
+        )
     else:
         token_mean = proxy_validity["token_spearman_mean"]
         checks.append(
@@ -319,6 +334,27 @@ def evaluate_calibration(
                 f"(threshold={min_layer_spearman})",
             )
         )
+        residual_recall = proxy_validity["residual_top_m_recall_mean"]
+        chance = proxy_validity["residual_top_m_chance_recall_mean"]
+        if residual_recall is None:
+            checks.append(
+                _check(
+                    "proxy_residual_recall",
+                    "skip",
+                    "residual top-m recall not in this artifact",
+                )
+            )
+        else:
+            checks.append(
+                _check(
+                    "proxy_residual_recall",
+                    "pass" if residual_recall >= min_residual_recall else "warn",
+                    f"residual top-{proxy_validity.get('residual_top_m')} "
+                    f"recall={_format_optional(residual_recall)} "
+                    f"(chance={_format_optional(chance)}, "
+                    f"threshold={min_residual_recall})",
+                )
+            )
 
     if not finite_stability:
         checks.append(
@@ -406,6 +442,7 @@ def evaluate_calibration(
             "min_samples": min_samples,
             "min_al_range": min_al_range,
             "max_ci_width": max_ci_width,
+            "min_residual_recall": min_residual_recall,
         },
         "checks": checks,
         "verdict": verdict,
@@ -528,6 +565,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional maximum mean bootstrap CI width for A_l.",
     )
+    parser.add_argument(
+        "--min-residual-recall",
+        type=float,
+        default=DEFAULT_MIN_RESIDUAL_RECALL,
+        help="Minimum residual top-m recall of the proxy vs exact attention.",
+    )
     return parser
 
 
@@ -544,6 +587,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         min_samples=args.min_samples,
         min_al_range=args.min_al_range,
         max_ci_width=args.max_ci_width,
+        min_residual_recall=args.min_residual_recall,
     )
     _print_report(report)
     if args.json_out:

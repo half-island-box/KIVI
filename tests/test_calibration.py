@@ -164,6 +164,31 @@ class SyntheticCalibrationTest(unittest.TestCase):
             self.assertIn("exact_prefix_mass_mean", csv_header)
             self.assertIn("residual A_l", stdout)
 
+    def test_residual_top_m_recall_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output, _, _ = self._run(Path(tmp), ["--force-prefix", "2"])
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            correlation = payload["correlation"]
+            self.assertEqual(correlation["residual_top_m"], 2)
+            per_layer = correlation["residual_top_m_recall_per_layer"]
+            self.assertEqual(len(per_layer), 3)
+            for value in per_layer:
+                self.assertGreaterEqual(value, 0.0)
+                self.assertLessEqual(value, 1.0)
+            recall_mean = correlation["residual_top_m_recall_mean"]
+            self.assertGreaterEqual(recall_mean, 0.0)
+            self.assertLessEqual(recall_mean, 1.0)
+            # 16 tokens, 2 prefix -> 14 eligible, chance recall = 2/14.
+            self.assertAlmostEqual(
+                correlation["residual_top_m_chance_recall_mean"], 2 / 14, places=6
+            )
+            for entry in payload["layers"]:
+                self.assertIn("residual_top_m_recall", entry)
+            csv_header = output.with_suffix(".csv").read_text(
+                encoding="utf-8"
+            ).splitlines()[0]
+            self.assertIn("residual_top_m_recall", csv_header)
+
     def test_force_prefix_must_fit_with_top_m(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "bad.json"

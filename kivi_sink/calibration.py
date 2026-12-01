@@ -86,6 +86,7 @@ from kivi_sink.attention_stats import (
     key_norm_scores,
     key_norm_scores_from_projection,
 )
+from kivi_sink.proxy_metrics import top_m_overlap
 from kivi_sink.sink_score import (
     aggregate_layer_statistics,
     layer_sink_scores,
@@ -372,7 +373,7 @@ def _proxy_scores(
         for layer, projection in capture.captured.items()
     }
 
-
+# 模型跑前向并收集sink数据
 def _collect_model_scores(
     args: argparse.Namespace,
 ) -> Tuple[List[_SampleResult], List[str], Dict[str, object]]:
@@ -386,7 +387,7 @@ def _collect_model_scores(
     if args.mode in ("proxy", "both"):
         capture = KProjCapture(model)
 
-    texts = load_calibration_records(args)
+    texts = load_calibration_records(args) # 记载校准数据
     results: List[_SampleResult] = []
     skipped: List[str] = []
 
@@ -405,7 +406,7 @@ def _collect_model_scores(
             attention_mask = encoded.attention_mask.to(device)
             num_tokens = int(input_ids.shape[1])
 
-            required = args.top_m + args.force_prefix
+            required = args.top_m + args.force_prefix # required = 固定前缀的精度保留 + top_m
             if num_tokens < required: # 该seq长度不足以容纳前缀排除 + top_m 则跳过
                 skipped.append(record["id"])
                 print(
@@ -420,6 +421,7 @@ def _collect_model_scores(
                 capture.start()
             try:
                 with torch.no_grad():
+                    # 模型前向
                     outputs = model(
                         input_ids=input_ids,
                         attention_mask=attention_mask,
@@ -439,6 +441,7 @@ def _collect_model_scores(
                         "model did not return attention weights; exact mode needs "
                         "a Hugging Face model with eager attention"
                     )
+                # exact模式下，取每一层的attention权重
                 exact = {
                     layer: attention_mass_from_weights(
                         weight, args.query_fraction
@@ -602,7 +605,7 @@ def _layer_ids(results: Sequence[_SampleResult], mode: str) -> List[int]:
         raise ValueError(f"no {mode} scores were collected")
     return list(layers)
 
-
+# sink分数矩阵：[样本， [层， 分数]]
 def _layer_matrix(
     results: Sequence[_SampleResult],
     mode: str,
@@ -655,7 +658,8 @@ def _nanmean(values: Sequence[float]) -> float:
         return float("nan")
     return sum(finite) / len(finite)
 
-
+# 对sink数据的汇总统计
+# 返回结构化的payload：token 级分数已被聚合成层级统计和相关性指标
 def _summarize(
     args: argparse.Namespace,
     results: Sequence[_SampleResult],
@@ -668,12 +672,16 @@ def _summarize(
     proxy_layers = _layer_ids(results, "proxy") if has_proxy else []
 
     force_prefix = int(getattr(args, "force_prefix", 0) or 0)
+
+    # 拿到每一层的top_m，并且算出sink分数A_layer
     exact_matrix = (
         _layer_matrix(results, "exact", exact_layers, args.top_m) if has_exact else None
     )
     proxy_matrix = (
         _layer_matrix(results, "proxy", proxy_layers, args.top_m) if has_proxy else None
     )
+
+    # 除去固定高精度前缀的A_layer
     exact_residual_matrix = (
         _layer_matrix(
             results,
@@ -696,6 +704,8 @@ def _summarize(
         if has_proxy and force_prefix > 0
         else None
     )
+
+    # 固定前缀窗口里吸引的sink分数
     exact_prefix_matrix = (
         _prefix_matrix(results, "exact", exact_layers, force_prefix)
         if has_exact and force_prefix > 0
@@ -707,6 +717,7 @@ def _summarize(
         else None
     )
 
+    # 对每个矩阵做统计汇总，计算均值，中位数，标准差，置信区间
     exact_stats = (
         aggregate_layer_statistics(
             exact_matrix, n_boot=args.n_boot, ci=args.ci, seed=args.seed
@@ -750,6 +761,7 @@ def _summarize(
         else None
     )
 
+    # 计算每一层的exact和proxy的spearman相关系数，探究proxy的近似是否准确
     token_spearman: List[float] = []
     if has_exact and has_proxy:
         if exact_layers != proxy_layers:
@@ -766,6 +778,30 @@ def _summarize(
                 )
             token_spearman.append(_nanmean(per_sample))
 
+    # 残差区 top-m 命中率：只在前缀之后比较，与运行时选择口径一致
+    top_m = int(args.top_m)
+    residual_recall: List[float] = []
+    residual_jaccard: List[float] = []
+    residual_chance: List[float] = []
+    if has_exact and has_proxy:
+        for layer in exact_layers:
+            per_sample_recall: List[float] = []
+            per_sample_jaccard: List[float] = []
+            per_sample_chance: List[float] = []
+            for result in results:
+                overlap = top_m_overlap(
+                    result.exact[layer],
+                    result.proxy[layer],
+                    top_m,
+                    exclude_prefix=force_prefix,
+                )
+                per_sample_recall.append(overlap["recall"])
+                per_sample_jaccard.append(overlap["jaccard"])
+                per_sample_chance.append(overlap["chance_recall"])
+            residual_recall.append(_nanmean(per_sample_recall))
+            residual_jaccard.append(_nanmean(per_sample_jaccard))
+            residual_chance.append(_nanmean(per_sample_chance))
+
     layer_correlation: Dict[str, object] = {}
     if has_exact and has_proxy:
         per_sample_layer_corr = [
@@ -779,6 +815,11 @@ def _summarize(
                 "token_spearman_mean": _nanmean(token_spearman),
                 "layer_A_spearman_per_sample": per_sample_layer_corr,
                 "layer_A_spearman_mean": _nanmean(per_sample_layer_corr),
+                "residual_top_m": top_m,
+                "residual_top_m_recall_per_layer": residual_recall,
+                "residual_top_m_recall_mean": _nanmean(residual_recall),
+                "residual_top_m_jaccard_mean": _nanmean(residual_jaccard),
+                "residual_top_m_chance_recall_mean": _nanmean(residual_chance),
             }
         )
     if exact_matrix is not None:
@@ -826,6 +867,7 @@ def _summarize(
             mean_pairwise_spearman(proxy_prefix_matrix)
         )
 
+    # 组装layers列表
     layer_entries: List[Dict[str, object]] = []
     layer_count = max(len(exact_layers), len(proxy_layers))
     for index in range(layer_count):
@@ -866,8 +908,11 @@ def _summarize(
             entry[f"{prefix}_prefix_mass_ci_high"] = stats["ci_high"][index]
         if index < len(token_spearman):
             entry["exact_token_spearman_mean"] = token_spearman[index]
+        if index < len(residual_recall):
+            entry["residual_top_m_recall"] = residual_recall[index]
         layer_entries.append(entry)
 
+    # 组装samples列表
     sample_entries = []
     for sample_index, result in enumerate(results):
         entry: Dict[str, object] = {
@@ -944,6 +989,7 @@ _CSV_FIELDS = [
     "proxy_prefix_mass_ci_low",
     "proxy_prefix_mass_ci_high",
     "exact_token_spearman_mean",
+    "residual_top_m_recall",
 ]
 
 
@@ -1234,15 +1280,19 @@ def _print_summary(payload: Dict[str, object], paths: Sequence[Path]) -> None:
     for path in paths:
         print(f"[calibration] wrote {path}")
 
-
+# sink统计流水线入口：收集分数 -> _summarize统计汇总 -> 写json/csv
 def run_calibration(args: argparse.Namespace) -> Dict[str, object]:
     _validate_args(args)
+
+    # 收集分数
     if args.synthetic:
         results, skipped, extra_metadata = _collect_synthetic_scores(args) # 不加载真实模型
     else:
         results, skipped, extra_metadata = _collect_model_scores(args) # 加载真实模型
 
+    # 分数统计
     payload = _summarize(args, results, skipped, extra_metadata)
+    # 罗盘输出
     output_path = Path(args.output) if args.output else _default_output_path(args)
     json_path, csv_path = _write_outputs(payload, output_path)
 

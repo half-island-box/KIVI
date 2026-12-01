@@ -48,6 +48,7 @@ def _payload(
     skipped=0,
     top_m=2,
     max_length=64,
+    residual_recall=None,
 ):
     layers = []
     for index, exact in enumerate(exact_means):
@@ -66,6 +67,12 @@ def _payload(
         correlation["proxy"] = "key_norm"
         correlation["exact_layer_A_stability_spearman"] = stability[0]
         correlation["proxy_layer_A_stability_spearman"] = stability[1]
+    if residual_recall is not None:
+        correlation["residual_top_m"] = top_m
+        correlation["residual_top_m_recall_per_layer"] = [residual_recall] * len(exact_means)
+        correlation["residual_top_m_recall_mean"] = residual_recall
+        correlation["residual_top_m_jaccard_mean"] = residual_recall
+        correlation["residual_top_m_chance_recall_mean"] = top_m / max_length
     return {
         "schema_version": 1,
         "metadata": {"created_at": "2026-01-01T00:00:00+00:00", "model_path": "m"},
@@ -132,6 +139,44 @@ class EvaluateCalibrationTest(unittest.TestCase):
         statuses = {check["name"]: check["status"] for check in report["checks"]}
         self.assertEqual(statuses["proxy_token_spearman"], "warn")
         self.assertEqual(statuses["proxy_layer_spearman"], "warn")
+
+    def test_residual_recall_reported_and_passes(self):
+        payload = _payload(
+            exact_means=[0.2, 0.15, 0.1],
+            proxy_means=[0.2, 0.15, 0.1],
+            token_spearman=[0.1, -0.2, 0.3],
+            layer_spearman=[0.2, -0.1, 0.0],
+            residual_recall=0.75,
+        )
+        report = evaluate_calibration(payload)
+        statuses = {check["name"]: check["status"] for check in report["checks"]}
+        self.assertEqual(statuses["proxy_residual_recall"], "pass")
+        self.assertAlmostEqual(
+            report["proxy_validity"]["residual_top_m_recall_mean"], 0.75
+        )
+
+    def test_residual_recall_warns_below_threshold(self):
+        payload = _payload(
+            exact_means=[0.2, 0.15, 0.1],
+            proxy_means=[0.2, 0.15, 0.1],
+            token_spearman=[0.1, -0.2, 0.3],
+            layer_spearman=[0.2, -0.1, 0.0],
+            residual_recall=0.1,
+        )
+        report = evaluate_calibration(payload, min_residual_recall=0.5)
+        statuses = {check["name"]: check["status"] for check in report["checks"]}
+        self.assertEqual(statuses["proxy_residual_recall"], "warn")
+
+    def test_residual_recall_skips_when_absent(self):
+        payload = _payload(
+            exact_means=[0.2, 0.15, 0.1],
+            proxy_means=[0.2, 0.15, 0.1],
+            token_spearman=[0.1, -0.2, 0.3],
+            layer_spearman=[0.2, -0.1, 0.0],
+        )
+        report = evaluate_calibration(payload)
+        statuses = {check["name"]: check["status"] for check in report["checks"]}
+        self.assertEqual(statuses["proxy_residual_recall"], "skip")
 
     def test_exact_only_skips_proxy_checks(self):
         payload = _payload(exact_means=[0.2, 0.1, 0.15])
