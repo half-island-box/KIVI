@@ -88,6 +88,20 @@ class BuildRowsTest(unittest.TestCase):
         self.assertIsNone(by_method["fp16"]["longbench_mean"])
         self.assertEqual(method["fp_bytes_per_token"], 2560.0)
 
+    def test_key_deltas(self):
+        rows = [
+            {"method": "kivi_default", "ppl_mean": 7.4},
+            {"method": "method", "ppl_mean": 7.0},
+            {"method": "fixed_window", "ppl_mean": 7.35},
+            {"method": "budget_only_attention", "ppl_mean": 7.06},
+        ]
+        deltas = summary.key_deltas(rows)
+        self.assertAlmostEqual(deltas["method_vs_kivi"], 0.4)
+        self.assertAlmostEqual(deltas["method_vs_fixed_window"], 0.35)
+        self.assertAlmostEqual(deltas["budget_only_vs_fixed_window"], 0.29)
+        text = summary.render_key_deltas(deltas)
+        self.assertIn("+0.4000", text)
+
     def test_markdown_and_csv(self):
         rows = summary.build_rows({}, {}, {}, fp16_longbench=51.32, kivi_longbench=50.73)
         text = summary.render_markdown(rows)

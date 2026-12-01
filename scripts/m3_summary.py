@@ -237,6 +237,44 @@ def _format(value, digits: Optional[int]) -> str:
     return f"{float(value):.{digits}f}"
 
 
+def key_deltas(rows: Sequence[Dict[str, object]]) -> Dict[str, Optional[float]]:
+    """The three M3 acceptance deltas, as PPL improvements (positive = better).
+
+    ``method_vs_kivi`` and ``method_vs_fixed`` answer the main comparison;
+    ``budget_only_vs_fixed`` isolates token selection at the same 320 slots
+    with no forced prefix.
+    """
+    ppl = {row["method"]: row.get("ppl_mean") for row in rows}
+
+    def improvement(better: str, worse: str) -> Optional[float]:
+        good = ppl.get(better)
+        bad = ppl.get(worse)
+        if good is None or bad is None:
+            return None
+        return float(bad) - float(good)
+
+    return {
+        "method_vs_kivi": improvement("method", "kivi_default"),
+        "method_vs_fixed_window": improvement("method", "fixed_window"),
+        "budget_only_vs_fixed_window": improvement(
+            "budget_only_attention", "fixed_window"
+        ),
+    }
+
+
+def render_key_deltas(deltas: Dict[str, Optional[float]]) -> str:
+    labels = (
+        ("method_vs_kivi", "method vs KIVI default"),
+        ("method_vs_fixed_window", "method vs fixed_window"),
+        ("budget_only_vs_fixed_window", "budget-only attention vs fixed_window"),
+    )
+    lines = ["### Key PPL deltas (positive = lower PPL)", ""]
+    for key, label in labels:
+        value = deltas.get(key)
+        lines.append(f"- {label}: {'-' if value is None else f'{value:+.4f}'}")
+    return "\n".join(lines)
+
+
 def render_markdown(rows: Sequence[Dict[str, object]]) -> str:
     header = "| " + " | ".join(label for _, label, _ in COLUMNS) + " |"
     divider = "| " + " | ".join("---" for _ in COLUMNS) + " |"
@@ -291,7 +329,8 @@ def main(argv=None) -> int:
         kivi_ppl_ref=ppl_payload.get("kivi_reference"),
     )
 
-    markdown = render_markdown(rows)
+    deltas = key_deltas(rows)
+    markdown = render_markdown(rows) + "\n\n" + render_key_deltas(deltas)
     out_md = Path(args.out_md)
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_md.write_text(markdown + "\n", encoding="utf-8")
