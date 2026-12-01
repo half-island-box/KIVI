@@ -201,11 +201,15 @@ def budget_metadata(
     ``protected_per_layer[l]`` counts *additional* FP-protected tokens in
     layer ``l`` (``force_prefix + P_l``), excluding KIVI's recent FP window
     ``R``.  The recent window is counted separately because every plan pays it
-    equally.
+    equally, so it does not differentiate rows.
 
-    - ``fp_bytes_per_token``: bytes the context spends per sequence token on
-      the protected pool plus the recent FP window, summed over layers.
-    - ``protected_bytes_per_token``: protected-pool part only.
+    - ``protected_bytes_total``: protected-pool bytes at the prefill boundary
+      (``sum(protected) * bytes_per_layer_token``).
+    - ``fp_bytes_per_token``: *marginal* protected bytes divided by the prefill
+      length — "how many extra FP bytes per context token does this row pay".
+      ``all_prefill`` therefore reports the full FP16 KV cost per token.
+    - ``residual_bytes_total`` / ``fp_bytes_total``: the shared recent window
+      and the total FP bytes in the cache at the prefill boundary.
     - ``selection_index_bytes``: per-batch-row index storage.  Score-ranked
       selection stores one ``index_bytes`` integer per slot; contiguous modes
       (prefix / fixed window / all-prefill) are implicit and store 0.
@@ -226,21 +230,27 @@ def budget_metadata(
     num_layers = len(protected_per_layer)
     protected = sum(int(value) for value in protected_per_layer)
     kv_bytes_per_token = 2 * int(num_kv_heads) * int(head_dim) * int(dtype_bytes)
-    fp_slots = protected + num_layers * int(residual_length)
+    protected_bytes = protected * kv_bytes_per_token
+    residual_bytes = num_layers * int(residual_length) * kv_bytes_per_token
     index_total = protected * int(index_bytes) if store_indices else 0
-    mask_total = (
-        num_layers * int(prefill_length)
-        if prefill_length is not None and int(prefill_length) > 0
-        else None
-    )
+    length = int(prefill_length) if prefill_length is not None and int(prefill_length) > 0 else None
+    mask_total = num_layers * length if length is not None else None
     return {
         "num_layers": num_layers,
         "protected_slots_total": protected,
-        "fp_slots_total_including_residual": fp_slots,
+        "residual_slots_total": num_layers * int(residual_length),
+        "fp_slots_total_including_residual": protected + num_layers * int(residual_length),
         "residual_length": int(residual_length),
         "kv_bytes_per_token": kv_bytes_per_token,
-        "protected_bytes_per_token": protected * kv_bytes_per_token,
-        "fp_bytes_per_token": fp_slots * kv_bytes_per_token,
+        "protected_bytes_total": protected_bytes,
+        "protected_bytes_per_token": (
+            protected_bytes / float(length) if length is not None else None
+        ),
+        "fp_bytes_per_token": (
+            protected_bytes / float(length) if length is not None else None
+        ),
+        "residual_bytes_total": residual_bytes,
+        "fp_bytes_total": protected_bytes + residual_bytes,
         "selection_index_bytes": index_total,
         "selection_mask_bytes_prefill": mask_total,
         "stores_indices": bool(store_indices),

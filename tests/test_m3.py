@@ -78,10 +78,14 @@ class BudgetMetadataTest(unittest.TestCase):
         self.assertEqual(metadata["num_layers"], 2)
         self.assertEqual(metadata["protected_slots_total"], 8)
         self.assertEqual(metadata["fp_slots_total_including_residual"], 8 + 2 * 128)
-        # K + V, one token, all layers: 2 * 8 heads * 128 dim * 2 bytes
+        # K + V, one token, one layer: 2 * 8 heads * 128 dim * 2 bytes
         self.assertEqual(metadata["kv_bytes_per_token"], 4096)
-        self.assertEqual(metadata["protected_bytes_per_token"], 8 * 4096)
-        self.assertEqual(metadata["fp_bytes_per_token"], (8 + 256) * 4096)
+        self.assertEqual(metadata["protected_bytes_total"], 8 * 4096)
+        # Marginal FP bytes per prefill token.
+        self.assertEqual(metadata["protected_bytes_per_token"], 8 * 4096 / 512)
+        self.assertEqual(metadata["fp_bytes_per_token"], 8 * 4096 / 512)
+        self.assertEqual(metadata["residual_bytes_total"], 2 * 128 * 4096)
+        self.assertEqual(metadata["fp_bytes_total"], (8 + 256) * 4096)
         self.assertEqual(metadata["selection_index_bytes"], 8 * 4)
         self.assertEqual(metadata["selection_mask_bytes_prefill"], 2 * 512)
 
