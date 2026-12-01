@@ -21,7 +21,14 @@
 
 ## M0：KIVI 基线
 
-原生 KIVI 2-bit 的 decode 续写 PPL 为 **7.4027**（`llama31_oracle.json` 等文件中的 `baseline`）。作为参考，`docs/m0_baseline_v1.md` 记录的宏观基线为：KIVI-2bit 相对 FP16 在 LongBench 上平均 −1.14%、在 PPL 上 +7.03%；KIVI-4bit 基本无损（LongBench −0.27%、PPL +0.19%）。因此 2-bit 的损失是真实存在的，也正是 sink 保护要抢回的空间。
+| 基线 | 模型 / 口径 | LongBench（相对 FP16） | PPL（相对 FP16） | 备注 |
+| --- | --- | --- | --- | --- |
+| FP16 / BF16 KV | Llama-3.1-8B，`docs/m0_baseline_v1.md` | 0（参考） | 0（参考） | 参考基线 |
+| KIVI-2bit | 同上 | −1.14% | +7.03% | 2-bit 损失真实存在 |
+| KIVI-4bit | 同上 | −0.27% | +0.19% | 基本无损 |
+| KIVI-2bit（本汇总口径） | decode WikiText-2，8×2048，`llama31_oracle.json` | — | **7.4027** | 本文所有 Δ 的基准 |
+
+2-bit 的损失真实存在，也正是 sink 保护要抢回的空间。
 
 ---
 
@@ -31,14 +38,24 @@
 
 **层间异质性是真实且稳定的，exact attention 可信。**
 
-- exact $A_l$（每层 top-4 attention mass）跨度大：min = 0.407（layer 0），max = 0.874（layer 2），mean ≈ 0.697；
-- 跨样本稳定性（pairwise Spearman）**0.989**，说明层间排序在样本间高度一致。
+| 指标 | 值 | 说明 |
+| --- | --- | --- |
+| exact $A_l$ min | 0.407 | layer 0（每层 top-4 attention mass） |
+| exact $A_l$ max | 0.874 | layer 2 |
+| exact $A_l$ mean | 0.697 | 32 层平均 |
+| 跨样本稳定性（pairwise Spearman） | 0.989 | 层间排序在样本间高度一致 |
 
 **key_norm 作为 flash-compatible proxy 目前不可用。**
 
-- token 级 exact vs key_norm 的 Spearman：均值 **−0.485**，且 **32/32 层全为负**；
-- 层间 Spearman：−0.236（去掉前缀后仅 +0.058，≈不相关）；proxy 跨样本稳定性仅 0.452；
-- 新增的**残差区 top-m 命中率**（`kivi_sink.report` 的 `proxy_residual_recall`）：`recall@4 = 0.000`、`recall@8 = 0.000`，覆盖全部 256 个（样本×层）单元，而随机 chance 为 0.0078 / 0.0156。
+| 指标 | 值 | 判读 |
+| --- | --- | --- |
+| token 级 Spearman（exact vs key_norm） | −0.485，32/32 层全为负 | 反相关，不可用 |
+| 层间 $A_l$ Spearman | −0.236（去前缀后 +0.058） | ≈不相关 |
+| proxy 跨样本稳定性 | 0.452 | 不稳定 |
+| 残差区 `recall@4` | 0.000（chance 0.0078） | 256 个单元全为 0 |
+| 残差区 `recall@8` | 0.000（chance 0.0156） | 256 个单元全为 0 |
+
+（残差区 top-m 命中率来自 `kivi_sink.report` 的 `proxy_residual_recall`。）
 
 **结论**：token 选择必须用 exact attention 分数；key_norm 在修复（离群通道白化 / head 聚合）之前只能作为“更差的对照”，不能替代 attention 信号。
 
