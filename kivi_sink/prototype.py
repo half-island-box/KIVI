@@ -42,6 +42,7 @@ from kivi_sink.attention_stats import (
     attention_mass_from_weights,
     key_norm_scores,
     repeat_kv,
+    select_query_count,
 )
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
 from kivi_sink.selection import (
@@ -77,6 +78,11 @@ class LayerOptions:
     offset: int = 0 # fixed_window 模式的绝对起始位置
     collect_scores: bool = False
     collect_error: bool = False
+    # M3 static top-k ablation: residual positions frozen on calibration.
+    static_positions: Optional[Sequence[int]] = None
+    # M3 long-context prefill: chunk the eager attention over queries to cap
+    # the [B, heads, q, T] score tensor (0 disables chunking).
+    prefill_chunk: int = 0
 
     def validate(self) -> "LayerOptions":
         if self.budget < 0:
@@ -97,6 +103,12 @@ class LayerOptions:
             raise ValueError(
                 f"fixed_window offset={self.offset} overlaps the forced "
                 f"prefix ({self.force_prefix} positions)"
+            )
+        if self.mode == "static" and self.static_positions is None:
+            raise ValueError("mode='static' requires static_positions")
+        if self.prefill_chunk < 0:
+            raise ValueError(
+                f"prefill_chunk must be >= 0, got {self.prefill_chunk}"
             )
         if not (0.0 < self.query_fraction <= 1.0):
             raise ValueError(
@@ -189,6 +201,77 @@ def _attend(
     probabilities = torch.softmax(scores, dim=-1).to(value.dtype)
     output = torch.matmul(probabilities, value)
     return output, probabilities
+
+
+def _prefill_attend(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attention_mask: Optional[torch.Tensor],
+    query_fraction: float,
+    chunk_size: int,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Causal prefill attention, optionally chunked over queries (M3).
+
+    Returns ``(output, scores)`` where ``scores`` is the same token mass as
+    :func:`attention_mass_from_weights` but accumulated per chunk, so peak
+    memory is ``O(batch * heads * chunk * T)`` instead of
+    ``O(batch * heads * T**2)``.  Needed for 4k LongBench / NIAH prefill on a
+    24GB card.  ``chunk_size <= 0`` falls back to the monolithic path.
+    """
+    batch, heads, query_len, head_dim = query.shape
+    if chunk_size <= 0 or chunk_size >= query_len:
+        output, probabilities = _attend(
+            query, key, value, attention_mask, causal=True
+        )
+        return output, attention_mass_from_weights(probabilities, query_fraction)
+
+    scale = head_dim ** -0.5
+    num_scored = select_query_count(query_len, query_fraction)
+    first_scored = query_len - num_scored
+    mass_sum = torch.zeros(
+        (batch, query_len), dtype=torch.float32, device=query.device
+    )
+    output = torch.empty(
+        (batch, heads, query_len, head_dim), dtype=value.dtype, device=value.device
+    )
+    for start in range(0, query_len, chunk_size):
+        end = min(start + chunk_size, query_len)
+        query_chunk = query[:, :, start:end]
+        key_chunk = key[:, :, :end]
+        value_chunk = value[:, :, :end]
+        logits = torch.matmul(
+            query_chunk.float(), key_chunk.float().transpose(2, 3)
+        ) * scale
+        if attention_mask is None:
+            visible = torch.ones(
+                end - start, end, dtype=torch.bool, device=logits.device
+            ).tril(diagonal=start)
+            logits = logits.masked_fill(~visible, torch.finfo(logits.dtype).min)
+        elif attention_mask.dim() == 4:
+            logits = logits + attention_mask[..., start:end, :end].to(logits.dtype)
+        elif attention_mask.dim() == 2:
+            visible = attention_mask[:, :end].to(torch.bool)[:, None, None, :]
+            triangle = torch.ones(
+                end - start, end, dtype=torch.bool, device=logits.device
+            ).tril(diagonal=start)
+            logits = logits.masked_fill(
+                ~(visible & triangle), torch.finfo(logits.dtype).min
+            )
+        else:
+            raise ValueError(
+                f"attention_mask must be 2D or 4D, got {tuple(attention_mask.shape)}"
+            )
+        probabilities = torch.softmax(logits, dim=-1)
+        output[:, :, start:end] = torch.matmul(
+            probabilities.to(value.dtype), value_chunk
+        )
+        scored = max(start, first_scored)
+        if scored < end:
+            mass_sum[:, :end] += probabilities[
+                :, :, scored - start : end - start, :
+            ].sum(dim=(1, 2))
+    return output, mass_sum / float(num_scored * heads)
 
 
 def _project(
@@ -440,7 +523,7 @@ def _token_quant_errors(
 def _select_for_layer(
     self,
     options: Optional[LayerOptions],
-    probabilities: torch.Tensor,
+    attention_scores: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
 ) -> TokenSelection:
@@ -451,9 +534,7 @@ def _select_for_layer(
 
     # 按模式算token分数
     if options.mode in ("attention", "oracle"):
-        scores = attention_mass_from_weights(
-            probabilities, options.query_fraction
-        )
+        scores = attention_scores
     elif options.mode == "key_norm":
         scores = key_norm_scores(key)
     else:
@@ -472,22 +553,21 @@ def _select_for_layer(
         mode=selection_mode,
         seed=options.seed,
         offset=options.offset,
+        frozen=options.static_positions,
     )
 
 
 def _record_stats(
     self,
     options: Optional[LayerOptions],
-    probabilities: torch.Tensor,
+    attention_scores: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
 ) -> None:
     if options is None:
         return
     if options.collect_scores:
-        self.m2_last_scores = attention_mass_from_weights(
-            probabilities, options.query_fraction
-        ).detach()
+        self.m2_last_scores = attention_scores.detach()
     if options.collect_error:
         residual = int(self.residual_length)
         group_size = int(self.group_size)
@@ -566,12 +646,21 @@ def fake_quant_attention_forward(
         key_rep = repeat_kv(key, num_groups)
         value_rep = repeat_kv(value, num_groups)
         # KIVI prefill reads the freshly projected full-precision K/V.
-        output, probabilities = _attend(
-            query, key_rep, value_rep, attention_mask, causal=True
+        query_fraction = (
+            options.query_fraction if options is not None else 1.0
+        )
+        prefill_chunk = options.prefill_chunk if options is not None else 0
+        output, attention_scores = _prefill_attend(
+            query,
+            key_rep,
+            value_rep,
+            attention_mask,
+            query_fraction,
+            prefill_chunk,
         )
         # 在线选保护的token
-        selection = _select_for_layer(self, options, probabilities, key, value)
-        _record_stats(self, options, probabilities, key, value)
+        selection = _select_for_layer(self, options, attention_scores, key, value)
+        _record_stats(self, options, attention_scores, key, value)
         self.m2_last_selection = selection
         # 建立cache
         cache = _prefill_cache(self, key, value, selection)
@@ -600,7 +689,7 @@ def fake_quant_attention_forward(
         value_read = _read_cache(
             value_quant, value_full, value_prot, protect_idx, protect_mask
         )
-        output, probabilities = _attend(
+        output, _ = _attend(
             query,
             repeat_kv(key_read, num_groups),
             repeat_kv(value_read, num_groups),

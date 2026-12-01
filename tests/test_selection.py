@@ -164,5 +164,65 @@ class ScoreSourceTest(unittest.TestCase):
             oracle_token_scores(torch.ones(3), torch.ones(4))
 
 
+class StaticModeTest(unittest.TestCase):
+    def test_static_uses_frozen_positions_and_backfills(self):
+        scores = torch.zeros(1, 10)
+        selection = select_tokens(
+            scores,
+            6,
+            force_prefix=2,
+            mode="static",
+            frozen=[4, 6, 8, 99],
+        )
+        # 99 is out of range; slot 2 is the lowest unused position.
+        self.assertEqual(
+            selection.row(0).tolist(), [0, 1, 2, 4, 6, 8]
+        )
+
+    def test_static_short_sequence_backfills(self):
+        scores = torch.zeros(1, 8)
+        selection = select_tokens(
+            scores,
+            4,
+            force_prefix=1,
+            lengths=[5],
+            mode="static",
+            frozen=[10, 11],
+        )
+        self.assertEqual(selection.row(0).tolist(), [0, 1, 2, 3])
+
+    def test_static_deduplicates_and_sorts(self):
+        scores = torch.zeros(1, 12)
+        selection = select_tokens(
+            scores,
+            5,
+            force_prefix=0,
+            mode="static",
+            frozen=[7, 3, 7, 11, 3],
+        )
+        self.assertEqual(selection.row(0).tolist(), [0, 1, 3, 7, 11])
+
+    def test_static_requires_frozen(self):
+        with self.assertRaises(ValueError):
+            select_tokens(torch.zeros(5), 2, mode="static")
+        with self.assertRaises(ValueError):
+            select_tokens(torch.zeros(5), 2, mode="static", frozen=[-1])
+
+    def test_static_is_length_aware(self):
+        scores = torch.zeros(3, 10)
+        selection = select_tokens(
+            scores,
+            3,
+            force_prefix=0,
+            lengths=[10, 6, 3],
+            mode="static",
+            frozen=[1, 4, 8],
+        )
+        # Row 1 cannot reach position 8; row 2 can only reach position 1.
+        self.assertEqual(selection.row(0).tolist(), [1, 4, 8])
+        self.assertEqual(selection.row(1).tolist(), [0, 1, 4])
+        self.assertEqual(selection.row(2).tolist(), [0, 1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

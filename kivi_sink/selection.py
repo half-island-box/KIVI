@@ -20,6 +20,11 @@ Supported score sources:
 ``fixed_window``
     The same contiguous window ``[offset, offset + slots)`` in every layer,
     chosen without any token score.  Used as the layer-uniform control.
+``static``
+    The M3 "static top-k" ablation: positions are frozen once on a calibration
+    prefill (same attention scores as the online version) and reused for every
+    evaluation sequence.  Out-of-range frozen positions are dropped; missing
+    slots are backfilled by position order, deterministically.
 
 Selection is per batch row and deterministic for tied scores (stable sort).
 The returned indices are sorted by position; padding never appears in the
@@ -51,6 +56,7 @@ SELECTION_MODES = (
     "random",
     "first",
     "fixed_window",
+    "static",
 )
 
 
@@ -119,6 +125,7 @@ def select_tokens(
     mode: str = "attention",
     seed: int = 0,
     offset: int = 0,
+    frozen: Optional[Sequence[int]] = None,
 ) -> TokenSelection:
     """Select ``total_slots`` tokens per row.
 
@@ -128,11 +135,16 @@ def select_tokens(
         force_prefix: leading positions that are always protected.
         lengths: valid token counts for right-padded batches.
         mode: ``attention``/``oracle``/``key_norm`` (top score), ``random``,
-            ``first`` (positional baseline) or ``fixed_window`` (the
-            contiguous window starting at ``offset``).
+            ``first`` (positional baseline), ``fixed_window`` (the
+            contiguous window starting at ``offset``) or ``static`` (frozen
+            calibration positions, see ``frozen``).
         seed: local RNG seed for ``random`` (global RNG is untouched).
         offset: absolute start position for ``fixed_window``.  Must not
             overlap the forced prefix; unused by the other modes.
+        frozen: residual (post-prefix) absolute positions for ``static``.
+            Positions outside ``[force_prefix, length)`` are dropped; if too
+            few remain, the missing slots are filled with the lowest unselected
+            positions so the protected count is always ``total_slots``.
 
     Returns:
         :class:`TokenSelection` with absolute positions.  Rows are sorted by
@@ -170,6 +182,19 @@ def select_tokens(
                 f"fixed_window [{offset}, {window_end}) exceeds the shortest "
                 f"valid sequence ({int(lengths_tensor.min())})"
             )
+    frozen_positions: list[int] = []
+    if mode == "static":
+        if frozen is None:
+            raise ValueError("mode='static' requires the frozen positions")
+        for value in frozen:
+            position = int(value)
+            if position < 0:
+                raise ValueError(
+                    f"frozen positions must be non-negative, got {position}"
+                )
+            if position not in frozen_positions:
+                frozen_positions.append(position)
+        frozen_positions.sort()
 
     generator = torch.Generator()
     generator.manual_seed(int(seed))
@@ -198,6 +223,30 @@ def select_tokens(
                         f"{offset + remaining}) exceeds length {length}"
                     )
                 chosen = eligible[start : start + remaining]
+            elif mode == "static":
+                usable = [
+                    position
+                    for position in frozen_positions
+                    if prefix_count <= position < length
+                ]
+                selected = set(usable[:remaining])
+                if len(selected) < remaining:
+                    # Deterministic positional backfill for short sequences:
+                    # frozen positions may be beyond the current prefill.
+                    for position in range(prefix_count, length):
+                        if len(selected) >= remaining:
+                            break
+                        if position not in selected:
+                            selected.add(position)
+                if len(selected) < remaining:
+                    raise ValueError(
+                        f"row {batch_index}: static selection can only fill "
+                        f"{len(selected)}/{remaining} residual slots at length "
+                        f"{length}"
+                    )
+                chosen = torch.tensor(
+                    sorted(selected), dtype=torch.long, device=eligible.device
+                )
             else:  # random
                 order = torch.randperm(
                     eligible.numel(), generator=generator

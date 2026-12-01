@@ -12,9 +12,12 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
+from kivi_sink.attention_stats import attention_mass_from_weights
 from kivi_sink.prototype import (
     FAKE_CACHE_LEN,
     LayerOptions,
+    _attend,
+    _prefill_attend,
     collect_last_stats,
     disable_fake_quant,
     enable_fake_quant,
@@ -301,6 +304,75 @@ class MaskTest(unittest.TestCase):
             )
         self.assertTrue(torch.isfinite(output).all())
         self.assertEqual(cache[-1], 4)
+
+
+class ChunkedPrefillTest(unittest.TestCase):
+    def test_matches_monolithic_without_mask(self):
+        torch.manual_seed(0)
+        query = torch.randn(2, 3, 10, 4)
+        key = torch.randn(2, 3, 10, 4)
+        value = torch.randn(2, 3, 10, 4)
+        output, probabilities = _attend(
+            query, key, value, attention_mask=None, causal=True
+        )
+        expected_mass = attention_mass_from_weights(probabilities, 0.4)
+        chunked_output, chunked_mass = _prefill_attend(
+            query, key, value, attention_mask=None, query_fraction=0.4, chunk_size=3
+        )
+        self.assertTrue(torch.allclose(output, chunked_output, atol=1e-5))
+        self.assertTrue(torch.allclose(expected_mass, chunked_mass, atol=1e-6))
+
+    def test_matches_monolithic_with_4d_mask(self):
+        torch.manual_seed(1)
+        query = torch.randn(1, 2, 9, 4)
+        key = torch.randn(1, 2, 9, 4)
+        value = torch.randn(1, 2, 9, 4)
+        mask = torch.full((1, 1, 9, 9), torch.finfo(torch.float32).min)
+        for row in range(9):
+            mask[:, :, row, : row + 1] = 0.0
+        output, probabilities = _attend(query, key, value, mask, causal=True)
+        expected_mass = attention_mass_from_weights(probabilities, 0.5)
+        chunked_output, chunked_mass = _prefill_attend(
+            query, key, value, mask, query_fraction=0.5, chunk_size=4
+        )
+        self.assertTrue(torch.allclose(output, chunked_output, atol=1e-5))
+        self.assertTrue(torch.allclose(expected_mass, chunked_mass, atol=1e-6))
+
+    def test_chunk_size_at_or_above_length_matches(self):
+        torch.manual_seed(2)
+        query = torch.randn(1, 2, 6, 4)
+        key = torch.randn(1, 2, 6, 4)
+        value = torch.randn(1, 2, 6, 4)
+        output, probabilities = _attend(query, key, value, None, causal=True)
+        expected_mass = attention_mass_from_weights(probabilities, 1.0)
+        chunked_output, chunked_mass = _prefill_attend(
+            query, key, value, None, query_fraction=1.0, chunk_size=0
+        )
+        self.assertTrue(torch.allclose(output, chunked_output, atol=1e-6))
+        self.assertTrue(torch.allclose(expected_mass, chunked_mass, atol=1e-6))
+
+    def test_static_layer_options_validate(self):
+        with self.assertRaises(ValueError):
+            LayerOptions(budget=3, mode="static").validate()
+        LayerOptions(
+            budget=3, mode="static", static_positions=(2, 5, 6)
+        ).validate()
+        with self.assertRaises(ValueError):
+            LayerOptions(budget=1, prefill_chunk=-1).validate()
+
+    def test_prefill_uses_static_positions(self):
+        attention = _StubAttention(residual_length=8)
+        attention.m2_options = LayerOptions(
+            budget=3, mode="static", static_positions=(3, 5, 6), prefill_chunk=4
+        )
+        hidden = torch.randn(1, 8, 32)
+        position_ids = torch.arange(8).unsqueeze(0)
+        with torch.no_grad():
+            _, _, cache = fake_quant_attention_forward(
+                attention, hidden, position_ids=position_ids, use_cache=True
+            )
+        indices = cache[6]
+        self.assertEqual(indices.tolist(), [[3, 5, 6]])
 
 
 if __name__ == "__main__":
