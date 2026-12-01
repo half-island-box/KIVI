@@ -124,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lambda_", "--lambda", dest="lambda_", type=float, default=0.5)
     parser.add_argument("--score_mode", choices=("full", "residual"), default="residual")
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument("--top_m", type=int, default=4,
+                        help="top-M tokens used by the A_l calibration")
     parser.add_argument("--prefill_chunk", type=int, default=0,
                         help="chunk the eager prefill over queries (0 = off; \n"
                              "use 256-512 for 4k LongBench/NIAH runs)")
@@ -650,7 +652,7 @@ def main(argv=None) -> int:
             tokenizer,
             texts,
             max_length=args.calibration_max_length,
-            top_m=4,
+            top_m=args.top_m,
             force_prefix=2,
             score_mode=args.score_mode,
             collect_errors=needs_e,

@@ -85,6 +85,13 @@ selection_mask_bytes    = 32 × prefill_length               # 若用布尔 mask
 
 注意：`all_prefill` 的边际值等于 FP16 KV 成本，但 decode token 仍走量化，因此它**不是** FP16 等价物。
 
+开销分栏：
+
+- **算法收益**：PPL / LongBench / NIAH 三列；
+- **额外 FP 存储**：`fp_bytes_per_token`（边际）与 `fp_bytes_total`（含共享 recent window）；
+- **在线选择开销**：`selection_index_bytes`（每 batch row 的索引）与可选的 `selection_mask_bytes_prefill`；
+- **校准开销**：一次性离线成本，默认复用 `results/sink/calibration/llama31_both_prefix2.json`，不按 token 计入；需要现场校准时由 `--calibration_out` 落盘，耗时由运行日志记录。
+
 ---
 
 ## 4. 代码链路
