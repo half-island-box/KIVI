@@ -843,7 +843,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | budget-only | 0 | 320 | 只靠层间分配选 token |
 | full | 2 | 256 | 当前口径（=320 槽） |
 
-一键脚本（nohup 保活，GPU 号/模型可传参）：
+一键脚本（`nohup` 脱离终端保活，GPU 号/模型可传参；同一张卡上**顺序**执行三个作业，逐个跑完再跑下一个，避免 ~20GB×3 并发 OOM）：
 
 ```bash
 bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B-Instruct

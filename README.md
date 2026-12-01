@@ -340,7 +340,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling. `--configs` only takes layer-allocation strategies — `oracle`, `key_norm`, `random` and `first` are **token-selection modes** passed via `--selection` (e.g. `--selection oracle` ranks by attention × per-token quantisation error; `--selection key_norm` uses the flash-compatible proxy), so compare them by rerunning with a different `--selection`. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
 
-**force_prefix ablation.** Every formal run keeps `--force_prefix 2`, so 64 of the 320 protected slots (20%) are always the first two tokens per layer — and BOS is usually each layer's strongest sink, which may be masking the layer-allocation effect. `scripts/m2_force_prefix_ablation.sh` launches a four-point decomposition under `nohup`, all at the same 320-slot FP budget:
+**force_prefix ablation.** Every formal run keeps `--force_prefix 2`, so 64 of the 320 protected slots (20%) are always the first two tokens per layer — and BOS is usually each layer's strongest sink, which may be masking the layer-allocation effect. `scripts/m2_force_prefix_ablation.sh` runs the four-point decomposition **sequentially** under a single `nohup` (one model at a time, so a ~20GB run fits a 24GB card), all at the same 320-slot FP budget:
 
 | run | force_prefix | total_budget | isolates |
 | --- | --- | --- | --- |
