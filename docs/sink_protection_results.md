@@ -132,52 +132,144 @@
 
 ## 待补实验
 
-以下命令在仓库根执行；`GPU_ID` 换成实际卡号。每个作业峰值显存约 20GB，**必须顺序执行**（同一张卡不要并发，否则 OOM）。
+以下命令在仓库根执行，`--device 7` 换成实际卡号。每个作业峰值显存约 20GB，**逐条执行、等上一条结束再启下一条**（不要同时粘贴全部，同一张卡并发会 OOM）。命令全部用 `nohup`，ssh 断开后进程继续；若 `python` 不在 PATH，把它换成 conda 环境的绝对路径。
 
-> 注意：`nohup ... bash -s <<'EOF'` 是非交互子 shell，**不会继承交互 shell 的 conda 激活或 `python` 别名**，直接用 `python` 会报 `退出 127`（command not found）。所以先在父 shell 用 `command -v` 解析出解释器的绝对路径 `PY`，再传进子 shell。
+### 1. FP 上界（`all_prefill`）
+
+给“相对 `all_prefill` 的恢复百分比”定值：
 
 ```bash
-export GPU_ID=7
-export MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
-export PY="$(command -v python || command -v python3)"   # 为空则先 conda activate 你的环境
-echo "interpreter: ${PY:?没有找到 python，请先激活环境}"
-mkdir -p logs results/sink/m2
-
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU_ID="$GPU_ID" MODEL="$MODEL" PY="$PY" \
-  bash -s > logs/m2_pending.log 2>&1 <<'EOF' &
-set -euo pipefail
-GPUID=${GPU_ID:-7}; MD=${MODEL:-LLM-Research/Meta-Llama-3.1-8B-Instruct}
-PYTHON=${PY:?python not found}
-OUT=results/sink/m2
-run() {
-  local name="$1"; shift
-  echo "[m2] $(date '+%Y-%m-%dT%H:%M:%S%z') start $name"
-  "$PYTHON" scripts/m2_oracle.py \
-    --model_name_or_path "$MD" --device "$GPUID" \
-    --k_bits 2 --v_bits 2 \
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
-    --force_prefix 2 --total_budget 256 \
-    "$@" --json_out "$OUT/${name}.json" > "logs/${name}.log" 2>&1
-  echo "[m2] $(date '+%Y-%m-%dT%H:%M:%S%z') done  $name"
-}
-# 1) FP 上界：给“相对 all_prefill 的恢复百分比”定值
-run llama31_ceiling         --configs baseline,all_prefill --selection attention
-# 2) 层间统一固定窗口：非本方法的固定 token 对照（32 层都保护位置 2–11，320 槽）
-run llama31_uniform_fixed_window --configs baseline,uniform \
-  --selection fixed_window --selection_offset 2 \
-  --force_prefix 0 --total_budget 320
-# 3) 层间统一 + key_norm：弱 proxy 诊断（保留）
-run llama31_uniform_keynorm --configs baseline,uniform --selection key_norm
-# 4) token 机会/位置基线：支撑“attention 信号不可替代”
-run llama31_uniform_random  --configs baseline,uniform --selection random
-run llama31_uniform_first   --configs baseline,uniform --selection first
-EOF
-echo "launched -> tail -f logs/m2_pending.log"
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,all_prefill --selection attention \
+    --json_out results/sink/m2/llama31_ceiling.json \
+    > logs/llama31_ceiling.log 2>&1 &
 ```
 
-若仍报 `127`：多半是 `PY` 为空（环境没激活），在 GPU 机器上先 `conda activate <env>` 再重跑，或把 `PY` 直接写成该环境的绝对路径（如 `/home/ubuntu/miniconda3/envs/<env>/bin/python`）。
+### 2. 层间统一固定窗口（主对照）
 
-对应产物与用途：
+32 层都保护绝对位置 2–11，共 320 槽，不用 `force_prefix`，不读任何 token 分数：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 \
+    --configs baseline,uniform \
+    --selection fixed_window --selection_offset 2 \
+    --json_out results/sink/m2/llama31_uniform_fixed_window.json \
+    > logs/llama31_uniform_fixed_window.log 2>&1 &
+```
+
+### 3. `key_norm` 弱 proxy 诊断
+
+同为逐层选 token，但用 RoPE 不变的 key norm 作为 flash-compatible proxy：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform --selection key_norm \
+    --json_out results/sink/m2/llama31_uniform_keynorm.json \
+    > logs/llama31_uniform_keynorm.log 2>&1 &
+```
+
+### 4. token 机会 / 位置基线
+
+随机选 token，作为“任意额外 FP 存储”的机会基线：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform --selection random \
+    --json_out results/sink/m2/llama31_uniform_random.json \
+    > logs/llama31_uniform_random.log 2>&1 &
+```
+
+固定前缀之后按位置取 token（`first`），作为纯位置基线：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform --selection first \
+    --json_out results/sink/m2/llama31_uniform_first.json \
+    > logs/llama31_uniform_first.log 2>&1 &
+```
+
+### 5. 稳健性：16 窗口复核
+
+`attention` / `uniform` / `key_norm` / `fixed_window` / `first` / `all_prefill` 的 PPL 是确定性的（`window_starts` 与校准样本选取都是确定的；`--seed` 只影响 `random` 分配与 `random` 选 token），改 seed 不会改变这些方法的数值。要检验 0.002–0.007 量级的差距是否泛化，应换评测数据（约 2× decode token）：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 16 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform,attention,all_prefill --selection attention \
+    --json_out results/sink/m2/llama31_windows16.json \
+    > logs/llama31_windows16.log 2>&1 &
+```
+
+### 6. `random` 多 seed 平均
+
+`random` 选 token 本身随机，需要多 seed 取平均（其它确定性方法不需要）。下面三条逐条执行：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform --selection random --seed 0 \
+    --json_out results/sink/m2/llama31_uniform_random_seed0.json \
+    > logs/llama31_uniform_random_seed0.log 2>&1 &
+```
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform --selection random --seed 1 \
+    --json_out results/sink/m2/llama31_uniform_random_seed1.json \
+    > logs/llama31_uniform_random_seed1.log 2>&1 &
+```
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs baseline,uniform --selection random --seed 2 \
+    --json_out results/sink/m2/llama31_uniform_random_seed2.json \
+    > logs/llama31_uniform_random_seed2.log 2>&1 &
+```
+
+### 产物
 
 | 产物 | 用途 |
 | --- | --- |
@@ -185,31 +277,5 @@ echo "launched -> tail -f logs/m2_pending.log"
 | `llama31_uniform_fixed_window.json` | 层间统一固定窗口（位置 2–11，320 槽）的主对照 |
 | `llama31_uniform_keynorm.json` | 层间统一预算 + key_norm 的弱 proxy 诊断 |
 | `llama31_uniform_random.json` / `llama31_uniform_first.json` | token 级机会 / 位置基线 |
-
-**稳健性不要靠多 `--seed`**：`attention` / `uniform` / `key_norm` / `fixed_window` / `first` / `all_prefill` 的 PPL 是确定性的（`window_starts` 与校准样本选取都是确定的；`--seed` 只影响 `random` 分配与 `random` 选 token），改 seed 不会改变这些方法的数值。要检验 0.002–0.007 量级的差距是否泛化，应换评测数据：
-
-```bash
-# 16 窗口（约 2× decode token）复核四组排序
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID "$PY" scripts/m2_oracle.py \
-  --model_name_or_path "$MODEL" --device "$GPU_ID" \
-  --k_bits 2 --v_bits 2 \
-  --prefill_length 512 --decode_length 2048 --windows 16 \
-  --force_prefix 2 --total_budget 256 --selection attention \
-  --configs baseline,uniform,attention,all_prefill \
-  --json_out results/sink/m2/llama31_windows16.json > logs/m2_windows16.log 2>&1 &
-```
-
-`random` 选 token 本身随机，需要多 seed 取平均（其它确定性方法不需要）：
-
-```bash
-for s in 0 1 2; do
-  "$PY" scripts/m2_oracle.py \
-    --model_name_or_path "$MODEL" --device "$GPU_ID" \
-    --k_bits 2 --v_bits 2 \
-    --prefill_length 512 --decode_length 2048 --windows 8 \
-    --force_prefix 2 --total_budget 256 --configs baseline,uniform \
-    --selection random --seed "$s" \
-    --json_out results/sink/m2/llama31_uniform_random_seed${s}.json \
-    > logs/m2_uniform_random_seed${s}.log 2>&1
-done
-```
+| `llama31_windows16.json` | 16 窗口复核，检验小差距是否泛化 |
+| `llama31_uniform_random_seed{0,1,2}.json` | `random` 选 token 的多 seed 平均 |
