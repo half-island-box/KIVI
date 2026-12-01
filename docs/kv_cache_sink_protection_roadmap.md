@@ -687,7 +687,7 @@ tests/test_fake_quant.py
 - [ ] oracle top-k 能产生可复现的正向信号；
 - [ ] 层间分数与代表层保护收益的相关性初步可见。
 
-### M2 实现与验证（2026-11-27）
+### M2 实现与验证（2026-11-27；2026-12-01 同步命令）
 
 实现落在 `kivi_sink/` 与 `scripts/m2_oracle.py`，**不修改 `models/`、`quant/` 或 `use_flash=True` 断言**：prototype 在 runner 内通过 `enable_fake_quant` 逐实例 patch `self_attn.forward`。因此 `models/*_kivi.py` 的“最小 hook/开关”以运行时 patch 的形式实现，而不是改动主路径。
 
@@ -718,12 +718,22 @@ python scripts/m2_oracle.py \
     --configs baseline,uniform,attention,quant_error,combined \
     --json_out results/sink/m2/plans.json
 
-# GPU：oracle go/no-go（4 窗口，512 prefill + 512 decode；nohup 保持进程）
+# GPU：单独产出 A_l/E_l 校准文件（供上面的 --plans_only / --a_l_json / --e_l_json）
 mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 7 --k_bits 2 --v_bits 2 \
+    --device 0 --k_bits 2 --v_bits 2 --force_prefix 2 \
+    --measure_only --calibration_samples 8 --calibration_max_length 512 \
+    --calibration_out results/sink/m2/llama31_e_l.json \
+    > logs/m2_measure.log 2>&1 &
+
+# GPU：oracle go/no-go（4 窗口，512 prefill + 512 decode；nohup 保持进程）
+# --device 按机器调整
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 512 --windows 4 \
     --total_budget 256 --force_prefix 2 --selection attention \
     --configs baseline,uniform,random,reverse,attention,all_prefill \
@@ -741,6 +751,30 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --json_out results/sink/m2/llama31_oracle.json \
     > logs/m2_oracle.log 2>&1 &
+
+# GPU：token 选择规则对比（同一分配策略，--selection 是全局开关）
+# oracle = attention × per-token quant error；key_norm = flash-compatible proxy
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs attention --selection oracle \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle_selection.json \
+    > logs/m2_oracle_selection.log 2>&1 &
+
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs attention --selection key_norm \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_keynorm_selection.json \
+    > logs/m2_keynorm_selection.log 2>&1 &
 ```
 
 注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑。
