@@ -51,7 +51,7 @@ flowchart TD
 
 - **A_l/E_l 的来源**：A_l 用 prototype 的 prefill 注意力（全 FP，等价于 exact）；E_l 用同一份 K/V 的 fake-quant 重构误差。两者都在 `kivi_sink.measure` 中一次 prefill 得到。
 - **预算**：`P_l` 只含可自由分配的动态槽位；`force_prefix`（Llama-3-Instruct 取 2）每层固定保护，不计入 `P_l`；`R` 是 recent FP window，不占 `P_l` 但计入 FP byte。
-- **在线选择**：prefill 时按当前序列分数选 top-S；`oracle` 用 `attention × per-token quant error`，是保护目标本身的上界；`key_norm` 是 flash-compatible proxy；`fixed_window` 不读分数，32 层统一保护同一段连续位置，用作“层间统一固定 token”对照。
+- **在线选择**：prefill 时按当前序列分数选 top-S；`oracle` 用 `attention × per-token quant error`，是保护目标本身的上界；`key_norm` 是 flash-compatible proxy，属于 **proxy 模式**的方法，只作诊断、**永不作为对照组**（proxy 模式后续会优化，现有 key_norm 数据属于旧版 proxy）；`fixed_window` 不读分数，32 层统一保护同一段连续位置，用作“层间统一固定 token”对照。
 - **数值契约**：fake-quant 的 K/V 与 `quant/new_pack.py` 的 pack/unpack 对齐（Triton 环境下的测试直接比较），attention 用普通 matmul，因此与 fused GEMV 只在累加顺序/dtype 上有小偏差。
 
 ## 3. 模块
@@ -177,7 +177,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/m2_measure.log 2>&1 &
 ```
 
-- `--selection key_norm` 用 RoPE 不变的 key norm 作为 flash-compatible proxy；`--selection oracle` 用 `attention × token quant error`；`--selection fixed_window` 不读分数，所有层保护 `[selection_offset, selection_offset + budget)` 这段连续位置。
+- `--selection key_norm` 用 RoPE 不变的 key norm 作为 flash-compatible proxy；它是 proxy 模式的方法，只作旧版 proxy 诊断，**不进入对照组**，proxy 模式后续会优化。`--selection oracle` 用 `attention × token quant error`；`--selection fixed_window` 不读分数，所有层保护 `[selection_offset, selection_offset + budget)` 这段连续位置。
 - `all_prefill` 是“整段 prefill 都保护”的上界，用来判断剩余收益空间。
 - M2 的 PPL 是 `ppl_eval.py` 同一口径（prefill + teacher-forced decode），baseline 是未保护的 KIVI-2bit；与 FP16 的对比仍用 `ppl_eval.py`。
 
@@ -232,6 +232,6 @@ python -m unittest tests.test_fake_quant -v
 1. prototype 的 prefill attention 物化 `[B, heads, T, T]`，默认 512 prefill；4096 prefill 需要显著更多显存，建议降低 batch 或窗口。
 2. 缓存是完整 FP + 量化值副本，**不代表**真实显存占用；`fp_byte_budget` 只是预算口径，不是实测。
 3. `D_l` 目前只进入 plan，decode 期动态替换未实现；M2 的保护集合在 prefill 时固定。
-4. `key_norm` proxy 在 M1 的 exact 对比中相关性不足；M2 默认用 `attention`（prefill 权重可得），真实 flash 部署需要换更强 proxy。
+4. `key_norm` 是 **proxy 模式**的方法，在 M1 的 exact 对比中相关性不足，**永远不作为对照组**；本文件中的 key_norm 数字都属于旧版 proxy。proxy 模式后续会优化（离群通道白化 / head 聚合等），M2 默认仍用 `attention`（prefill 权重可得），真实 flash 部署需要换更强 proxy。
 5. 校准文本与 PPL windows 应分离；默认 narrativeqa 与 WikiText 不同源，但 `--calibration_jsonl` 需自行保证。
 6. 数值上 fake-quant + matmul 与 fused GEMV 不完全逐位一致，最终结论需在真实路径复验。
