@@ -110,8 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--query_fraction", type=float, default=0.25,
                         help="fraction of the last prefill queries used for token scores")
     parser.add_argument("--selection", choices=(
-        "attention", "oracle", "key_norm", "random", "first"
+        "attention", "oracle", "key_norm", "random", "first", "fixed_window"
     ), default="attention")
+    parser.add_argument("--selection_offset", type=int, default=2,
+                        help="absolute start position for --selection fixed_window")
     parser.add_argument("--no_normalize_components", action="store_true",
                         help="use raw A_l/E_l in the combined score")
 
@@ -353,12 +355,22 @@ def _options_for(plan, args, num_layers):
                 mode=args.selection,
                 query_fraction=args.query_fraction,
                 seed=args.seed + layer,
+                offset=args.selection_offset,
             )
         )
         if options[-1].budget > args.prefill_length:
             raise SystemExit(
                 f"layer {layer} budget {options[-1].budget} exceeds "
                 f"--prefill_length {args.prefill_length}; lower --total_budget"
+            )
+        if (
+            args.selection == "fixed_window"
+            and args.selection_offset + int(dynamic) > args.prefill_length
+        ):
+            raise SystemExit(
+                f"layer {layer} fixed_window [{args.selection_offset}, "
+                f"{args.selection_offset + int(dynamic)}) exceeds "
+                f"--prefill_length {args.prefill_length}"
             )
     return options
 
@@ -532,6 +544,7 @@ def main(argv=None) -> int:
         "decode_length": args.decode_length,
         "windows": args.windows,
         "selection": args.selection,
+        "selection_offset": args.selection_offset,
         "query_fraction": args.query_fraction,
         "force_prefix": args.force_prefix,
         "score_mode": args.score_mode,

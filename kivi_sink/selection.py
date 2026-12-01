@@ -17,6 +17,9 @@ Supported score sources:
     RoPE-invariant key norm, the flash-compatible proxy from M1.
 ``random`` / ``first``
     Chance and positional baselines.
+``fixed_window``
+    The same contiguous window ``[offset, offset + slots)`` in every layer,
+    chosen without any token score.  Used as the layer-uniform control.
 
 Selection is per batch row and deterministic for tied scores (stable sort).
 The returned indices are sorted by position; padding never appears in the
@@ -41,7 +44,14 @@ __all__ = [
     "select_tokens",
 ]
 
-SELECTION_MODES = ("attention", "oracle", "key_norm", "random", "first")
+SELECTION_MODES = (
+    "attention",
+    "oracle",
+    "key_norm",
+    "random",
+    "first",
+    "fixed_window",
+)
 
 
 @dataclass
@@ -108,6 +118,7 @@ def select_tokens(
     lengths: Optional[Sequence[int]] = None,
     mode: str = "attention",
     seed: int = 0,
+    offset: int = 0,
 ) -> TokenSelection:
     """Select ``total_slots`` tokens per row.
 
@@ -116,9 +127,12 @@ def select_tokens(
         total_slots: protected slots **including** ``force_prefix``.
         force_prefix: leading positions that are always protected.
         lengths: valid token counts for right-padded batches.
-        mode: ``attention``/``oracle``/``key_norm`` (top score), ``random`` or
-            ``first`` (positional baseline).
+        mode: ``attention``/``oracle``/``key_norm`` (top score), ``random``,
+            ``first`` (positional baseline) or ``fixed_window`` (the
+            contiguous window starting at ``offset``).
         seed: local RNG seed for ``random`` (global RNG is untouched).
+        offset: absolute start position for ``fixed_window``.  Must not
+            overlap the forced prefix; unused by the other modes.
 
     Returns:
         :class:`TokenSelection` with absolute positions.  Rows are sorted by
@@ -130,6 +144,8 @@ def select_tokens(
         raise ValueError(f"total_slots must be a non-negative int, got {total_slots}")
     if not isinstance(force_prefix, int) or isinstance(force_prefix, bool) or force_prefix < 0:
         raise ValueError(f"force_prefix must be a non-negative int, got {force_prefix}")
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        raise ValueError(f"offset must be a non-negative int, got {offset}")
     if force_prefix > total_slots:
         raise ValueError(
             f"force_prefix={force_prefix} exceeds total_slots={total_slots}"
@@ -142,6 +158,18 @@ def select_tokens(
             f"total_slots={total_slots} exceeds the shortest valid sequence "
             f"({int(lengths_tensor.min())})"
         )
+    if mode == "fixed_window":
+        if offset < force_prefix:
+            raise ValueError(
+                f"fixed_window offset={offset} overlaps the forced prefix "
+                f"({force_prefix} positions)"
+            )
+        window_end = offset + total_slots - force_prefix
+        if window_end > int(lengths_tensor.min()):
+            raise ValueError(
+                f"fixed_window [{offset}, {window_end}) exceeds the shortest "
+                f"valid sequence ({int(lengths_tensor.min())})"
+            )
 
     generator = torch.Generator()
     generator.manual_seed(int(seed))
@@ -162,6 +190,14 @@ def select_tokens(
                 chosen = eligible[selected]
             elif mode == "first":
                 chosen = eligible[:remaining]
+            elif mode == "fixed_window":
+                start = offset - prefix_count
+                if start + remaining > eligible.numel():
+                    raise ValueError(
+                        f"row {batch_index}: fixed_window [{offset}, "
+                        f"{offset + remaining}) exceeds length {length}"
+                    )
+                chosen = eligible[start : start + remaining]
             else:  # random
                 order = torch.randperm(
                     eligible.numel(), generator=generator

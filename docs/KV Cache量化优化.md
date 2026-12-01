@@ -22,7 +22,7 @@ KV Cache 低比特 PTQ 中，attention sink token 对长上下文性能很重要
 
 核心问题：
 
-1. 在相同 FP byte budget 下，基于 sink attention 分数的 token 保护相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为上界），以及它相对“层间统一预算 + key_norm 选 token”对照的优势有多大；层间异质分配作为方法设定保留，其单独贡献按方向性证据报告。
+1. 在相同 FP byte budget 下，基于 sink attention 分数的 token 保护相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为上界），以及它相对“层间统一预算 + 固定窗口（32 层保护同一段位置 2–11）”对照的优势有多大；`key_norm` 作为弱 proxy 诊断保留；层间异质分配作为方法设定保留，其单独贡献按方向性证据报告。
 2. 新生成 token 是否需要延迟量化与动态保留，而不是仅依赖 KIVI 默认 recent FP window？
 
 ## 2. 底座选择：为什么主实验使用 KIVI
@@ -342,9 +342,9 @@ $$
 | FP16 / BF16 KV（`all_prefill`） | 无 | 全 FP | FP 上界 |
 | KIVI default | 无 | 无额外保护 | 全量化 baseline |
 | **本方法：sink attention 保护** | 按 $A_l$ 层间异质分配 | selected K/V FP（attention 选 token） | 主方法 |
-| 层间统一 token 精度保留（对照） | 每层相同预算 | selected K/V FP（key_norm 选 token） | 对照：无层间异质、弱 token 信号 |
+| 层间统一固定窗口（对照） | 每层相同预算 | selected K/V FP（32 层都固定保护位置 2–11） | 对照：无层间异质、无 token 分数 |
 
-主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一 + key_norm”对照的差距，用来说明收益来自 sink attention 选 token，而不是任意额外的 FP 存储。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
+主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一固定窗口”对照的差距，用来说明收益不是来自任意额外的 FP 存储。该对照完全不用本项目的 sink 分数，也不共享 `force_prefix`，因此差异同时包含前缀收益；若要单独隔离“attention 选 token”，另设一版共享前缀的固定窗口。`key_norm` 在 M2 实测为 7.1104（+0.2923），作为 flash-compatible proxy 诊断保留，不进入主表。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
 
 ### 6.4 K/V 诊断性消融：非主实验
 
@@ -395,7 +395,7 @@ $$
 ## 9. 论文贡献表述
 
 1. 提出轻量的 KV Cache sink 依赖层间衡量方法，只需少量前向 attention 统计，不逐层扫描 PPL 或训练参数；相比 MultiAlloc [16] 依赖梯度的一阶敏感度刻画，校准成本更低。
-2. 在不改变 KIVI K per-channel、V per-token 量化设定的前提下，用 sink attention 分数对少量 token 做 token 级高精度保护；相对 KIVI 全量化 baseline 恢复大部分全 FP 收益，并显著优于层间统一的 key_norm 弱信号对照。
+2. 在不改变 KIVI K per-channel、V per-token 量化设定的前提下，用 sink attention 分数对少量 token 做 token 级高精度保护；相对 KIVI 全量化 baseline 恢复大部分全 FP 收益，并显著优于层间统一的固定窗口对照（无任何 token 分数）。
 3. 将“离线按层间异质 sink 分数决定预算”与“在线 prefill 按当前序列 attention 决定保护哪些 token”解耦，避免把校准样本的 token 位置直接迁移到测试序列；层间异质分配的单独贡献作为方向性证据报告（实测各分配策略差异在噪声内）。
 4. 提出 decode 延迟量化机制，避免新 token 在重要性未知时直接低比特存储。
 5. 设计 FP protected pool + KIVI quantized pool + recent window 的 token 级混合精度 cache，并给出分阶段实现路径。

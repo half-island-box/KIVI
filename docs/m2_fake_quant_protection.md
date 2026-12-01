@@ -33,7 +33,7 @@ flowchart TD
     subgraph RUN["在线 prefill（kivi_sink.prototype）"]
         PLANJSON --> OPTIONS["每层 LayerOptions<br/>budget = force_prefix + P_l"]
         OPTIONS --> PATCH["enable_fake_quant<br/>patch self_attn.forward"]
-        PATCH --> SELECT["kivi_sink.selection<br/>attention/oracle/key_norm/random<br/>固定前缀 + top-S 残差"]
+        PATCH --> SELECT["kivi_sink.selection<br/>attention/oracle/key_norm/random/first/fixed_window<br/>固定前缀 + top-S 残差 / 固定窗口"]
         SELECT --> CACHE["fake-quant cache<br/>K per-channel / V per-token<br/>protected tokens 保持 FP"]
         CACHE --> ATTN["普通 attention（matmul）"]
     end
@@ -51,7 +51,7 @@ flowchart TD
 
 - **A_l/E_l 的来源**：A_l 用 prototype 的 prefill 注意力（全 FP，等价于 exact）；E_l 用同一份 K/V 的 fake-quant 重构误差。两者都在 `kivi_sink.measure` 中一次 prefill 得到。
 - **预算**：`P_l` 只含可自由分配的动态槽位；`force_prefix`（Llama-3-Instruct 取 2）每层固定保护，不计入 `P_l`；`R` 是 recent FP window，不占 `P_l` 但计入 FP byte。
-- **在线选择**：prefill 时按当前序列分数选 top-S；`oracle` 用 `attention × per-token quant error`，是保护目标本身的上界；`key_norm` 是 flash-compatible proxy。
+- **在线选择**：prefill 时按当前序列分数选 top-S；`oracle` 用 `attention × per-token quant error`，是保护目标本身的上界；`key_norm` 是 flash-compatible proxy；`fixed_window` 不读分数，32 层统一保护同一段连续位置，用作“层间统一固定 token”对照。
 - **数值契约**：fake-quant 的 K/V 与 `quant/new_pack.py` 的 pack/unpack 对齐（Triton 环境下的测试直接比较），attention 用普通 matmul，因此与 fused GEMV 只在累加顺序/dtype 上有小偏差。
 
 ## 3. 模块
@@ -61,7 +61,7 @@ flowchart TD
 | `kivi_sink/fake_quant.py` | K per-channel / V per-token 的 quantize→dequantize；scale-preserving token 保护；E_l 计算 |
 | `kivi_sink/config.py` | `BudgetPlan`（P/S/D/R/force_prefix/eta/lambda）校验与 JSON 序列化；FP byte 预算 |
 | `kivi_sink/allocation.py` | 最大余数分配；uniform/random/reverse/attention/quant_error/combined；S/D 拆分 |
-| `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first |
+| `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first/fixed_window |
 | `kivi_sink/prototype.py` | fake-quant attention forward、缓存调度、可 patch 的 `enable_fake_quant` |
 | `kivi_sink/measure.py` | 从 prototype prefill 提取 A_l / E_l |
 | `scripts/m2_oracle.py` | 组装 plan、patch 模型、跑 PPL、输出 JSON |
@@ -147,9 +147,22 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --json_out results/sink/m2/llama31_oracle_selection.json \
     > logs/m2_oracle_selection.log 2>&1 &
+
+# 层间统一固定窗口对照：32 层都保护绝对位置 [2, 12)，320 槽，不用 force_prefix
+# 这是“非本方法”的固定 token 基线，不与主方法共享 0、1 前缀
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 \
+    --configs baseline,uniform \
+    --selection fixed_window --selection_offset 2 \
+    --json_out results/sink/m2/llama31_uniform_fixed_window.json \
+    > logs/m2_uniform_fixed_window.log 2>&1 &
 ```
 
-- `--configs` 只接受层间**分配策略**（baseline/uniform/random/reverse/attention/quant_error/combined/all_prefill）；`oracle`、`key_norm`、`random`、`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会直接报错。
+- `--configs` 只接受层间**分配策略**（baseline/uniform/random/reverse/attention/quant_error/combined/all_prefill）；`oracle`、`key_norm`、`random`、`first`、`fixed_window` 是 `--selection` 的 token 选择模式，写进 `--configs` 会直接报错。
 - 校准默认使用 LongBench `narrativeqa`（与评测集隔离）；`--calibration_jsonl` 可换本地 held-out 集；`--a_l_json`/`--e_l_json` 可复用已有产物。
 - 复用 M1 的 `--a_l_json` 时，确认它的 `query_fraction` / `top_m` 与本次参数一致；M1 默认 `query_fraction=1.0`，M2 默认 `0.25`（更接近 decode）。不一致时用下面的 `--measure_only` 以 M2 口径重测。
 - 单独产出校准文件（供上面的 `--plans_only` 使用）：
@@ -164,7 +177,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/m2_measure.log 2>&1 &
 ```
 
-- `--selection key_norm` 用 RoPE 不变的 key norm 作为 flash-compatible proxy；`--selection oracle` 用 `attention × token quant error`。
+- `--selection key_norm` 用 RoPE 不变的 key norm 作为 flash-compatible proxy；`--selection oracle` 用 `attention × token quant error`；`--selection fixed_window` 不读分数，所有层保护 `[selection_offset, selection_offset + budget)` 这段连续位置。
 - `all_prefill` 是“整段 prefill 都保护”的上界，用来判断剩余收益空间。
 - M2 的 PPL 是 `ppl_eval.py` 同一口径（prefill + teacher-forced decode），baseline 是未保护的 KIVI-2bit；与 FP16 的对比仍用 `ppl_eval.py`。
 
@@ -199,6 +212,7 @@ python -m unittest tests.test_fake_quant -v
 4. 比较 `attention`（层间分配）与 `uniform`：差值回答研究问题 1；若差值小于窗口间波动，先增加 windows 或用配对窗口。
 5. `quant_error`/`combined` 只有在 E_l 来自独立校准集时才可作为正式结果；用测试语料测 E_l 只做诊断。
 6. 注意 fake-quant 没有显存收益；M2 的正向信号只说明“值得在 M4 做 kernel”。
+7. 层间统一固定窗口对照用 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320`。它与主方法的差异同时包含“前缀保护”和“attention 选 token”，因此回答的是“是否优于任意固定 10 个 token”；若要把“选 token”单独隔离出来，再跑一版 `--force_prefix 2` 的固定窗口（此时窗口与主方法共享 0、1）。
 
 ## 8. 当前状态
 
@@ -206,6 +220,7 @@ python -m unittest tests.test_fake_quant -v
 - [x] scale-preserving token 保护、E_l 计算；
 - [x] 预算向量、最大余数分配、S/D 拆分、等 FP byte 校验、JSON 序列化；
 - [x] 固定前缀 + 残差 top-S 的在线 prefill 选择（attention/oracle/key_norm/random/first）；
+- [x] 层间统一固定窗口对照（fixed_window，`--selection_offset` 指定绝对起点）；
 - [x] fake-quant attention 原型（prefill FP 读出、decode 量化读出、保护 token 保持 FP）；
 - [x] A_l/E_l 测量与 oracle PPL runner（含 `--plans_only` CPU 路径）；
 - [ ] GPU 上的 oracle top-k 正向信号与层分数-收益相关性（待执行）；

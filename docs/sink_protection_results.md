@@ -65,19 +65,21 @@
 
 来源：`llama31_oracle.json`（层分配）、`llama31_full_320.json`（qf=0.25 口径）、`llama31_keynorm_selection.json`、`llama31_oracle_smoke.json`。
 
-### M2.1 主表（四组对照）
+### M2.1 主表（对照）
 
 | 方法 | 层间预算 | sink token 精度 | PPL | Δ vs KIVI baseline |
 | --- | --- | --- | --- | --- |
 | KIVI default（全量化） | 无 | 无额外保护 | 7.4027 | — |
 | **Sink Attention 保护（主方法）** | 按 $A_l$ 层间异质分配 | selected K/V FP，attention 选 token | **7.0577** | **+0.3450** |
-| 层间统一 token 精度保留（对照） | 每层相同预算 | selected K/V FP，key_norm 选 token | 7.1104 | +0.2923 |
+| 层间统一固定窗口（对照，待跑） | 每层相同预算 | selected K/V FP，32 层都固定保护位置 2–11 | 待跑 | 待跑 |
+| 层间统一 token 精度保留（key_norm 诊断） | 每层相同预算 | selected K/V FP，key_norm 选 token | 7.1104 | +0.2923 |
 | Full FP（all_prefill，上界） | 无 | 全 FP | 见 M2.2（2048 口径待补） | — |
 
 > 主方法 = `--configs attention --selection attention`（`full_320`，qf=0.25）。
-> 对照 = `--selection key_norm`；该数字在 attention 层分配下测得，但层间分配策略差异在噪声内（见 M2.3 的 0.0018），故可视为“层间统一预算 + key_norm”的近似；精确的 uniform+key_norm 复跑见“待补”。
+> 主对照是“所有层固定保护同一段窗口”的 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320 --selection_offset 2`（位置 2–11，320 槽）；它不用任何本项目创新的分数，也不与主方法共享 0、1 前缀，因此差异同时包含前缀收益与选 token 收益。
+> `key_norm` 行继续保留为“弱 proxy 诊断”：该数字在 attention 层分配下测得，但层间分配策略差异在噪声内（见 M2.3 的 0.0018），可近似视为层间统一预算下的 key_norm 对照。
 
-**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450），而层间统一的 key_norm 对照停在 7.1104（+0.2923）；两者相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），说明差距主要来自“用 attention 选 token”，而不是层间分配。
+**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450）；同为逐层选 token 的 key_norm 诊断停在 7.1104（+0.2923），相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），说明在同一预算与同一层计划下，attention 选 token 优于 key_norm。主对照“层间统一固定窗口”尚未跑，不能与这里的 +0.05 混读。
 
 ### M2.2 相对 FP 上界的恢复
 
@@ -116,7 +118,7 @@
 | oracle（attention × 量化误差） | 7.0578 | −0.0057（几乎无差） |
 | key_norm（flash-compatible） | 7.1104 | **+0.0469（明显更差）** |
 
-结论：attention mass 本身已接近 oracle 的 token 选择；key_norm 是唯一差距较大的替代信号，因此作为主表对照保留。
+结论：attention mass 本身已接近 oracle 的 token 选择；key_norm 与 attention 差距较大，保留为弱 proxy 诊断。主对照改为“层间统一固定窗口”（见 M2.1，待跑）。
 
 > 口径说明：本表三行来自同一份 qf=1.0 的层计划（`llama31_oracle.json` 的 attention + 两个 `*_selection.json`），所以内部可比。主表主方法的 7.0577 用的是 qf=0.25 自测 A_l 的层计划，二者相差约 0.006，来自 A_l 口径而非 token 选择；uniform 层计划不受 A_l 影响，两次均为 7.0646。
 
@@ -126,7 +128,7 @@
 
 1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有 **+0.345 PPL** 的稳定收益，并在 smoke 口径下恢复约 **76–78%** 的全 FP 收益。
 2. **层间异质预算分配的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上；固定前缀贡献了约 85.5% 的收益，需要在正文中如实交代。
-3. **token 信号选择很关键**：attention ≫ key_norm（+0.047），这是保留 key_norm 作为唯一大差距对照的理由。
+3. **token 信号选择很关键**：attention ≫ key_norm（+0.047）；key_norm 保留为弱 proxy 诊断。主对照是待跑的“层间统一固定窗口”（位置 2–11，320 槽），它不用任何本项目分数。
 
 ## 待补实验
 
@@ -160,9 +162,13 @@ run() {
 }
 # 1) FP 上界：给“相对 all_prefill 的恢复百分比”定值
 run llama31_ceiling         --configs baseline,all_prefill --selection attention
-# 2) 层间统一 + key_norm：精确对照（此前用 attention 层计划近似）
+# 2) 层间统一固定窗口：非本方法的固定 token 对照（32 层都保护位置 2–11，320 槽）
+run llama31_uniform_fixed_window --configs baseline,uniform \
+  --selection fixed_window --selection_offset 2 \
+  --force_prefix 0 --total_budget 320
+# 3) 层间统一 + key_norm：弱 proxy 诊断（保留）
 run llama31_uniform_keynorm --configs baseline,uniform --selection key_norm
-# 3) token 机会/位置基线：支撑“attention 信号不可替代”
+# 4) token 机会/位置基线：支撑“attention 信号不可替代”
 run llama31_uniform_random  --configs baseline,uniform --selection random
 run llama31_uniform_first   --configs baseline,uniform --selection first
 EOF
@@ -176,10 +182,11 @@ echo "launched -> tail -f logs/m2_pending.log"
 | 产物 | 用途 |
 | --- | --- |
 | `llama31_ceiling.json` | `all_prefill` 的 8×2048 上界，计算恢复百分比 |
-| `llama31_uniform_keynorm.json` | 层间统一预算 + key_norm 的精确对照 |
+| `llama31_uniform_fixed_window.json` | 层间统一固定窗口（位置 2–11，320 槽）的主对照 |
+| `llama31_uniform_keynorm.json` | 层间统一预算 + key_norm 的弱 proxy 诊断 |
 | `llama31_uniform_random.json` / `llama31_uniform_first.json` | token 级机会 / 位置基线 |
 
-**稳健性不要靠多 `--seed`**：`attention` / `uniform` / `key_norm` / `first` / `all_prefill` 的 PPL 是确定性的（`window_starts` 与校准样本选取都是确定的；`--seed` 只影响 `random` 分配与 `random` 选 token），改 seed 不会改变这些方法的数值。要检验 0.002–0.007 量级的差距是否泛化，应换评测数据：
+**稳健性不要靠多 `--seed`**：`attention` / `uniform` / `key_norm` / `fixed_window` / `first` / `all_prefill` 的 PPL 是确定性的（`window_starts` 与校准样本选取都是确定的；`--seed` 只影响 `random` 分配与 `random` 选 token），改 seed 不会改变这些方法的数值。要检验 0.002–0.007 量级的差距是否泛化，应换评测数据：
 
 ```bash
 # 16 窗口（约 2× decode token）复核四组排序

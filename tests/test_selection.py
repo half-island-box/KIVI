@@ -71,6 +71,51 @@ class SelectTokensTest(unittest.TestCase):
         selection = select_tokens(torch.arange(6.0), 4, force_prefix=2, mode="first")
         self.assertEqual(selection.indices.tolist(), [0, 1, 2, 3])
 
+    def test_fixed_window_without_prefix(self):
+        selection = select_tokens(
+            torch.arange(20.0),
+            total_slots=10,
+            force_prefix=0,
+            mode="fixed_window",
+            offset=2,
+        )
+        self.assertEqual(selection.indices.tolist(), list(range(2, 12)))
+
+    def test_fixed_window_with_prefix(self):
+        selection = select_tokens(
+            torch.arange(20.0),
+            total_slots=10,
+            force_prefix=2,
+            mode="fixed_window",
+            offset=2,
+        )
+        self.assertEqual(selection.indices.tolist(), list(range(10)))
+
+    def test_fixed_window_ignores_scores(self):
+        scores = torch.zeros(20)
+        scores[15] = 1e6
+        selection = select_tokens(
+            scores, total_slots=5, force_prefix=0, mode="fixed_window", offset=3
+        )
+        self.assertEqual(selection.indices.tolist(), [3, 4, 5, 6, 7])
+
+    def test_fixed_window_rejects_overlap_and_overflow(self):
+        with self.assertRaises(ValueError):
+            select_tokens(
+                torch.arange(20.0), 10, force_prefix=2,
+                mode="fixed_window", offset=1,
+            )
+        with self.assertRaises(ValueError):
+            select_tokens(
+                torch.arange(20.0), 12, force_prefix=0,
+                mode="fixed_window", offset=10,
+            )
+        with self.assertRaises(ValueError):
+            select_tokens(
+                torch.arange(20.0), 4, force_prefix=0,
+                mode="fixed_window", offset=-1,
+            )
+
     def test_single_row_shape(self):
         selection = select_tokens(torch.arange(5.0), 3, force_prefix=1)
         self.assertEqual(selection.indices.dim(), 1)

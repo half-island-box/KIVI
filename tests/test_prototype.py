@@ -144,6 +144,15 @@ class PrefillCacheTest(unittest.TestCase):
         self.assertIsNone(cache[4])
         self.assertIsNone(cache[6])
 
+    def test_fixed_window_selection_is_positional(self):
+        self.attention.m2_options = LayerOptions(
+            budget=10, force_prefix=0, mode="fixed_window", offset=2
+        )
+        _, cache = _run_prefill(self.attention, seq_len=16, batch=2)
+        self.assertEqual(
+            cache[6].tolist(), [list(range(2, 12)), list(range(2, 12))]
+        )
+
     def test_random_selection_is_seeded(self):
         options = LayerOptions(
             budget=4, force_prefix=2, mode="random", seed=11
@@ -248,6 +257,13 @@ class PatchTest(unittest.TestCase):
             LayerOptions(budget=2, force_prefix=3).validate()
         with self.assertRaises(ValueError):
             LayerOptions(budget=2, mode="nope").validate()
+        with self.assertRaises(ValueError):
+            LayerOptions(
+                budget=10, force_prefix=2, mode="fixed_window", offset=1
+            ).validate()
+        LayerOptions(
+            budget=10, force_prefix=2, mode="fixed_window", offset=2
+        ).validate()
 
 
 class MaskTest(unittest.TestCase):

@@ -38,6 +38,7 @@ def _args(**overrides):
         p_max=None,
         no_normalize_components=False,
         selection="attention",
+        selection_offset=2,
         query_fraction=0.25,
         prefill_length=512,
     )
@@ -123,6 +124,25 @@ class RunnerWiringTest(unittest.TestCase):
         for option in options:
             self.assertEqual(option.budget, 64)
             self.assertEqual(option.mode, "first")
+
+    def test_fixed_window_options(self):
+        plans = m2._build_plans(
+            _args(force_prefix=0, total_budget=8, selection="fixed_window"),
+            4,
+            [1, 1, 1, 1],
+            [1, 1, 1, 1],
+            ["uniform"],
+        )
+        options = m2._options_for(
+            plans["uniform"],
+            _args(force_prefix=0, total_budget=8, selection="fixed_window"),
+            4,
+        )
+        for option in options:
+            self.assertEqual(option.mode, "fixed_window")
+            self.assertEqual(option.offset, 2)
+            self.assertEqual(option.budget, 2)
+            self.assertEqual(option.force_prefix, 0)
 
 
 class _TinyCausalModel(nn.Module):

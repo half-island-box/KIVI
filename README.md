@@ -338,7 +338,21 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/m2_oracle.log 2>&1 &
 ```
 
-The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling. `--configs` only takes layer-allocation strategies — `oracle`, `key_norm`, `random` and `first` are **token-selection modes** passed via `--selection` (e.g. `--selection oracle` ranks by attention × per-token quantisation error; `--selection key_norm` uses the flash-compatible proxy), so compare them by rerunning with a different `--selection`. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
+The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling. `--configs` only takes layer-allocation strategies — `oracle`, `key_norm`, `random`, `first` and `fixed_window` are **token-selection modes** passed via `--selection` (e.g. `--selection oracle` ranks by attention × per-token quantisation error; `--selection key_norm` uses the flash-compatible proxy; `--selection fixed_window` protects the same contiguous positions in every layer), so compare them by rerunning with a different `--selection`. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
+
+**Layer-uniform fixed-window control.** To test whether the gain comes from *sink-attention* token selection rather than from spending the same 320 FP slots on arbitrary tokens, every layer protects the same contiguous window `[2, 12)` — 10 positions per layer, 320 slots total, and no forced prefix. `--selection fixed_window` takes the absolute start position from `--selection_offset`:
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 \
+    --configs baseline,uniform --selection fixed_window --selection_offset 2 \
+    --json_out results/sink/m2/llama31_uniform_fixed_window.json \
+    > logs/m2_uniform_fixed_window.log 2>&1 &
+```
 
 **force_prefix ablation.** Every formal run keeps `--force_prefix 2`, so 64 of the 320 protected slots (20%) are always the first two tokens per layer — and BOS is usually each layer's strongest sink, which may be masking the layer-allocation effect. `scripts/m2_force_prefix_ablation.sh` runs the four-point decomposition **sequentially** under a single `nohup` (one model at a time, so a ~20GB run fits a 24GB card), all at the same 320-slot FP budget:
 

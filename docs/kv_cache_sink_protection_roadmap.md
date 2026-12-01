@@ -40,7 +40,7 @@
 
 在固定 KIVI 量化设定与固定有效 FP byte budget 下验证：
 
-1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为 FP 上界），并用一个“层间统一预算 + key_norm 选 token”的对照说明 sink attention 信号的不可替代性；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
+1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为 FP 上界），并用一个“层间统一固定窗口（32 层保护同一段位置 2–11，320 槽）”的对照说明 sink attention 信号的不可替代性；`key_norm` 作为 flash-compatible proxy 诊断保留；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
 2. 解码期延迟量化与动态 FP slot，是否优于仅在 prefill 后冻结保护集合或仅依赖 KIVI recent FP window；
 3. 该方法在精度、显存、延迟和 metadata 开销之间能否取得可解释 trade-off。
 
@@ -650,7 +650,7 @@ flowchart TD
     subgraph RUN["在线 prefill / decode（kivi_sink.prototype，运行时 patch）"]
         PLANJSON --> OPT["每层 LayerOptions<br/>budget = force_prefix + P_l"]
         OPT --> PATCH["enable_fake_quant<br/>替换 self_attn.forward<br/>（disable 可原样还原）"]
-        PATCH --> SEL["kivi_sink.selection<br/>固定前缀 + 残差 top-S<br/>attention / oracle / key_norm /<br/>random / first"]
+        PATCH --> SEL["kivi_sink.selection<br/>固定前缀 + 残差 top-S / 固定窗口<br/>attention / oracle / key_norm /<br/>random / first / fixed_window"]
         SEL --> CACHE["fake-quant cache<br/>K per-channel / V per-token<br/>scale-preserving：保护 token 覆盖回 FP"]
         CACHE --> ATTN["prototype attention<br/>量化池（替换后）+ FP 残差 / recent window<br/>普通 matmul + 单次 softmax"]
     end
@@ -658,7 +658,7 @@ flowchart TD
     subgraph EVAL["评测（scripts/m2_oracle.py）"]
         ATTN --> PPL["decode-based WikiText PPL<br/>baseline / 各分配策略 / all_prefill"]
         PPL --> OUT["JSON：plans + A_l/E_l + PPL<br/>delta_vs_baseline + peak_mem"]
-        OUT --> JUDGE["判读顺序<br/>all_prefill 上界 → sink attention vs KIVI baseline →<br/>层间统一 key_norm 对照"]
+        OUT --> JUDGE["判读顺序<br/>all_prefill 上界 → sink attention vs KIVI baseline →<br/>层间统一固定窗口对照"]
     end
 
     KIVI["真实 KIVI：models/*_kivi.py + quant/ + kivi_gemv<br/>use_flash=True 断言（M2 不修改）"]
@@ -672,7 +672,7 @@ flowchart TD
 - **A_l / E_l 来源**：`A_l` 可复用 M1 的 calibration JSON（注意 `query_fraction`/`top_m` 要与本次一致），也可用 `--measure_only` 按 M2 口径重测；`E_l` 是同一份 K/V 在 prefill 调度下的 fake-quant 重构误差。两者都通过 `--a_l_json`/`--e_l_json` 进入分配器。
 - **预算口径**：`P_l = S_l + D_l` 是唯一可自由分配的槽位；`force_prefix`（默认 2）每层固定保护、不参与 `P_l`；`R` 是 recent FP window，不占 `P_l` 但计入 FP byte。所有策略 `ΣP_l` 相同，比较才满足等 FP byte。
 - **保护语义**：先按全量 token 算 K per-channel / V per-token 的 scale/min，非保护 token 用 fake-quant 值，保护 token 覆盖回原始 FP——保护谁不改变其余 token 的量化网格。
-- **两条正交轴**：`--configs` 只选层间分配策略，`--selection` 只选 token（`oracle` 是保护上界参照，`key_norm` 是 flash-compatible proxy）。不要把它们混写进同一个参数。
+- **两条正交轴**：`--configs` 只选层间分配策略，`--selection` 只选 token（`oracle` 是保护上界参照，`key_norm` 是 flash-compatible proxy，`fixed_window` 是层间统一固定位置对照）。不要把它们混写进同一个参数。
 - **数值契约**：fake-quant cache 与 `quant/new_pack.py` 的 pack/unpack 对齐；attention 用普通 matmul 而非 fused GEMV，因此 M2 只证明“量化数值 + 调度语义”正确，真实 kernel 对齐与显存收益留到 M4。
 - 模块职责与更多细节见 `docs/m2_fake_quant_protection.md`；命令与验收状态见下文“M2 实现与验证”。
 
@@ -747,7 +747,7 @@ tests/test_fake_quant.py
 | `kivi_sink/fake_quant.py` | K per-channel / V per-token quantize→dequantize；scale-preserving 保护；E_l |
 | `kivi_sink/config.py` | budget plan（P/S/D/R/force_prefix/eta/lambda）、JSON、FP byte 预算 |
 | `kivi_sink/allocation.py` | 最大余数分配；uniform/random/reverse/attention/quant_error/combined |
-| `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first |
+| `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first/fixed_window |
 | `kivi_sink/prototype.py` | fake-quant attention、KIVI prefill/decode 调度、patch 入口 |
 | `kivi_sink/measure.py` | 从 prefill 提取 A_l / E_l |
 | `scripts/m2_oracle.py` | plan + PPL oracle runner（`--plans_only` 可无模型运行） |
@@ -816,6 +816,19 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --json_out results/sink/m2/llama31_oracle_selection.json \
     > logs/m2_oracle_selection.log 2>&1 &
 
+# GPU：层间统一固定窗口对照（非本方法的固定 token 基线）
+# 32 层都保护绝对位置 [2, 12)，320 槽；不用 force_prefix，也不读任何分数
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 \
+    --configs baseline,uniform \
+    --selection fixed_window --selection_offset 2 \
+    --json_out results/sink/m2/llama31_uniform_fixed_window.json \
+    > logs/m2_uniform_fixed_window.log 2>&1 &
+
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
@@ -828,9 +841,9 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/m2_keynorm_selection.log 2>&1 &
 ```
 
-注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑。
+注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first`/`fixed_window` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑；`fixed_window` 用 `--force_prefix 0 --total_budget 320 --selection_offset 2`，32 层保护同一段位置 2–11。
 
-判读顺序（2026-12-01 修订，主叙事收敛为四组）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一预算 + key_norm 选 token”的对照说明收益来自 attention 选 token，而不是任意额外 FP 存储。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
+判读顺序（2026-12-01 修订）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一固定窗口（位置 2–11，320 槽）”的对照说明收益不是来自任意额外 FP 存储。主对照不用任何本项目分数，也不共享 `force_prefix`，因此它与主方法的差异同时包含前缀收益；若要把“attention 选 token”单独隔离，再跑一版 `--force_prefix 2` 的固定窗口（窗口与主方法共享 0、1）。`key_norm` 只保留为弱 proxy 诊断。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
 
 #### force_prefix 消融（前缀贡献 vs 层间预算贡献）
 
@@ -857,7 +870,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 - prefix-only = 7.1076（Δ+0.2950），full attention = 7.0577（Δ+0.3450）→ **约 85.5% 的收益来自固定前缀**；
 - budget-only attention = 7.0608（Δ+0.3419），六种分配策略全距仅 **0.0018** → **层间分配在该 benchmark 上不敏感**；
-- 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一 key_norm 对照”，层间异质分配保留为方法设定，但只作方向性证据。
+- 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一固定窗口对照”；`key_norm` 只作弱 proxy 诊断，层间异质分配保留为方法设定，但只作方向性证据。
 
 > token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。
 
@@ -880,7 +893,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 ### 目标
 
-回答研究问题 1（2026-12-01 修订为主叙事）：相同预算下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益、与“层间统一 + key_norm”对照的差距多大；层间异质分配作为方法设定保留，其单独贡献作方向性验证。
+回答研究问题 1（2026-12-01 修订为主叙事）：相同预算下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益、与“层间统一固定窗口（位置 2–11，320 槽）”对照的差距多大；`key_norm` 作弱 proxy 诊断；层间异质分配作为方法设定保留，其单独贡献作方向性验证。
 
 ### 任务
 
@@ -898,7 +911,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
    - FP16/BF16（`all_prefill` 上界）；
    - KIVI default；
    - 本方法：sink attention 保护（$A_l$ 层间异质预算 + attention 选 token）；
-   - 层间统一 token 精度保留对照（uniform 预算 + key_norm 选 token）；
+   - 层间统一 token 精度保留对照（uniform 预算 + `fixed_window` 固定位置 2–11；`key_norm` 作弱 proxy 诊断）；
    - 其余分配策略（random / reverse / attention-only / quant-error-only / combined）已在 M2 评估，差异在噪声内，只作诊断记录。
 4. 优先评测仓库已有 LongBench 长输入短输出任务；
 5. 补充 PPL 与 RULER/NIAH runner：
@@ -924,7 +937,7 @@ results/sink/
 - [ ] 每个方法至少 3 个随机种子或明确说明确定性任务；
 - [ ] 主表格包含精度、理论 FP bytes/token、metadata 估计；
 - [ ] 主表格同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数；
-- [ ] sink attention 保护相对 KIVI default 的收益、以及相对层间统一 key_norm 对照的差距可量化；
+- [ ] sink attention 保护相对 KIVI default 的收益、以及相对层间统一固定窗口对照的差距可量化；
 - [ ] 层间分配策略差异是否在噪声内给出明确结论（正/负结果均可）。
 
 ---

@@ -64,15 +64,17 @@ _K_QUANT, _K_FULL, _V_QUANT, _V_FULL = 0, 1, 2, 3
 _K_PROT, _V_PROT, _PROT_IDX, _PROT_MASK, _SEQ_LEN = 4, 5, 6, 7, 8
 
 
+# 每层的选项
 @dataclass
 class LayerOptions:
     """Per-layer selection and simulation options."""
 
-    budget: int = 0
-    force_prefix: int = 0
+    budget: int = 0 # 高精度预算
+    force_prefix: int = 0 # 强制保留前缀
     mode: str = "attention"
-    query_fraction: float = 0.25
+    query_fraction: float = 0.25 # 用最后多少比例 query 算分数
     seed: int = 0
+    offset: int = 0 # fixed_window 模式的绝对起始位置
     collect_scores: bool = False
     collect_error: bool = False
 
@@ -88,6 +90,13 @@ class LayerOptions:
         if self.mode not in SELECTION_MODES:
             raise ValueError(
                 f"mode must be one of {SELECTION_MODES}, got {self.mode!r}"
+            )
+        if self.offset < 0:
+            raise ValueError(f"offset must be >= 0, got {self.offset}")
+        if self.mode == "fixed_window" and self.offset < self.force_prefix:
+            raise ValueError(
+                f"fixed_window offset={self.offset} overlaps the forced "
+                f"prefix ({self.force_prefix} positions)"
             )
         if not (0.0 < self.query_fraction <= 1.0):
             raise ValueError(
@@ -215,7 +224,8 @@ def _project(
         self.v_proj(hidden_states),
     )
 
-
+# 按每个 batch 的保护 token 索引，
+# 把对应 token 在每个 head 上的全精度 K/V 行抽出来，拼成一个独立的保护池。
 def _gather_tokens(
     tensor: torch.Tensor,
     indices: Optional[torch.Tensor],
@@ -261,7 +271,7 @@ def _replace_protected(
             ].to(output.dtype)
     return output
 
-
+# 读出"量化 + 保护覆盖 + 全精度窗口"的 K/V。
 def _read_cache(
     quantized: Optional[torch.Tensor],
     full: Optional[torch.Tensor],
@@ -288,7 +298,7 @@ def _empty_selection(batch: int, device: torch.device) -> TokenSelection:
 # cache construction / update
 # ---------------------------------------------------------------------------
 
-
+# cache构建/更新
 def _prefill_cache(
     self,
     key: torch.Tensor,
@@ -306,6 +316,7 @@ def _prefill_cache(
             f"{group_size}"
         )
 
+    # K的量化范围
     key_quant_len = seq_len - (seq_len % residual)
     if key_quant_len > 0:
         if key_quant_len % group_size != 0:
@@ -318,6 +329,7 @@ def _prefill_cache(
         key_quant = None
         key_full = key
 
+    # V的量化范围
     value_quant_len = max(0, seq_len - residual)
     if value_quant_len > 0:
         value_quant = fake_quantize_v(
@@ -330,6 +342,7 @@ def _prefill_cache(
         value_quant = None
         value_full = value
 
+    # 保护token的索引和mask
     indices = selection.indices
     mask = selection.mask
     if indices is not None and indices.numel() == 0:
@@ -392,7 +405,7 @@ def _update_decode_cache(
 # token scores / errors / selection
 # ---------------------------------------------------------------------------
 
-
+# token的量化误差计算
 def _token_quant_errors(
     self, key: torch.Tensor, value: torch.Tensor
 ) -> torch.Tensor:
@@ -422,7 +435,8 @@ def _token_quant_errors(
         ).sum(dim=(1, 3))
     return key_error + value_error
 
-
+# prefill 结束时，根据当前层的分数和模式，
+# 决定这层哪些 token 进保护池
 def _select_for_layer(
     self,
     options: Optional[LayerOptions],
@@ -434,6 +448,8 @@ def _select_for_layer(
     if options is None or options.budget == 0:
         return _empty_selection(batch, key.device)
     options.validate()
+
+    # 按模式算token分数
     if options.mode in ("attention", "oracle"):
         scores = attention_mass_from_weights(
             probabilities, options.query_fraction
@@ -455,6 +471,7 @@ def _select_for_layer(
         force_prefix=options.force_prefix,
         mode=selection_mode,
         seed=options.seed,
+        offset=options.offset,
     )
 
 
@@ -510,7 +527,7 @@ def _record_stats(
 # attention forward
 # ---------------------------------------------------------------------------
 
-
+# 核心的fake-quant注意力
 def fake_quant_attention_forward(
     self,
     hidden_states: torch.Tensor,
@@ -544,6 +561,7 @@ def fake_quant_attention_forward(
     options = getattr(self, "m2_options", None)
     num_groups = getattr(self, "num_key_value_groups", 1)
 
+    # prefill分支
     if past_key_value is None:
         key_rep = repeat_kv(key, num_groups)
         value_rep = repeat_kv(value, num_groups)
@@ -551,10 +569,13 @@ def fake_quant_attention_forward(
         output, probabilities = _attend(
             query, key_rep, value_rep, attention_mask, causal=True
         )
+        # 在线选保护的token
         selection = _select_for_layer(self, options, probabilities, key, value)
         _record_stats(self, options, probabilities, key, value)
         self.m2_last_selection = selection
+        # 建立cache
         cache = _prefill_cache(self, key, value, selection)
+    # decode分支
     else:
         (
             key_quant,
@@ -586,6 +607,7 @@ def fake_quant_attention_forward(
             attention_mask,
             causal=False,
         )
+        # 更新调度
         key_quant, key_full, value_quant, value_full = _update_decode_cache(
             self, key_quant, key_full, value_quant, value_full
         )
