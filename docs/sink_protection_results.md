@@ -130,28 +130,33 @@
 
 ## 待补实验
 
-以下命令在仓库根执行；`GPU_ID` 换成实际卡号。每个作业峰值显存约 20GB，**必须顺序执行**（同一张卡不要并发，否则 OOM）；用一次 `nohup` 包裹整段，ssh 断开后继续跑。
+以下命令在仓库根执行；`GPU_ID` 换成实际卡号。每个作业峰值显存约 20GB，**必须顺序执行**（同一张卡不要并发，否则 OOM）。
+
+> 注意：`nohup ... bash -s <<'EOF'` 是非交互子 shell，**不会继承交互 shell 的 conda 激活或 `python` 别名**，直接用 `python` 会报 `退出 127`（command not found）。所以先在父 shell 用 `command -v` 解析出解释器的绝对路径 `PY`，再传进子 shell。
 
 ```bash
 export GPU_ID=7
 export MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
+export PY="$(command -v python || command -v python3)"   # 为空则先 conda activate 你的环境
+echo "interpreter: ${PY:?没有找到 python，请先激活环境}"
 mkdir -p logs results/sink/m2
 
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU_ID="$GPU_ID" MODEL="$MODEL" \
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU_ID="$GPU_ID" MODEL="$MODEL" PY="$PY" \
   bash -s > logs/m2_pending.log 2>&1 <<'EOF' &
 set -euo pipefail
 GPUID=${GPU_ID:-7}; MD=${MODEL:-LLM-Research/Meta-Llama-3.1-8B-Instruct}
+PYTHON=${PY:?python not found}
 OUT=results/sink/m2
 run() {
   local name="$1"; shift
-  echo "[m2] $(date '+%F %T') start $name"
-  python scripts/m2_oracle.py \
+  echo "[m2] $(date '+%Y-%m-%dT%H:%M:%S%z') start $name"
+  "$PYTHON" scripts/m2_oracle.py \
     --model_name_or_path "$MD" --device "$GPUID" \
     --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --force_prefix 2 --total_budget 256 \
     "$@" --json_out "$OUT/${name}.json" > "logs/${name}.log" 2>&1
-  echo "[m2] $(date '+%F %T') done  $name"
+  echo "[m2] $(date '+%Y-%m-%dT%H:%M:%S%z') done  $name"
 }
 # 1) FP 上界：给“相对 all_prefill 的恢复百分比”定值
 run llama31_ceiling         --configs baseline,all_prefill --selection attention
@@ -163,6 +168,8 @@ run llama31_uniform_first   --configs baseline,uniform --selection first
 EOF
 echo "launched -> tail -f logs/m2_pending.log"
 ```
+
+若仍报 `127`：多半是 `PY` 为空（环境没激活），在 GPU 机器上先 `conda activate <env>` 再重跑，或把 `PY` 直接写成该环境的绝对路径（如 `/home/ubuntu/miniconda3/envs/<env>/bin/python`）。
 
 对应产物与用途：
 
@@ -176,7 +183,7 @@ echo "launched -> tail -f logs/m2_pending.log"
 
 ```bash
 # 16 窗口（约 2× decode token）复核四组排序
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python scripts/m2_oracle.py \
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID "$PY" scripts/m2_oracle.py \
   --model_name_or_path "$MODEL" --device "$GPU_ID" \
   --k_bits 2 --v_bits 2 \
   --prefill_length 512 --decode_length 2048 --windows 16 \
@@ -189,7 +196,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python scripts/m2_oracle.py \
 
 ```bash
 for s in 0 1 2; do
-  python scripts/m2_oracle.py \
+  "$PY" scripts/m2_oracle.py \
     --model_name_or_path "$MODEL" --device "$GPU_ID" \
     --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
