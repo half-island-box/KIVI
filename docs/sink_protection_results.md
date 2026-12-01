@@ -2,7 +2,7 @@
 
 > 本文只汇总**能支撑主叙事的可对照数据**，按 `docs/kv_cache_sink_protection_roadmap.md` 的阶段组织（M0 基线 / M1 校准与 proxy / M2 fake-quant 保护）。
 > 原始产物在 `results/sink/` 下；每个数字都标注了它来自哪个文件与哪一档口径。
-> 数据日期：2026-12-01。
+> 数据日期：2026-12-01（含 8×2048 `all_prefill` / `fixed_window` / `random` 补充实验）。
 
 ## 0. 口径与数据来源
 
@@ -63,7 +63,7 @@
 
 ## M2：Fake-quant 保护（主结果）
 
-来源：`llama31_oracle.json`（层分配）、`llama31_full_320.json`（qf=0.25 口径）、`llama31_keynorm_selection.json`、`llama31_oracle_smoke.json`。
+来源：`llama31_oracle.json`（层分配）、`llama31_full_320.json`（qf=0.25 口径）、`llama31_keynorm_selection.json`、`llama31_ceiling.json`、`llama31_uniform_fixed_window.json`、`llama31_uniform_random.json`。
 
 ### M2.1 主表（对照）
 
@@ -71,41 +71,53 @@
 | --- | --- | --- | --- | --- |
 | KIVI default（全量化） | 无 | 无额外保护 | 7.4027 | — |
 | **Sink Attention 保护（主方法）** | 按 $A_l$ 层间异质分配 | selected K/V FP，attention 选 token | **7.0577** | **+0.3450** |
-| 层间统一固定窗口（对照，待跑） | 每层相同预算 | selected K/V FP，32 层都固定保护位置 2–11 | 待跑 | 待跑 |
-| Full FP（all_prefill，上界） | 无 | 全 FP | 见 M2.2（2048 口径待补） | — |
+| 层间统一固定窗口（对照） | 每层相同预算 | selected K/V FP，32 层都固定保护位置 2–11 | 7.3477 | +0.0550 |
+| Full FP（all_prefill，上界） | 无 | 每层全部 512 个 prefill token 保护 | 7.0314 | +0.3713 |
 
 > 主方法 = `--configs attention --selection attention`（`full_320`，qf=0.25）。
-> 主对照是“所有层固定保护同一段窗口”的 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320 --selection_offset 2`（位置 2–11，320 槽）；它不用任何本项目创新的分数，也不与主方法共享 0、1 前缀，因此差异同时包含前缀收益与选 token 收益。
+> 主对照是“所有层固定保护同一段窗口”的 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320 --selection_offset 2`（位置 2–11，320 槽）；它不用任何本项目创新的分数，也不与主方法共享 0、1 前缀。更干净的“只比较选 token”对照是同预算无前缀的 budget-only attention（7.0608，见 M2.2/M2.3）。
 
 **key_norm 的定位（2026-12-01 定调，全项目适用）**：`key_norm` 是 **proxy 模式**的 token 选择方法，**不是对照组，且永远不进入对照组**。proxy 模式后续会继续优化（离群通道白化、head 聚合方式等）；本文中的 `7.1104` / `+0.2923` / `+0.0469` 等 key_norm 数字都属于**旧版 proxy**，只用于记录当时 proxy 与 exact attention 的差距，不能作为任何新方法的对照，也不能与优化后的 proxy 混读。
 
-**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450）；同为逐层选 token 的**旧版 key_norm proxy** 停在 7.1104（+0.2923）。两者相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），只说明“当时的 key_norm proxy 比 attention 差”，不构成对照结论。主对照“层间统一固定窗口”尚未跑，不能与这里的 +0.05 混读。
+**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450）；同为逐层选 token 的**旧版 key_norm proxy** 停在 7.1104（+0.2923）。两者相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），只说明“当时的 key_norm proxy 比 attention 差”，不构成对照结论。主对照“层间统一固定窗口”已跑完：7.3477（+0.0550），与这里的 +0.05 不是同一个比较。
 
 ### M2.2 相对 FP 上界的恢复
 
-正式 8×2048 口径的 `all_prefill` 尚未跑（待补）。同代码的 smoke 口径（4 窗口 × 512 decode）给出定性结论：
+正式 8×2048 口径（`llama31_ceiling.json`，baseline 7.4027）：
 
-| 方法 | PPL | Δ vs baseline | 占 all_prefill 收益 |
-| --- | --- | --- | --- |
-| baseline | 7.3567 | — | — |
-| all_prefill（全 FP 上界） | 6.9669 | +0.3898 | 100% |
-| sink attention（uniform 层预算） | 7.0538 | +0.3029 | **77.7%** |
-| sink attention（attention 层预算） | 7.0612 | +0.2954 | 75.8% |
+| 方法 | 预算口径 | PPL | Δ vs baseline | 占 all_prefill 收益 |
+| --- | --- | --- | --- | --- |
+| baseline | — | 7.4027 | — | — |
+| all_prefill（prefill 全保护上界） | 每层 512 个 prefill token | 7.0314 | +0.3713 | 100% |
+| **sink attention（主方法）** | fp=2, 256 | **7.0577** | **+0.3450** | **92.9%** |
+| random 选 token | fp=2, 256 | 7.1069 | +0.2957 | 79.6% |
+| prefix-only | fp=2, 0 | 7.1076 | +0.2950 | 79.5% |
+| budget-only attention | fp=0, 320 | 7.0608 | +0.3419 | 92.1% |
+| fixed_window（位置 2–11，主对照） | fp=0, 320 | 7.3477 | +0.0550 | 14.8% |
 
-即只用约 2% 的 token 保护，就恢复了 **~76–78%** 的全 FP 收益。
+判读：
+
+- 主方法在约 2% 的 token 预算下恢复了 **92.9%** 的 `all_prefill` 收益。早期 smoke 口径（4×512）已由本组 8×2048 数据取代，不再引用。
+- **同预算、同 `force_prefix=0`**：attention 选 token（budget-only）7.0608 vs fixed_window 7.3477，差 **+0.2869**。两组槽位完全相同（320 槽）、都不保护 0、1，差异只来自“选哪些 token”。
+- **同预算、同 `force_prefix=2`**：attention 7.0577 vs random 7.1069，差 **+0.0492**；random 相对 prefix-only 只改善 **0.0007**，说明“随机多保护 token”几乎没有收益，收益必须来自选对 token。
+- fixed_window 的 320 个固定位置（2–11）比只保护 0、1 的 prefix-only 还差 **0.2401**，说明非 sink 的固定位置即使占 FP 槽位，收益也很低。
 
 ### M2.3 分解：前缀 vs 层间预算
 
-来源：`llama31_prefix_only.json`、`llama31_budget_only.json`、`llama31_full_320.json`（等 320 槽预算：`force_prefix×32 + total_budget`）。
+来源：`llama31_prefix_only.json`、`llama31_budget_only.json`、`llama31_full_320.json`、`llama31_uniform_random.json`、`llama31_uniform_fixed_window.json`（等 320 槽预算：`force_prefix×32 + total_budget`）。
 
-| 实验 | force_prefix | total_budget | PPL | Δ vs baseline |
-| --- | --- | --- | --- | --- |
-| baseline | 0 | 0 | 7.4027 | — |
-| prefix-only | 2 | 0（只保护每层前 2 token） | 7.1076 | +0.2950 |
-| budget-only（attention） | 0 | 320 | 7.0608 | +0.3419 |
-| full（attention） | 2 | 256 | 7.0577 | +0.3450 |
+| 实验 | force_prefix | total_budget | token 选择 | PPL | Δ vs baseline |
+| --- | --- | --- | --- | --- | --- |
+| baseline | 0 | 0 | — | 7.4027 | — |
+| prefix-only | 2 | 0（只保护每层前 2 token） | — | 7.1076 | +0.2950 |
+| budget-only attention | 0 | 320 | attention | 7.0608 | +0.3419 |
+| budget-only fixed_window | 0 | 320 | 固定位置 2–11 | 7.3477 | +0.0550 |
+| full attention | 2 | 256 | attention | 7.0577 | +0.3450 |
+| full random | 2 | 256 | random（逐层） | 7.1069 | +0.2957 |
 
-- **约 85.5% 的收益来自固定前缀**：只保护每层前 2 个 token 就拿到 0.2950 / 0.3450；剩余 256 个层间分配槽位再贡献约 +0.0499。
+- **固定前缀贡献了主方法收益的约 85.5%**：只保护每层前 2 个 token 就拿到 0.2950 / 0.3450（占 `all_prefill` 上界的 79.5%）；剩余 256 个层间分配槽位再贡献约 +0.0499。
+- **同预算、无前缀时，选 token 是决定性的**：budget-only attention 7.0608 vs budget-only fixed_window 7.3477，差 **+0.2869**；两组都是 320 槽且都不保护 0、1。
+- **同预算、有前缀时，随机选 token 几乎无效**：full random 7.1069 只比 prefix-only 好 **0.0007**，而 full attention 比 prefix-only 好 **0.0499**。也就是说，额外 256 个 FP 槽位只有在“选对 token”时才有价值。
 - **层间分配策略区分度很弱**：budget-only（fp=0）下 uniform / random / reverse / attention / quant_error / combined 的 PPL 全距仅 **0.0018**（attention 7.0608 名义最优，uniform 7.0626 名义最差）。因此这些策略不进入主表，只作为诊断记录。
 
 ### M2.4 proxy 模式诊断：旧版 key_norm（非对照组）
@@ -118,7 +130,7 @@
 | oracle（attention × 量化误差） | 7.0578 | −0.0057（几乎无差） |
 | key_norm（旧版 proxy，非对照） | 7.1104 | **+0.0469（明显更差）** |
 
-结论：attention mass 本身已接近 oracle 的 token 选择；旧版 key_norm proxy 与 attention 差距较大。这只说明**当时 proxy 的质量**，不代表优化后的 proxy；`key_norm` 永不进入对照组，主对照是“层间统一固定窗口”（见 M2.1，待跑）。
+结论：attention mass 本身已接近 oracle 的 token 选择；旧版 key_norm proxy 与 attention 差距较大。这只说明**当时 proxy 的质量**，不代表优化后的 proxy；`key_norm` 永不进入对照组，主对照是“层间统一固定窗口”（见 M2.1：7.3477，+0.0550）。
 
 > 口径说明：本表三行来自同一份 qf=1.0 的层计划（`llama31_oracle.json` 的 attention + 两个 `*_selection.json`），所以内部可比。主表主方法的 7.0577 用的是 qf=0.25 自测 A_l 的层计划，二者相差约 0.006，来自 A_l 口径而非 token 选择；uniform 层计划不受 A_l 影响，两次均为 7.0646。
 
@@ -126,15 +138,17 @@
 
 ## 结论
 
-1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有 **+0.345 PPL** 的稳定收益，并在 smoke 口径下恢复约 **76–78%** 的全 FP 收益。
-2. **层间异质预算分配的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上；固定前缀贡献了约 85.5% 的收益，需要在正文中如实交代。
-3. **token 信号选择很关键**：attention ≫ 旧版 key_norm（+0.047）。`key_norm` 是 proxy 模式的方法，**永不进入对照组**；该数字属于旧版 proxy，proxy 模式后续会优化。主对照是待跑的“层间统一固定窗口”（位置 2–11，320 槽），它不用任何本项目分数。
+1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有 **+0.3450 PPL** 的稳定收益；在正式 8×2048 口径下恢复 **92.9%** 的 `all_prefill` 收益（`all_prefill` = 7.0314，+0.3713）。
+2. **层间异质预算分配的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上；固定前缀贡献了主方法收益的约 85.5%（占 `all_prefill` 上界 79.5%），需要在正文中如实交代。
+3. **选 token 的信号不可替代**：同预算、无前缀时，attention 选 token（7.0608）比固定窗口对照（7.3477）好 **+0.2869**；同预算、有前缀时，attention（7.0577）比 random（7.1069）好 **+0.0492**，而 random 相对 prefix-only 只改善 0.0007。`key_norm` 是 proxy 模式的方法，**永不进入对照组**；其 7.1104 属于旧版 proxy，proxy 模式后续会优化。
 
-## 待补实验
+## 补充实验与待补项
 
 以下命令在仓库根执行，`--device 7` 换成实际卡号。每个作业峰值显存约 20GB，**逐条执行、等上一条结束再启下一条**（不要同时粘贴全部，同一张卡并发会 OOM）。命令全部用 `nohup`，ssh 断开后进程继续；若 `python` 不在 PATH，把它换成 conda 环境的绝对路径。
 
-### 1. FP 上界（`all_prefill`）
+2026-12-01 已完成：第 1 项（`all_prefill`）、第 2 项（`fixed_window`）、第 4 项中的 `random`。其余仍待跑，命令保留可直接复用。
+
+### 1. FP 上界（`all_prefill`）—— 已完成
 
 给“相对 `all_prefill` 的恢复百分比”定值：
 
@@ -150,7 +164,9 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/llama31_ceiling.log 2>&1 &
 ```
 
-### 2. 层间统一固定窗口（主对照）
+结果：baseline 7.4027 → `all_prefill` **7.0314（+0.3713）**；产物 `results/sink/m2/llama31_ceiling.json`。
+
+### 2. 层间统一固定窗口（主对照）—— 已完成
 
 32 层都保护绝对位置 2–11，共 320 槽，不用 `force_prefix`，不读任何 token 分数：
 
@@ -167,9 +183,11 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/llama31_uniform_fixed_window.log 2>&1 &
 ```
 
-### 3. `key_norm` 旧版 proxy 诊断（非对照组）
+结果：baseline 7.4027 → fixed_window **7.3477（+0.0550）**；产物 `results/sink/m2/llama31_uniform_fixed_window.json`。
 
-只用于记录旧版 proxy 与 exact attention 的差距；`key_norm` 是 proxy 模式的方法，后续 proxy 会优化，本实验**不作为对照组**：
+### 3. `key_norm` 旧版 proxy 诊断（非对照组）—— 待跑
+
+只用于记录旧版 proxy 与 exact attention 的差距；`key_norm` 是 proxy 模式的方法，后续 proxy 会优化，本实验**不作为对照组**。旧版数据已有（7.1104，见 M2.4 与 `llama31_keynorm_selection.json`），下面是落成独立 uniform 产物的命令：
 
 ```bash
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
@@ -185,7 +203,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ### 4. token 机会 / 位置基线
 
-随机选 token，作为“任意额外 FP 存储”的机会基线：
+**random（已完成）**：随机选 token，作为“任意额外 FP 存储”的机会基线：
 
 ```bash
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
@@ -199,7 +217,9 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/llama31_uniform_random.log 2>&1 &
 ```
 
-固定前缀之后按位置取 token（`first`），作为纯位置基线：
+结果：baseline 7.4027 → random **7.1069（+0.2957）**；相对 prefix-only（7.1076）只改善 0.0007。
+
+**first（待跑）**：固定前缀之后按位置取 token，作为纯位置基线：
 
 ```bash
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
@@ -213,7 +233,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/llama31_uniform_first.log 2>&1 &
 ```
 
-### 5. 稳健性：16 窗口复核
+### 5. 稳健性：16 窗口复核 —— 待跑
 
 `attention` / `uniform` / `key_norm` / `fixed_window` / `first` / `all_prefill` 的 PPL 是确定性的（`window_starts` 与校准样本选取都是确定的；`--seed` 只影响 `random` 分配与 `random` 选 token），改 seed 不会改变这些方法的数值。要检验 0.002–0.007 量级的差距是否泛化，应换评测数据（约 2× decode token）：
 
@@ -229,7 +249,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/llama31_windows16.log 2>&1 &
 ```
 
-### 6. `random` 多 seed 平均
+### 6. `random` 多 seed 平均 —— 待跑
 
 `random` 选 token 本身随机，需要多 seed 取平均（其它确定性方法不需要）。下面三条逐条执行：
 
@@ -271,11 +291,12 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ### 产物
 
-| 产物 | 用途 |
+| 产物 | 状态与用途 |
 | --- | --- |
-| `llama31_ceiling.json` | `all_prefill` 的 8×2048 上界，计算恢复百分比 |
-| `llama31_uniform_fixed_window.json` | 层间统一固定窗口（位置 2–11，320 槽）的主对照 |
-| `llama31_uniform_keynorm.json` | 旧版 key_norm proxy 的诊断（非对照组） |
-| `llama31_uniform_random.json` / `llama31_uniform_first.json` | token 级机会 / 位置基线 |
-| `llama31_windows16.json` | 16 窗口复核，检验小差距是否泛化 |
-| `llama31_uniform_random_seed{0,1,2}.json` | `random` 选 token 的多 seed 平均 |
+| `llama31_ceiling.json` | **已完成**：`all_prefill` 7.0314（+0.3713），计算恢复百分比 |
+| `llama31_uniform_fixed_window.json` | **已完成**：层间统一固定窗口 7.3477（+0.0550），主对照 |
+| `llama31_uniform_keynorm.json` | **待跑**：旧版 key_norm proxy 诊断（非对照组；旧数据 7.1104） |
+| `llama31_uniform_random.json` | **已完成**：random 7.1069（+0.2957），token 机会基线 |
+| `llama31_uniform_first.json` | **待跑**：纯位置基线 |
+| `llama31_windows16.json` | **待跑**：16 窗口复核，检验小差距是否泛化 |
+| `llama31_uniform_random_seed{0,1,2}.json` | **待跑**：`random` 选 token 的多 seed 平均 |

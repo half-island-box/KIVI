@@ -868,8 +868,11 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 实测结论（2026-12-01，8×2048 口径，baseline 7.4027）：
 
-- prefix-only = 7.1076（Δ+0.2950），full attention = 7.0577（Δ+0.3450）→ **约 85.5% 的收益来自固定前缀**；
+- prefix-only = 7.1076（Δ+0.2950），full attention = 7.0577（Δ+0.3450）→ 固定前缀贡献主方法增益的 **85.5%**（占 `all_prefill` 上界 79.5%）；
+- `all_prefill` = 7.0314（Δ+0.3713）→ full attention 恢复 **92.9%** 的全保护收益；
 - budget-only attention = 7.0608（Δ+0.3419），六种分配策略全距仅 **0.0018** → **层间分配在该 benchmark 上不敏感**；
+- 同预算、无前缀（fp=0，320 槽）：budget-only attention 7.0608 vs fixed_window 7.3477（Δ+0.0550），差 **+0.2869** → **选 token 的信号是决定性的**；
+- 同预算、有前缀（fp=2，256 槽）：full attention 7.0577 vs full random 7.1069（Δ+0.2957），差 **+0.0492**；random 相对 prefix-only 只改善 **0.0007** → 随机多保护 token 几乎无效；
 - 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一固定窗口对照”；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断且**永不进入对照组**（proxy 模式后续会优化），层间异质分配保留为方法设定，但只作方向性证据。
 
 > token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。该数字属于**旧版 proxy**：proxy 模式后续会继续优化，但 `key_norm` 无论是否修好都**不进入对照组**。
@@ -879,7 +882,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 - [x] protected token 的 K/V 数值保持 FP（CPU 单测）；
 - [x] 所有分配策略满足相同总 FP byte budget（CPU 单测）；
 - [x] sink attention token 保护相对 KIVI baseline 产生可复现正向信号（+0.3450 PPL，8×2048）；
-- [ ] 全 FP 收益恢复比例的确定值（待补 `all_prefill` 的 8×2048 口径；smoke 口径约 76–78%）；
+- [x] 全 FP 收益恢复比例的确定值：`all_prefill` 8×2048 = 7.0314（+0.3713），full attention 恢复 **92.9%**；
 - [ ] fake-quant 与真实 KIVI fused kernel 的端到端容差（待 GPU；cache 层已与 `quant/new_pack.py` 对齐，Triton 测试已就绪）；
 - [x] 层间分数-保护收益相关性：各分配策略差异在噪声内（budget-only 全距 0.0018），仅作方向性证据。
 

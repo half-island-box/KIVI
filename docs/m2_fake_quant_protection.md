@@ -206,13 +206,14 @@ python -m unittest tests.test_fake_quant -v
 
 ## 7. 判读
 
-1. 先看 `baseline`（未保护 KIVI-2bit）与 `all_prefill`（全保护）的 PPL 差：这是保护机制的**上界收益**。
+1. 先看 `baseline`（未保护 KIVI-2bit）与 `all_prefill`（全保护）的 PPL 差：这是保护机制的**上界收益**。8×2048 实测：baseline 7.4027 → `all_prefill` 7.0314（+0.3713）。
 2. 若 `attention` / `oracle` 的 delta 接近 0，或与 `uniform`/`random` 无法区分，说明在固定总预算下 token 级选择没有可利用信号，按风险表停止复杂工程，转向 decode 延迟量化。
 3. 若 `oracle` 明显高于 `attention`，说明“按注意力选 token”不是保护目标的好代理，应该用 `attention × quant error` 或更强的 proxy。
 4. 比较 `attention`（层间分配）与 `uniform`：差值回答研究问题 1；若差值小于窗口间波动，先增加 windows 或用配对窗口。
 5. `quant_error`/`combined` 只有在 E_l 来自独立校准集时才可作为正式结果；用测试语料测 E_l 只做诊断。
 6. 注意 fake-quant 没有显存收益；M2 的正向信号只说明“值得在 M4 做 kernel”。
-7. 层间统一固定窗口对照用 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320`。它与主方法的差异同时包含“前缀保护”和“attention 选 token”，因此回答的是“是否优于任意固定 10 个 token”；若要把“选 token”单独隔离出来，再跑一版 `--force_prefix 2` 的固定窗口（此时窗口与主方法共享 0、1）。
+7. 层间统一固定窗口对照用 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320`，实测 7.3477（+0.0550）。它与主方法的差异同时包含“前缀保护”和“attention 选 token”；但同预算、同 `force_prefix=0` 的 budget-only attention 为 7.0608，两者差 **+0.2869**，因此这组对照已经能干净地隔离“选 token”的信号，不需要再跑共享前缀的固定窗口。
+8. 同预算、同 `force_prefix=2` 时，full attention 7.0577 vs full random 7.1069（差 +0.0492）；random 相对 prefix-only 仅改善 0.0007，说明随机多保护 token 几乎无效。
 
 ## 8. 当前状态
 
@@ -223,7 +224,8 @@ python -m unittest tests.test_fake_quant -v
 - [x] 层间统一固定窗口对照（fixed_window，`--selection_offset` 指定绝对起点）；
 - [x] fake-quant attention 原型（prefill FP 读出、decode 量化读出、保护 token 保持 FP）；
 - [x] A_l/E_l 测量与 oracle PPL runner（含 `--plans_only` CPU 路径）；
-- [ ] GPU 上的 oracle top-k 正向信号与层分数-收益相关性（待执行）；
+- [x] GPU 主结果（8×2048）：baseline 7.4027 / `all_prefill` 7.0314 / attention 7.0577 / random 7.1069 / `fixed_window` 7.3477；oracle 选择 7.0578（与 attention 差约 0.006）；
+- [ ] 逐层 `A_l` 与单层保护收益的相关性（待补）。
 - [ ] fake-quant 与真实 KIVI fused kernel 的端到端数值容差（待 GPU）；
 - [ ] LongBench 接线（M3）。
 
