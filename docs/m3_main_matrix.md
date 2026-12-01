@@ -61,7 +61,9 @@ M3 回答研究问题 1：**相同 FP budget 下，sink attention token 保护�
 | 确定性方法 | attention / uniform / fixed_window / prefix / all_prefill 只跑 1 次，`std=None` |
 | 随机方法 | `full_random` 跑 seeds 0/1/2，报均值与样本标准差 |
 
-PPL 的 Δ 约定：`improvement_vs_kivi = PPL_kivi − PPL_method`（正值为改善）；`gap_to_fp16 = PPL_method − PPL_fp16`（正值表示劣于 FP16）。LongBench 的 Δ 用任务分数（`method − baseline`，正值为改善）。
+PPL 的 Δ 约定：`improvement_vs_kivi = PPL_kivi − PPL_method`（正值为改善）；`gap_to_fp16 = PPL_method − PPL_fp16`（正值表示劣于 FP16）。LongBench 的 Δ 用任务分数（`method − baseline`，正值为改善）。`scripts/m3_summary.py` 额外输出三个验收差值（PPL，正值表示前者更好）：`method vs KIVI`、`method vs fixed_window`、`budget-only attention vs fixed_window`。
+
+固定前缀贡献：PPL 上由 `prefix_only` 与 `method` 的差直接给出（M2 8×2048 为 0.2950 / 0.3450 = 85.5%）；LongBench 的 `prefix_only` 行走同一评分器与同一 prompt，可与 `method` 行直接比较。若 LongBench 上两者差异小于任务评分噪声（M0 观察到 2bit 的任务分差已接近噪声量级），文档按“不可比/噪声内”处理，不强行解释。
 
 理论开销（`kivi_sink.m3.budget_metadata`，Llama-3.1-8B：`num_kv_heads=8, head_dim=128, fp16`）：
 
@@ -306,7 +308,7 @@ M2 的先验结论（8×2048，仅 PPL）：`method` 恢复 `all_prefill` 收益
 2. **LongBench 受保护行比上游 KIVI 慢**：prefill 用分块 eager attention 取分数；`prefill_chunk=512` 时 4k 序列在 24GB 上可跑，但端到端耗时明显高于 flash 路径。不要用它比较速度。
 3. **LongBench 仍是 4096 截断**，不能与 120k 的 LongBench 结果混表。
 4. **静态选择只冻结一次校准 prefill**：位置对长 prompt 的覆盖率有限；回填规则是位置顺序，不是分数。这是机制消融，不是新方法。
-5. **NIAH 是单 needle 子集**，不是完整 RULER；只回答“检索信号是否被保护改善”，不覆盖 multi-needle / variable tracking。
+5. **NIAH 是单 needle 子集**，不是完整 RULER；只回答“检索信号是否被保护改善”，不覆盖 multi-needle / variable tracking。`context_length` 指 haystack+needle，末尾的问题与 BOS 另计，因此 8192 档的总 prompt 略高于 8k（约 8.2k）。
 6. **短于预算的 prompt 会截断保护集合**：LongBench 个别提示可能短于 320 token，prototype 会把预算截到当前 prefill 长度（`fixed_window` 同时截断窗口），不会报错，但该样本实际保护槽位少于计划。表注应说明这一点。
 7. **PPL 基线走 prototype 零预算路径**，与真实 fused GEMV 存在 fp16 累加顺序差异；M3 的所有行共享这一路径，行间可比，绝对值与 `ppl_eval.py` 的 7.4027 只差实现噪声。
 8. MultiAlloc 未复现；不同预算口径的数字不混表。
