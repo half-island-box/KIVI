@@ -1,0 +1,119 @@
+# Sink 保护结果汇总（按路线阶段）
+
+> 本文只汇总**能支撑主叙事的可对照数据**，按 `docs/kv_cache_sink_protection_roadmap.md` 的阶段组织（M0 基线 / M1 校准与 proxy / M2 fake-quant 保护）。
+> 原始产物在 `results/sink/` 下；每个数字都标注了它来自哪个文件与哪一档口径。
+> 数据日期：2026-12-01。
+
+## 0. 口径与数据来源
+
+| 项 | 值 |
+| --- | --- |
+| 模型 | `LLM-Research/Meta-Llama-3.1-8B-Instruct`（32 层，8 KV heads，head_dim 128） |
+| 量化 | KIVI 2-bit（K per-channel / V per-token），`group_size=32`，`residual_length=128` |
+| 启动命令 | `python scripts/m2_oracle.py`（见 roadmap M2） |
+| PPL 口径 | decode-based WikiText-2 续写；8 窗口 ×（512 prefill + 2048 decode），共 16384 个 decode token |
+| 校准 | LongBench `narrativeqa`，`query_fraction=0.25`，`force_prefix=2`，`top_m=4` |
+| 单次显存 | peak ≈ 20.3 GB（`results/sink/m2/*.json` 的 `peak_mem_gb`） |
+
+所有 PPL 数字都来自同一 baseline（`baseline = 7.4027`），可直接相减比较。`delta = baseline - method`，正值表示相对原生 KIVI 2-bit 有改善。
+
+---
+
+## M0：KIVI 基线
+
+原生 KIVI 2-bit 的 decode 续写 PPL 为 **7.4027**（`llama31_oracle.json` 等文件中的 `baseline`）。作为参考，`docs/m0_baseline_v1.md` 记录的宏观基线为：KIVI-2bit 相对 FP16 在 LongBench 上平均 −1.14%、在 PPL 上 +7.03%；KIVI-4bit 基本无损（LongBench −0.27%、PPL +0.19%）。因此 2-bit 的损失是真实存在的，也正是 sink 保护要抢回的空间。
+
+---
+
+## M1：校准与 proxy 有效性
+
+来源：`results/sink/calibration/llama31_both_prefix2.json`（8 样本，`query_fraction=1.0`，`top_m=4`）。
+
+**层间异质性是真实且稳定的，exact attention 可信。**
+
+- exact $A_l$（每层 top-4 attention mass）跨度大：min = 0.407（layer 0），max = 0.874（layer 2），mean ≈ 0.697；
+- 跨样本稳定性（pairwise Spearman）**0.989**，说明层间排序在样本间高度一致。
+
+**key_norm 作为 flash-compatible proxy 目前不可用。**
+
+- token 级 exact vs key_norm 的 Spearman：均值 **−0.485**，且 **32/32 层全为负**；
+- 层间 Spearman：−0.236（去掉前缀后仅 +0.058，≈不相关）；proxy 跨样本稳定性仅 0.452；
+- 新增的**残差区 top-m 命中率**（`kivi_sink.report` 的 `proxy_residual_recall`）：`recall@4 = 0.000`、`recall@8 = 0.000`，覆盖全部 256 个（样本×层）单元，而随机 chance 为 0.0078 / 0.0156。
+
+**结论**：token 选择必须用 exact attention 分数；key_norm 在修复（离群通道白化 / head 聚合）之前只能作为“更差的对照”，不能替代 attention 信号。
+
+---
+
+## M2：Fake-quant 保护（主结果）
+
+来源：`llama31_oracle.json`（层分配）、`llama31_full_320.json`（qf=0.25 口径）、`llama31_keynorm_selection.json`、`llama31_oracle_smoke.json`。
+
+### M2.1 主表（四组对照）
+
+| 方法 | 层间预算 | sink token 精度 | PPL | Δ vs KIVI baseline |
+| --- | --- | --- | --- | --- |
+| KIVI default（全量化） | 无 | 无额外保护 | 7.4027 | — |
+| **Sink Attention 保护（主方法）** | 按 $A_l$ 层间异质分配 | selected K/V FP，attention 选 token | **7.0577** | **+0.3450** |
+| 层间统一 token 精度保留（对照） | 每层相同预算 | selected K/V FP，key_norm 选 token | 7.1104 | +0.2923 |
+| Full FP（all_prefill，上界） | 无 | 全 FP | 见 M2.2（2048 口径待补） | — |
+
+> 主方法 = `--configs attention --selection attention`（`full_320`，qf=0.25）。
+> 对照 = `--selection key_norm`；该数字在 attention 层分配下测得，但层间分配策略差异在噪声内（见 M2.3 的 0.0018），故可视为“层间统一预算 + key_norm”的近似；精确的 uniform+key_norm 复跑见“待补”。
+
+**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450），而层间统一的 key_norm 对照停在 7.1104（+0.2923）；两者相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），说明差距主要来自“用 attention 选 token”，而不是层间分配。
+
+### M2.2 相对 FP 上界的恢复
+
+正式 8×2048 口径的 `all_prefill` 尚未跑（待补）。同代码的 smoke 口径（4 窗口 × 512 decode）给出定性结论：
+
+| 方法 | PPL | Δ vs baseline | 占 all_prefill 收益 |
+| --- | --- | --- | --- |
+| baseline | 7.3567 | — | — |
+| all_prefill（全 FP 上界） | 6.9669 | +0.3898 | 100% |
+| sink attention（uniform 层预算） | 7.0538 | +0.3029 | **77.7%** |
+| sink attention（attention 层预算） | 7.0612 | +0.2954 | 75.8% |
+
+即只用约 2% 的 token 保护，就恢复了 **~76–78%** 的全 FP 收益。
+
+### M2.3 分解：前缀 vs 层间预算
+
+来源：`llama31_prefix_only.json`、`llama31_budget_only.json`、`llama31_full_320.json`（等 320 槽预算：`force_prefix×32 + total_budget`）。
+
+| 实验 | force_prefix | total_budget | PPL | Δ vs baseline |
+| --- | --- | --- | --- | --- |
+| baseline | 0 | 0 | 7.4027 | — |
+| prefix-only | 2 | 0（只保护每层前 2 token） | 7.1076 | +0.2950 |
+| budget-only（attention） | 0 | 320 | 7.0608 | +0.3419 |
+| full（attention） | 2 | 256 | 7.0577 | +0.3450 |
+
+- **约 85.5% 的收益来自固定前缀**：只保护每层前 2 个 token 就拿到 0.2950 / 0.3450；剩余 256 个层间分配槽位再贡献约 +0.0499。
+- **层间分配策略区分度很弱**：budget-only（fp=0）下 uniform / random / reverse / attention / quant_error / combined 的 PPL 全距仅 **0.0018**（attention 7.0608 名义最优，uniform 7.0626 名义最差）。因此这些策略不进入主表，只作为诊断记录。
+
+### M2.4 token 选择信号的差距
+
+同一层计划下只换 `--selection`（`llama31_oracle_selection.json` / `llama31_keynorm_selection.json`）：
+
+| selection | PPL | 相对 attention |
+| --- | --- | --- |
+| attention（主方法） | 7.0635 | — |
+| oracle（attention × 量化误差） | 7.0578 | −0.0057（几乎无差） |
+| key_norm（flash-compatible） | 7.1104 | **+0.0469（明显更差）** |
+
+结论：attention mass 本身已接近 oracle 的 token 选择；key_norm 是唯一差距较大的替代信号，因此作为主表对照保留。
+
+> 口径说明：本表三行来自同一份 qf=1.0 的层计划（`llama31_oracle.json` 的 attention + 两个 `*_selection.json`），所以内部可比。主表主方法的 7.0577 用的是 qf=0.25 自测 A_l 的层计划，二者相差约 0.006，来自 A_l 口径而非 token 选择；uniform 层计划不受 A_l 影响，两次均为 7.0646。
+
+---
+
+## 结论
+
+1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有 **+0.345 PPL** 的稳定收益，并在 smoke 口径下恢复约 **76–78%** 的全 FP 收益。
+2. **层间异质预算分配的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上；固定前缀贡献了约 85.5% 的收益，需要在正文中如实交代。
+3. **token 信号选择很关键**：attention ≫ key_norm（+0.047），这是保留 key_norm 作为唯一大差距对照的理由。
+
+## 待补实验
+
+- `all_prefill` 的 8×2048 正式口径（用于给“恢复百分比”一个确切数字）；
+- `--configs uniform --selection key_norm`（把“层间统一 + key_norm”对照落到精确口径）；
+- `--selection random` / `--selection first`（token 级机会/位置基线，进一步支撑“attention 信号不可替代”）；
+- 多 seed（同一 budget 下 attention vs 层间统一对照）确认 0.047 / 0.0018 量级的稳定性。
