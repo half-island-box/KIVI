@@ -254,7 +254,22 @@ def _options_for_spec(
             for layer in range(num_layers)
         ]
     if plan is None:
-        raise ValueError(f"{spec.key} needs a budget plan")
+        if spec.total_budget != 0:
+            raise ValueError(
+                f"{spec.key} has no plan but total_budget={spec.total_budget}"
+            )
+        # prefix-only: no dynamic slots, just the forced prefix in every layer.
+        return [
+            LayerOptions(
+                budget=spec.force_prefix,
+                force_prefix=spec.force_prefix,
+                mode="first",
+                query_fraction=args.query_fraction,
+                seed=seed + layer,
+                prefill_chunk=args.prefill_chunk,
+            )
+            for layer in range(num_layers)
+        ]
 
     options = []
     for layer, dynamic in enumerate(plan.P):
