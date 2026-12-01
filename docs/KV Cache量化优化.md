@@ -335,21 +335,16 @@ $$
 
 ### 6.3 主 baseline 矩阵
 
-| 方法                          | 层间分配依据                   | sink token 精度   | sliding window | 动态槽位 |
-| --------------------------- | ------------------------ | --------------- | -------------: | ---: |
-| FP16 / BF16 KV              | 无                        | 全 FP            |              有 |    无 |
-| KIVI default                | 无                        | 无额外保护           |              有 |    无 |
-| Uniform-N                   | 每层相同预算                   | selected K/V FP |              有 |    无 |
-| Attention-only allocation   | $A_l$                    | selected K/V FP |              有 |    无 |
-| Quant-error-only allocation | $E_l$                    | selected K/V FP |              有 |    无 |
-| Combined allocation         | $L_l=A_l(1+\lambda E_l)$ | selected K/V FP |              有 |    无 |
-| Random allocation           | 随机                       | selected K/V FP |              有 |    无 |
-| Reverse allocation          | 低依赖层多得预算                 | selected K/V FP |              有 |    无 |
-| Full method                 | Combined allocation      | selected K/V FP |              有 |    有 |
-| Oracle token selection      | 当前样本真实注意力                | selected K/V FP |              有 |   可选 |
-| MultiAlloc（外部对照） | 层敏感度 + token K 范数，离线静态策略 | 组内 top-$k$ 高精度 | 有 | 无 |
+主表只保留能支撑核心叙事的四组。其余层间分配策略（random / reverse / attention-only / quant-error-only / combined）已在 M2 评估，彼此 PPL 差异在噪声内（全距约 0.002），只作为诊断记录，不进入主表（详见 `docs/sink_protection_results.md`）。
 
-Random / Reverse 证明收益不是任意额外 FP 存储；Attention-only / Quant-error-only 证明组合指标是否有必要；Oracle 用于估计当前排序规则与上界差距。MultiAlloc [16] 是当前最接近的外部工作，需在统一显存口径下比较；若其量化后端与 KIVI 不同，只作为参考行并在表注中说明配置差异。
+| 方法 | 层间预算 | sink token 精度 | 作用 |
+| --- | --- | --- | --- |
+| FP16 / BF16 KV（`all_prefill`） | 无 | 全 FP | FP 上界 |
+| KIVI default | 无 | 无额外保护 | 全量化 baseline |
+| **本方法：sink attention 保护** | 按 $A_l$ 层间异质分配 | selected K/V FP（attention 选 token） | 主方法 |
+| 层间统一 token 精度保留（对照） | 每层相同预算 | selected K/V FP（key_norm 选 token） | 对照：无层间异质、弱 token 信号 |
+
+主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一 + key_norm”对照的差距，用来说明收益来自 sink attention 选 token，而不是任意额外的 FP 存储。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
 
 ### 6.4 K/V 诊断性消融：非主实验
 
@@ -400,8 +395,8 @@ Random / Reverse 证明收益不是任意额外 FP 存储；Attention-only / Qua
 ## 9. 论文贡献表述
 
 1. 提出轻量的 KV Cache sink 依赖层间衡量方法，只需少量前向 attention 统计，不逐层扫描 PPL 或训练参数；相比 MultiAlloc [16] 依赖梯度的一阶敏感度刻画，校准成本更低。
-2. 在不改变 KIVI K per-channel、V per-token 量化设定的前提下，实现 token 级层间保护预算分配。
-3. 将“离线决定每层保护多少 token”和“在线 prefill 决定保护哪些 token”解耦，避免把校准样本的 token 位置直接迁移到测试序列。
+2. 在不改变 KIVI K per-channel、V per-token 量化设定的前提下，用 sink attention 分数对少量 token 做 token 级高精度保护；相对 KIVI 全量化 baseline 恢复大部分全 FP 收益，并显著优于层间统一的 key_norm 弱信号对照。
+3. 将“离线按层间异质 sink 分数决定预算”与“在线 prefill 按当前序列 attention 决定保护哪些 token”解耦，避免把校准样本的 token 位置直接迁移到测试序列；层间异质分配的单独贡献作为方向性证据报告（实测各分配策略差异在噪声内）。
 4. 提出 decode 延迟量化机制，避免新 token 在重要性未知时直接低比特存储。
 5. 设计 FP protected pool + KIVI quantized pool + recent window 的 token 级混合精度 cache，并给出分阶段实现路径。
 

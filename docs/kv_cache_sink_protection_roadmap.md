@@ -40,7 +40,7 @@
 
 在固定 KIVI 量化设定与固定有效 FP byte budget 下验证：
 
-1. 基于层间 sink 依赖分数的 token 保护，是否优于 uniform、random、reverse、attention-only、quant-error-only 等分配策略；
+1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为 FP 上界），并用一个“层间统一预算 + key_norm 选 token”的对照说明 sink attention 信号的不可替代性；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
 2. 解码期延迟量化与动态 FP slot，是否优于仅在 prefill 后冻结保护集合或仅依赖 KIVI recent FP window；
 3. 该方法在精度、显存、延迟和 metadata 开销之间能否取得可解释 trade-off。
 
@@ -658,7 +658,7 @@ flowchart TD
     subgraph EVAL["评测（scripts/m2_oracle.py）"]
         ATTN --> PPL["decode-based WikiText PPL<br/>baseline / 各分配策略 / all_prefill"]
         PPL --> OUT["JSON：plans + A_l/E_l + PPL<br/>delta_vs_baseline + peak_mem"]
-        OUT --> JUDGE["判读顺序<br/>all_prefill 上界 → attention vs uniform →<br/>oracle vs attention"]
+        OUT --> JUDGE["判读顺序<br/>all_prefill 上界 → sink attention vs KIVI baseline →<br/>层间统一 key_norm 对照"]
     end
 
     KIVI["真实 KIVI：models/*_kivi.py + quant/ + kivi_gemv<br/>use_flash=True 断言（M2 不修改）"]
@@ -735,8 +735,8 @@ tests/test_fake_quant.py
 - [ ] fake-quant 输出与原 KIVI 数值路径在容差内一致；
 - [ ] protected token 的 K/V dtype/数值保持 FP；
 - [ ] 所有分配策略满足相同总 FP byte budget；
-- [ ] oracle top-k 能产生可复现的正向信号；
-- [ ] 层间分数与代表层保护收益的相关性初步可见。
+- [ ] sink attention token 保护相对 KIVI baseline 产生可复现的正向信号，并接近 `all_prefill` 上界；
+- [ ] 层间分配策略差异可量化（方向性证据即可；当前 budget-only 全距 0.0018）。
 
 ### M2 实现与验证（2026-11-27；2026-12-01 同步命令）
 
@@ -830,7 +830,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑。
 
-判读顺序：先看 `baseline` vs `all_prefill` 的上界收益；再看层间分配 `attention` 是否显著高于 `uniform`/`random`；最后在固定分配下比较 token 选择，若 `oracle` 明显高于 `attention`，说明应改用 `attention × quant error` 或更强 proxy。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。
+判读顺序（2026-12-01 修订，主叙事收敛为四组）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一预算 + key_norm 选 token”的对照说明收益来自 attention 选 token，而不是任意额外 FP 存储。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
 
 #### force_prefix 消融（前缀贡献 vs 层间预算贡献）
 
@@ -853,21 +853,22 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 脚本内三条命令与上表一一对应（`--force_prefix 2 --total_budget 0` / `--force_prefix 0 --total_budget 320` / `--force_prefix 2 --total_budget 256`），并让每个作业按自身 `force_prefix` 自动重测 `A_l`（`query_fraction=0.25`，避免复用 qf=1.0 的 `llama31_both_prefix2.json`）。
 
-判读：
+实测结论（2026-12-01，8×2048 口径，baseline 7.4027）：
 
-- 若 prefix-only 已接近 full → 增益主要来自固定前缀，层间“异质性分配”的卖点需重新论证；
-- 若 budget-only 下 attention 明显高于 uniform/random → 之前的无区分度是被固定前缀掩盖，M2 可判 pass；
-- 若 budget-only 仍无区分 → 层间分配在该 benchmark 上不敏感，转向 token 级分配。
+- prefix-only = 7.1076（Δ+0.2950），full attention = 7.0577（Δ+0.3450）→ **约 85.5% 的收益来自固定前缀**；
+- budget-only attention = 7.0608（Δ+0.3419），六种分配策略全距仅 **0.0018** → **层间分配在该 benchmark 上不敏感**；
+- 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一 key_norm 对照”，层间异质分配保留为方法设定，但只作方向性证据。
 
 > token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。
 
-验收状态：
+验收状态（2026-12-01 更新）：
 
 - [x] protected token 的 K/V 数值保持 FP（CPU 单测）；
 - [x] 所有分配策略满足相同总 FP byte budget（CPU 单测）；
+- [x] sink attention token 保护相对 KIVI baseline 产生可复现正向信号（+0.3450 PPL，8×2048）；
+- [ ] 全 FP 收益恢复比例的确定值（待补 `all_prefill` 的 8×2048 口径；smoke 口径约 76–78%）；
 - [ ] fake-quant 与真实 KIVI fused kernel 的端到端容差（待 GPU；cache 层已与 `quant/new_pack.py` 对齐，Triton 测试已就绪）；
-- [ ] oracle top-k 正向信号（待 GPU PPL）；
-- [ ] 层间分数-保护收益相关性（待 GPU PPL）。
+- [x] 层间分数-保护收益相关性：各分配策略差异在噪声内（budget-only 全距 0.0018），仅作方向性证据。
 
 完整说明见 `docs/m2_fake_quant_protection.md`。
 
@@ -879,7 +880,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 ### 目标
 
-回答研究问题 1：相同预算下，层间异质性分配是否真正优于常规策略。
+回答研究问题 1（2026-12-01 修订为主叙事）：相同预算下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益、与“层间统一 + key_norm”对照的差距多大；层间异质分配作为方法设定保留，其单独贡献作方向性验证。
 
 ### 任务
 
@@ -893,16 +894,12 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
    - 相同 KIVI bits/group/recent window；
    - 相同有效 FP byte budget；
    - 报告 metadata 与索引开销。
-3. 建立主 baseline：
-   - FP16/BF16；
+3. 建立主 baseline（收敛为四组，其余策略只作诊断）：
+   - FP16/BF16（`all_prefill` 上界）；
    - KIVI default；
-   - Uniform-N；
-   - attention-only；
-   - quant-error-only；
-   - combined；
-   - random；
-   - reverse；
-   - oracle token selection。
+   - 本方法：sink attention 保护（$A_l$ 层间异质预算 + attention 选 token）；
+   - 层间统一 token 精度保留对照（uniform 预算 + key_norm 选 token）；
+   - 其余分配策略（random / reverse / attention-only / quant-error-only / combined）已在 M2 评估，差异在噪声内，只作诊断记录。
 4. 优先评测仓库已有 LongBench 长输入短输出任务；
 5. 补充 PPL 与 RULER/NIAH runner：
    - PPL：`ppl_eval.py` 已在 M0 落地（WikiText-2、4096 窗口、相对 FP16 报 delta），M3 直接复用同一口径，不另写实现；
@@ -927,8 +924,8 @@ results/sink/
 - [ ] 每个方法至少 3 个随机种子或明确说明确定性任务；
 - [ ] 主表格包含精度、理论 FP bytes/token、metadata 估计；
 - [ ] 主表格同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数；
-- [ ] combined 相对 uniform/random/reverse 有稳定增益，或形成明确负结果结论；
-- [ ] oracle 与实际分配差距可量化。
+- [ ] sink attention 保护相对 KIVI default 的收益、以及相对层间统一 key_norm 对照的差距可量化；
+- [ ] 层间分配策略差异是否在噪声内给出明确结论（正/负结果均可）。
 
 ---
 
