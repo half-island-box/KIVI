@@ -45,7 +45,7 @@
 | exact $A_l$ mean | 0.697 | 32 层平均 |
 | 跨样本稳定性（pairwise Spearman） | 0.989 | 层间排序在样本间高度一致 |
 
-**key_norm 作为 flash-compatible proxy 目前不可用。**
+**key_norm（旧版 proxy）作为 flash-compatible proxy 目前不可用。** 它是 **proxy 模式**的方法，后续会继续优化；本组数据只代表旧版 proxy，且 `key_norm` 永远不进入对照组。
 
 | 指标 | 值 | 判读 |
 | --- | --- | --- |
@@ -57,7 +57,7 @@
 
 （残差区 top-m 命中率来自 `kivi_sink.report` 的 `proxy_residual_recall`。）
 
-**结论**：token 选择必须用 exact attention 分数；key_norm 在修复（离群通道白化 / head 聚合）之前只能作为“更差的对照”，不能替代 attention 信号。
+**结论**：token 选择必须用 exact attention 分数；旧版 key_norm proxy 在修复（离群通道白化 / head 聚合）之前不能替代 attention 信号。它是 proxy 模式的方法，后续会优化，但无论优化与否都**不进入对照组**。
 
 ---
 
@@ -72,14 +72,14 @@
 | KIVI default（全量化） | 无 | 无额外保护 | 7.4027 | — |
 | **Sink Attention 保护（主方法）** | 按 $A_l$ 层间异质分配 | selected K/V FP，attention 选 token | **7.0577** | **+0.3450** |
 | 层间统一固定窗口（对照，待跑） | 每层相同预算 | selected K/V FP，32 层都固定保护位置 2–11 | 待跑 | 待跑 |
-| 层间统一 token 精度保留（key_norm 诊断） | 每层相同预算 | selected K/V FP，key_norm 选 token | 7.1104 | +0.2923 |
 | Full FP（all_prefill，上界） | 无 | 全 FP | 见 M2.2（2048 口径待补） | — |
 
 > 主方法 = `--configs attention --selection attention`（`full_320`，qf=0.25）。
 > 主对照是“所有层固定保护同一段窗口”的 `--configs uniform --selection fixed_window --force_prefix 0 --total_budget 320 --selection_offset 2`（位置 2–11，320 槽）；它不用任何本项目创新的分数，也不与主方法共享 0、1 前缀，因此差异同时包含前缀收益与选 token 收益。
-> `key_norm` 行继续保留为“弱 proxy 诊断”：该数字在 attention 层分配下测得，但层间分配策略差异在噪声内（见 M2.3 的 0.0018），可近似视为层间统一预算下的 key_norm 对照。
 
-**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450）；同为逐层选 token 的 key_norm 诊断停在 7.1104（+0.2923），相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），说明在同一预算与同一层计划下，attention 选 token 优于 key_norm。主对照“层间统一固定窗口”尚未跑，不能与这里的 +0.05 混读。
+**key_norm 的定位（2026-12-01 定调，全项目适用）**：`key_norm` 是 **proxy 模式**的 token 选择方法，**不是对照组，且永远不进入对照组**。proxy 模式后续会继续优化（离群通道白化、head 聚合方式等）；本文中的 `7.1104` / `+0.2923` / `+0.0469` 等 key_norm 数字都属于**旧版 proxy**，只用于记录当时 proxy 与 exact attention 的差距，不能作为任何新方法的对照，也不能与优化后的 proxy 混读。
+
+**要点**：在约 2% 的 token 预算下（320 / (32×512) ≈ 1.95%），sink attention 保护把 PPL 从 7.4027 压到 7.0577（+0.3450）；同为逐层选 token 的**旧版 key_norm proxy** 停在 7.1104（+0.2923）。两者相差约 **+0.05**（同一 qf=1.0 层计划下为 +0.0469，见 M2.4），只说明“当时的 key_norm proxy 比 attention 差”，不构成对照结论。主对照“层间统一固定窗口”尚未跑，不能与这里的 +0.05 混读。
 
 ### M2.2 相对 FP 上界的恢复
 
@@ -108,17 +108,17 @@
 - **约 85.5% 的收益来自固定前缀**：只保护每层前 2 个 token 就拿到 0.2950 / 0.3450；剩余 256 个层间分配槽位再贡献约 +0.0499。
 - **层间分配策略区分度很弱**：budget-only（fp=0）下 uniform / random / reverse / attention / quant_error / combined 的 PPL 全距仅 **0.0018**（attention 7.0608 名义最优，uniform 7.0626 名义最差）。因此这些策略不进入主表，只作为诊断记录。
 
-### M2.4 token 选择信号的差距
+### M2.4 proxy 模式诊断：旧版 key_norm（非对照组）
 
-同一层计划下只换 `--selection`（`llama31_oracle_selection.json` / `llama31_keynorm_selection.json`）：
+本节只记录**旧版 proxy** 与 exact attention 的差距，不构成对照组；`key_norm` 属于 proxy 模式的方法，proxy 模式后续会优化，本文数字不能用于新方法的对照。同一层计划下只换 `--selection`（`llama31_oracle_selection.json` / `llama31_keynorm_selection.json`）：
 
 | selection | PPL | 相对 attention |
 | --- | --- | --- |
 | attention（主方法） | 7.0635 | — |
 | oracle（attention × 量化误差） | 7.0578 | −0.0057（几乎无差） |
-| key_norm（flash-compatible） | 7.1104 | **+0.0469（明显更差）** |
+| key_norm（旧版 proxy，非对照） | 7.1104 | **+0.0469（明显更差）** |
 
-结论：attention mass 本身已接近 oracle 的 token 选择；key_norm 与 attention 差距较大，保留为弱 proxy 诊断。主对照改为“层间统一固定窗口”（见 M2.1，待跑）。
+结论：attention mass 本身已接近 oracle 的 token 选择；旧版 key_norm proxy 与 attention 差距较大。这只说明**当时 proxy 的质量**，不代表优化后的 proxy；`key_norm` 永不进入对照组，主对照是“层间统一固定窗口”（见 M2.1，待跑）。
 
 > 口径说明：本表三行来自同一份 qf=1.0 的层计划（`llama31_oracle.json` 的 attention + 两个 `*_selection.json`），所以内部可比。主表主方法的 7.0577 用的是 qf=0.25 自测 A_l 的层计划，二者相差约 0.006，来自 A_l 口径而非 token 选择；uniform 层计划不受 A_l 影响，两次均为 7.0646。
 
@@ -128,7 +128,7 @@
 
 1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有 **+0.345 PPL** 的稳定收益，并在 smoke 口径下恢复约 **76–78%** 的全 FP 收益。
 2. **层间异质预算分配的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上；固定前缀贡献了约 85.5% 的收益，需要在正文中如实交代。
-3. **token 信号选择很关键**：attention ≫ key_norm（+0.047）；key_norm 保留为弱 proxy 诊断。主对照是待跑的“层间统一固定窗口”（位置 2–11，320 槽），它不用任何本项目分数。
+3. **token 信号选择很关键**：attention ≫ 旧版 key_norm（+0.047）。`key_norm` 是 proxy 模式的方法，**永不进入对照组**；该数字属于旧版 proxy，proxy 模式后续会优化。主对照是待跑的“层间统一固定窗口”（位置 2–11，320 槽），它不用任何本项目分数。
 
 ## 待补实验
 
@@ -167,9 +167,9 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/llama31_uniform_fixed_window.log 2>&1 &
 ```
 
-### 3. `key_norm` 弱 proxy 诊断
+### 3. `key_norm` 旧版 proxy 诊断（非对照组）
 
-同为逐层选 token，但用 RoPE 不变的 key norm 作为 flash-compatible proxy：
+只用于记录旧版 proxy 与 exact attention 的差距；`key_norm` 是 proxy 模式的方法，后续 proxy 会优化，本实验**不作为对照组**：
 
 ```bash
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
@@ -275,7 +275,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | --- | --- |
 | `llama31_ceiling.json` | `all_prefill` 的 8×2048 上界，计算恢复百分比 |
 | `llama31_uniform_fixed_window.json` | 层间统一固定窗口（位置 2–11，320 槽）的主对照 |
-| `llama31_uniform_keynorm.json` | 层间统一预算 + key_norm 的弱 proxy 诊断 |
+| `llama31_uniform_keynorm.json` | 旧版 key_norm proxy 的诊断（非对照组） |
 | `llama31_uniform_random.json` / `llama31_uniform_first.json` | token 级机会 / 位置基线 |
 | `llama31_windows16.json` | 16 窗口复核，检验小差距是否泛化 |
 | `llama31_uniform_random_seed{0,1,2}.json` | `random` 选 token 的多 seed 平均 |

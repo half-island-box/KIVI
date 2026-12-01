@@ -22,7 +22,7 @@ KV Cache 低比特 PTQ 中，attention sink token 对长上下文性能很重要
 
 核心问题：
 
-1. 在相同 FP byte budget 下，基于 sink attention 分数的 token 保护相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为上界），以及它相对“层间统一预算 + 固定窗口（32 层保护同一段位置 2–11）”对照的优势有多大；`key_norm` 作为弱 proxy 诊断保留；层间异质分配作为方法设定保留，其单独贡献按方向性证据报告。
+1. 在相同 FP byte budget 下，基于 sink attention 分数的 token 保护相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为上界），以及它相对“层间统一预算 + 固定窗口（32 层保护同一段位置 2–11）”对照的优势有多大；`key_norm` 属于 **proxy 模式**的方法，只作旧版 proxy 诊断、**永不作为对照组**（proxy 模式后续会优化）；层间异质分配作为方法设定保留，其单独贡献按方向性证据报告。
 2. 新生成 token 是否需要延迟量化与动态保留，而不是仅依赖 KIVI 默认 recent FP window？
 
 ## 2. 底座选择：为什么主实验使用 KIVI
@@ -344,7 +344,7 @@ $$
 | **本方法：sink attention 保护** | 按 $A_l$ 层间异质分配 | selected K/V FP（attention 选 token） | 主方法 |
 | 层间统一固定窗口（对照） | 每层相同预算 | selected K/V FP（32 层都固定保护位置 2–11） | 对照：无层间异质、无 token 分数 |
 
-主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一固定窗口”对照的差距，用来说明收益不是来自任意额外的 FP 存储。该对照完全不用本项目的 sink 分数，也不共享 `force_prefix`，因此差异同时包含前缀收益；若要单独隔离“attention 选 token”，另设一版共享前缀的固定窗口。`key_norm` 在 M2 实测为 7.1104（+0.2923），作为 flash-compatible proxy 诊断保留，不进入主表。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
+主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一固定窗口”对照的差距，用来说明收益不是来自任意额外的 FP 存储。该对照完全不用本项目的 sink 分数，也不共享 `force_prefix`，因此差异同时包含前缀收益；若要单独隔离“attention 选 token”，另设一版共享前缀的固定窗口。`key_norm` 在 M2 的 7.1104（+0.2923）属于**旧版 proxy** 诊断：它属 proxy 模式，**永不作为对照组**，proxy 模式后续会优化，不进入主表。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
 
 ### 6.4 K/V 诊断性消融：非主实验
 

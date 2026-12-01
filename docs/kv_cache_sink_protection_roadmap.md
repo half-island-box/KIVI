@@ -40,7 +40,7 @@
 
 在固定 KIVI 量化设定与固定有效 FP byte budget 下验证：
 
-1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为 FP 上界），并用一个“层间统一固定窗口（32 层保护同一段位置 2–11，320 槽）”的对照说明 sink attention 信号的不可替代性；`key_norm` 作为 flash-compatible proxy 诊断保留；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
+1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为 FP 上界），并用一个“层间统一固定窗口（32 层保护同一段位置 2–11，320 槽）”的对照说明 sink attention 信号的不可替代性；`key_norm` 属于 **proxy 模式**的方法，只作旧版 proxy 诊断、**永不作为对照组**（proxy 模式后续会优化）；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
 2. 解码期延迟量化与动态 FP slot，是否优于仅在 prefill 后冻结保护集合或仅依赖 KIVI recent FP window；
 3. 该方法在精度、显存、延迟和 metadata 开销之间能否取得可解释 trade-off。
 
@@ -672,7 +672,7 @@ flowchart TD
 - **A_l / E_l 来源**：`A_l` 可复用 M1 的 calibration JSON（注意 `query_fraction`/`top_m` 要与本次一致），也可用 `--measure_only` 按 M2 口径重测；`E_l` 是同一份 K/V 在 prefill 调度下的 fake-quant 重构误差。两者都通过 `--a_l_json`/`--e_l_json` 进入分配器。
 - **预算口径**：`P_l = S_l + D_l` 是唯一可自由分配的槽位；`force_prefix`（默认 2）每层固定保护、不参与 `P_l`；`R` 是 recent FP window，不占 `P_l` 但计入 FP byte。所有策略 `ΣP_l` 相同，比较才满足等 FP byte。
 - **保护语义**：先按全量 token 算 K per-channel / V per-token 的 scale/min，非保护 token 用 fake-quant 值，保护 token 覆盖回原始 FP——保护谁不改变其余 token 的量化网格。
-- **两条正交轴**：`--configs` 只选层间分配策略，`--selection` 只选 token（`oracle` 是保护上界参照，`key_norm` 是 flash-compatible proxy，`fixed_window` 是层间统一固定位置对照）。不要把它们混写进同一个参数。
+- **两条正交轴**：`--configs` 只选层间分配策略，`--selection` 只选 token（`oracle` 是保护上界参照，`key_norm` 是 proxy 模式的 flash-compatible proxy、只作诊断且永不作为对照组，`fixed_window` 是层间统一固定位置对照）。不要把它们混写进同一个参数。
 - **数值契约**：fake-quant cache 与 `quant/new_pack.py` 的 pack/unpack 对齐；attention 用普通 matmul 而非 fused GEMV，因此 M2 只证明“量化数值 + 调度语义”正确，真实 kernel 对齐与显存收益留到 M4。
 - 模块职责与更多细节见 `docs/m2_fake_quant_protection.md`；命令与验收状态见下文“M2 实现与验证”。
 
@@ -804,7 +804,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/m2_oracle.log 2>&1 &
 
 # GPU：token 选择规则对比（同一分配策略，--selection 是全局开关）
-# oracle = attention × per-token quant error；key_norm = flash-compatible proxy
+# oracle = attention × per-token quant error；key_norm = flash-compatible proxy（仅旧版 proxy 诊断，非对照）
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
@@ -841,9 +841,9 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     > logs/m2_keynorm_selection.log 2>&1 &
 ```
 
-注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first`/`fixed_window` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑；`fixed_window` 用 `--force_prefix 0 --total_budget 320 --selection_offset 2`，32 层保护同一段位置 2–11。
+注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first`/`fixed_window` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` 重跑；`key_norm` 只作旧版 proxy 诊断，**不进入对照组**；`fixed_window` 用 `--force_prefix 0 --total_budget 320 --selection_offset 2`，32 层保护同一段位置 2–11。
 
-判读顺序（2026-12-01 修订）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一固定窗口（位置 2–11，320 槽）”的对照说明收益不是来自任意额外 FP 存储。主对照不用任何本项目分数，也不共享 `force_prefix`，因此它与主方法的差异同时包含前缀收益；若要把“attention 选 token”单独隔离，再跑一版 `--force_prefix 2` 的固定窗口（窗口与主方法共享 0、1）。`key_norm` 只保留为弱 proxy 诊断。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
+判读顺序（2026-12-01 修订）：先看 `baseline` vs `all_prefill` 的上界收益；再看 sink attention 保护相对 KIVI baseline 恢复了多少；最后用“层间统一固定窗口（位置 2–11，320 槽）”的对照说明收益不是来自任意额外 FP 存储。主对照不用任何本项目分数，也不共享 `force_prefix`，因此它与主方法的差异同时包含前缀收益；若要把“attention 选 token”单独隔离，再跑一版 `--force_prefix 2` 的固定窗口（窗口与主方法共享 0、1）。`key_norm` 属于 **proxy 模式**，只保留为旧版 proxy 诊断，**永不进入对照组**；proxy 模式后续会优化。层间分配策略（uniform / random / reverse / attention-only / quant-error-only / combined）实测差异在噪声内（budget-only 全距 0.0018），只作诊断记录、不进入主表；`oracle` 与 `attention` 相近（差约 0.006），仅作 token 选择上界参考。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。完整数据见 `docs/sink_protection_results.md`。
 
 #### force_prefix 消融（前缀贡献 vs 层间预算贡献）
 
@@ -870,9 +870,9 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 - prefix-only = 7.1076（Δ+0.2950），full attention = 7.0577（Δ+0.3450）→ **约 85.5% 的收益来自固定前缀**；
 - budget-only attention = 7.0608（Δ+0.3419），六种分配策略全距仅 **0.0018** → **层间分配在该 benchmark 上不敏感**；
-- 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一固定窗口对照”；`key_norm` 只作弱 proxy 诊断，层间异质分配保留为方法设定，但只作方向性证据。
+- 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一固定窗口对照”；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断且**永不进入对照组**（proxy 模式后续会优化），层间异质分配保留为方法设定，但只作方向性证据。
 
-> token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。
+> token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。该数字属于**旧版 proxy**：proxy 模式后续会继续优化，但 `key_norm` 无论是否修好都**不进入对照组**。
 
 验收状态（2026-12-01 更新）：
 
@@ -893,7 +893,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 
 ### 目标
 
-回答研究问题 1（2026-12-01 修订为主叙事）：相同预算下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益、与“层间统一固定窗口（位置 2–11，320 槽）”对照的差距多大；`key_norm` 作弱 proxy 诊断；层间异质分配作为方法设定保留，其单独贡献作方向性验证。
+回答研究问题 1（2026-12-01 修订为主叙事）：相同预算下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益、与“层间统一固定窗口（位置 2–11，320 槽）”对照的差距多大；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断、不作对照；层间异质分配作为方法设定保留，其单独贡献作方向性验证。
 
 ### 任务
 
@@ -911,7 +911,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
    - FP16/BF16（`all_prefill` 上界）；
    - KIVI default；
    - 本方法：sink attention 保护（$A_l$ 层间异质预算 + attention 选 token）；
-   - 层间统一 token 精度保留对照（uniform 预算 + `fixed_window` 固定位置 2–11；`key_norm` 作弱 proxy 诊断）；
+   - 层间统一 token 精度保留对照（uniform 预算 + `fixed_window` 固定位置 2–11；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断、不作对照）；
    - 其余分配策略（random / reverse / attention-only / quant-error-only / combined）已在 M2 评估，差异在噪声内，只作诊断记录。
 4. 优先评测仓库已有 LongBench 长输入短输出任务；
 5. 补充 PPL 与 RULER/NIAH runner：

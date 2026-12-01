@@ -46,6 +46,8 @@ docs/examples/m1_synthetic_calibration.{json,csv}  # 输出 schema 示例（随�
 
 默认 proxy 为 **key norm**：`‖k_t‖₂`，在 KV heads 上取平均。
 
+`key_norm` 属于 **proxy 模式**的 token 选择方法，**不是对照组，且永远不进入对照组**。proxy 模式后续会继续优化（离群通道白化、head 聚合方式、更强 proxy 等）；本文的 key_norm 相关性 / recall 数据都属于**旧版 proxy**，不能作为其他方法的对照。
+
 - RoPE 是每个位置的（分块）正交旋转，因此 key norm 在 RoPE 前后不变；
 - 校准进程只需 forward hook 读取 `self_attn.k_proj` 输出（hook 返回 `None`，不改输出），即可在 SDPA / flash attention 下工作；
 - proxy 与 exact 的相关性由 `--mode both` 在同一 forward 中直接报告（逐层 token score 的 Spearman，以及逐样本层分数向量的 Spearman）。
@@ -206,5 +208,5 @@ JSON 顶层字段：
 1. exact 模式依赖 HF `output_attentions=True`，会物化每层 attention；默认 `--max-length 512` 是有意保守的设置。
 2. proxy 模式假设模型具有 `layers.<i>.self_attn.k_proj`（Llama / Mistral / Qwen2 结构）；其他结构需新增 proxy。
 3. 校准默认使用单条样本、batch=1、无 padding；left padding 不在 M1 阻塞项内。`--force-prefix` 只支持右 padding：有效 token 是前 `lengths` 个位置，排除的永远是前 `K` 个有效 token。
-4. key norm 只是第一个 proxy；M1 的相关性报告用于判断是否需要更强 proxy（如 logit-LSE 或 activation outlier）。
+4. key norm 只是第一个 proxy；proxy 模式后续会优化（如 logit-LSE 或 activation outlier）。M1 的相关性报告只用于判断 proxy 离 exact 还有多远；无论 key_norm 是否修好，它都**不进入对照组**。
 5. `--force-prefix K` 的 `K` 依赖模型与 chat template（Llama-3-Instruct 为 BOS + start-header，取 2；Qwen2 无 BOS、plain text 可能只需 1）。预算 JSON 必须记录该值，跨模型对比前先重新扫描前缀 mass。
