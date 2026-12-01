@@ -50,6 +50,9 @@ class RunnerWiringTest(unittest.TestCase):
         self.assertEqual(m2._parse_configs("baseline, uniform"), ["baseline", "uniform"])
         with self.assertRaises(SystemExit):
             m2._parse_configs("nope")
+        # Token-selection modes must not be passed through --configs.
+        with self.assertRaises(SystemExit):
+            m2._parse_configs("oracle")
 
     def test_load_vector_simple_and_m1(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -17,7 +17,7 @@ Typical first run::
         --device 0 --k_bits 2 --v_bits 2 \
         --prefill_length 512 --decode_length 512 --windows 4 \
         --total_budget 256 --force_prefix 2 \
-        --configs baseline,uniform,attention,oracle \
+        --configs baseline,uniform,attention \
         --json_out results/sink/m2/llama31_oracle.json
 
 The baseline is un-protected KIVI (same 2-bit cache).  Positive deltas are PPL
@@ -59,6 +59,7 @@ CONFIG_NAMES = (
     "combined",
     "all_prefill",
 )
+SELECTION_MODES = ("attention", "oracle", "key_norm", "random", "first")
 PLAN_CONFIGS = tuple(name for name in CONFIG_NAMES if name not in ("baseline", "all_prefill"))
 
 
@@ -176,6 +177,11 @@ def _parse_configs(spec: str):
         name = piece.strip()
         if not name:
             continue
+        if name in SELECTION_MODES and name not in CONFIG_NAMES:
+            raise SystemExit(
+                f"{name!r} is a token-selection mode, not a layer budget; "
+                f"use --selection {name} (configs are {CONFIG_NAMES})"
+            )
         if name not in CONFIG_NAMES:
             raise SystemExit(f"unknown config {name!r}; choose from {CONFIG_NAMES}")
         names.append(name)

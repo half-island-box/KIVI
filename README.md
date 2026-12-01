@@ -332,13 +332,13 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 0 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 256 --force_prefix 2 --selection attention \
-    --configs baseline,uniform,random,reverse,attention,quant_error,combined,oracle \
+    --configs baseline,uniform,random,reverse,attention,quant_error,combined \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --json_out results/sink/m2/llama31_oracle.json \
     > logs/m2_oracle.log 2>&1 &
 ```
 
-The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling; `oracle` ranks by attention × per-token quantisation error. `--selection key_norm` exercises the flash-compatible proxy. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
+The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling. `--configs` only takes layer-allocation strategies — `oracle`, `key_norm`, `random` and `first` are **token-selection modes** passed via `--selection` (e.g. `--selection oracle` ranks by attention × per-token quantisation error; `--selection key_norm` uses the flash-compatible proxy), so compare them by rerunning with a different `--selection`. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.
 
 ## Repository layout
 

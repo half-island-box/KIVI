@@ -723,10 +723,10 @@ mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 \
+    --device 7 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 512 --windows 4 \
     --total_budget 256 --force_prefix 2 --selection attention \
-    --configs baseline,uniform,random,reverse,attention,oracle,all_prefill \
+    --configs baseline,uniform,random,reverse,attention,all_prefill \
     --json_out results/sink/m2/llama31_oracle_smoke.json \
     > logs/m2_oracle_smoke.log 2>&1 &
 
@@ -737,13 +737,15 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 0 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 256 --force_prefix 2 --selection attention \
-    --configs baseline,uniform,random,reverse,attention,quant_error,combined,oracle \
+    --configs baseline,uniform,random,reverse,attention,quant_error,combined \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --json_out results/sink/m2/llama31_oracle.json \
     > logs/m2_oracle.log 2>&1 &
 ```
 
-判读顺序：先看 `baseline` vs `all_prefill` 的上界收益；再看 `attention`/`oracle` 是否显著高于 `uniform`/`random`；若 `oracle` 明显高于 `attention`，说明应改用 `attention × quant error` 或更强 proxy。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。
+注意：`--configs` 只接受层间分配策略；`oracle`/`key_norm`/`random`/`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会报错。比较 token 选择规则时，用同一个分配策略（如 `--configs attention`）分别以 `--selection attention` / `--selection oracle` / `--selection key_norm` 重跑。
+
+判读顺序：先看 `baseline` vs `all_prefill` 的上界收益；再看层间分配 `attention` 是否显著高于 `uniform`/`random`；最后在固定分配下比较 token 选择，若 `oracle` 明显高于 `attention`，说明应改用 `attention × quant error` 或更强 proxy。fake-quant 没有显存/速度收益，正向信号只用于决定是否进入 M4 kernel。
 
 验收状态：
 

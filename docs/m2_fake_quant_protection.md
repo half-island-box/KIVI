@@ -119,7 +119,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 0 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 512 --windows 4 \
     --total_budget 256 --force_prefix 2 --selection attention \
-    --configs baseline,uniform,random,reverse,attention,oracle,all_prefill \
+    --configs baseline,uniform,random,reverse,attention,all_prefill \
     --json_out results/sink/m2/llama31_oracle_smoke.json \
     > logs/m2_oracle_smoke.log 2>&1 &
 
@@ -130,12 +130,26 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 0 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 256 --force_prefix 2 --selection attention \
-    --configs baseline,uniform,random,reverse,attention,quant_error,combined,oracle \
+    --configs baseline,uniform,random,reverse,attention,quant_error,combined \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --json_out results/sink/m2/llama31_oracle.json \
     > logs/m2_oracle.log 2>&1 &
+
+# token 选择规则对比：--selection 是全局开关，不是 --configs 的一项
+# （oracle = attention × per-token quant error；key_norm = flash-compatible proxy）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 256 --force_prefix 2 \
+    --configs attention --selection oracle \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle_selection.json \
+    > logs/m2_oracle_selection.log 2>&1 &
 ```
 
+- `--configs` 只接受层间**分配策略**（baseline/uniform/random/reverse/attention/quant_error/combined/all_prefill）；`oracle`、`key_norm`、`random`、`first` 是 `--selection` 的 token 选择模式，写进 `--configs` 会直接报错。
 - 校准默认使用 LongBench `narrativeqa`（与评测集隔离）；`--calibration_jsonl` 可换本地 held-out 集；`--a_l_json`/`--e_l_json` 可复用已有产物。
 - 复用 M1 的 `--a_l_json` 时，确认它的 `query_fraction` / `top_m` 与本次参数一致；M1 默认 `query_fraction=1.0`，M2 默认 `0.25`（更接近 decode）。不一致时用下面的 `--measure_only` 以 M2 口径重测。
 - 单独产出校准文件（供上面的 `--plans_only` 使用）：
