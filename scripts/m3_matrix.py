@@ -665,6 +665,8 @@ def main(argv=None) -> int:
             "model": args.model_name_or_path,
             "num_layers": num_layers,
             "a_l": a_l,
+            "a_l_resid": a_l_resid,
+            "a_l_full": a_l_full,
             "plans": {
                 key: (plan.to_dict() if plan is not None else None)
                 for key, plan in plans.items()
@@ -821,6 +823,8 @@ def main(argv=None) -> int:
         "query_fraction": args.query_fraction,
         "num_layers": num_layers,
         "a_l": a_l,
+        "a_l_resid": a_l_resid,
+        "a_l_full": a_l_full,
         "e_l": e_l,
         "plans": {
             key: (plan.to_dict() if plan is not None else None)

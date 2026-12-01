@@ -307,5 +307,6 @@ M2 的先验结论（8×2048，仅 PPL）：`method` 恢复 `all_prefill` 收益
 3. **LongBench 仍是 4096 截断**，不能与 120k 的 LongBench 结果混表。
 4. **静态选择只冻结一次校准 prefill**：位置对长 prompt 的覆盖率有限；回填规则是位置顺序，不是分数。这是机制消融，不是新方法。
 5. **NIAH 是单 needle 子集**，不是完整 RULER；只回答“检索信号是否被保护改善”，不覆盖 multi-needle / variable tracking。
-6. **PPL 基线走 prototype 零预算路径**，与真实 fused GEMV 存在 fp16 累加顺序差异；M3 的所有行共享这一路径，行间可比，绝对值与 `ppl_eval.py` 的 7.4027 只差实现噪声。
-7. MultiAlloc 未复现；不同预算口径的数字不混表。
+6. **短于预算的 prompt 会截断保护集合**：LongBench 个别提示可能短于 320 token，prototype 会把预算截到当前 prefill 长度（`fixed_window` 同时截断窗口），不会报错，但该样本实际保护槽位少于计划。表注应说明这一点。
+7. **PPL 基线走 prototype 零预算路径**，与真实 fused GEMV 存在 fp16 累加顺序差异；M3 的所有行共享这一路径，行间可比，绝对值与 `ppl_eval.py` 的 7.4027 只差实现噪声。
+8. MultiAlloc 未复现；不同预算口径的数字不混表。

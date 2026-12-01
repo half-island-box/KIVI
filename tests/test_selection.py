@@ -56,6 +56,16 @@ class SelectTokensTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             select_tokens(scores, total_slots=4, force_prefix=2, lengths=[4, 3])
 
+    def test_fixed_window_with_only_prefix_ignores_offset(self):
+        selection = select_tokens(
+            torch.zeros(3),
+            total_slots=2,
+            force_prefix=2,
+            mode="fixed_window",
+            offset=10,
+        )
+        self.assertEqual(selection.indices.tolist(), [0, 1])
+
     def test_random_is_seeded_and_unique(self):
         scores = torch.arange(20.0)
         first = select_tokens(scores, 6, force_prefix=2, mode="random", seed=3)

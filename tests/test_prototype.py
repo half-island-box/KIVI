@@ -360,6 +360,34 @@ class ChunkedPrefillTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             LayerOptions(budget=1, prefill_chunk=-1).validate()
 
+    def test_short_prefill_caps_attention_budget(self):
+        attention = _StubAttention(residual_length=8)
+        attention.m2_options = LayerOptions(
+            budget=32, force_prefix=2, mode="attention"
+        )
+        hidden = torch.randn(1, 4, 32)
+        position_ids = torch.arange(4).unsqueeze(0)
+        with torch.no_grad():
+            _, _, cache = fake_quant_attention_forward(
+                attention, hidden, position_ids=position_ids, use_cache=True
+            )
+        indices = cache[6][0][cache[7][0]]
+        self.assertEqual(len(indices), 4)
+
+    def test_short_prefill_truncates_fixed_window(self):
+        attention = _StubAttention(residual_length=8)
+        attention.m2_options = LayerOptions(
+            budget=32, force_prefix=0, mode="fixed_window", offset=2
+        )
+        hidden = torch.randn(1, 4, 32)
+        position_ids = torch.arange(4).unsqueeze(0)
+        with torch.no_grad():
+            _, _, cache = fake_quant_attention_forward(
+                attention, hidden, position_ids=position_ids, use_cache=True
+            )
+        indices = cache[6][0][cache[7][0]]
+        self.assertEqual(indices.tolist(), [2, 3])
+
     def test_prefill_uses_static_positions(self):
         attention = _StubAttention(residual_length=8)
         attention.m2_options = LayerOptions(

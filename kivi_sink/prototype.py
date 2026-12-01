@@ -546,10 +546,20 @@ def _select_for_layer(
     selection_mode = options.mode
     if selection_mode == "key_norm":
         selection_mode = "attention"
+
+    # LongBench prompts can be shorter than the planned budget.  Protect what
+    # fits instead of failing the whole run: cap the slot count to the current
+    # prefill length and truncate the fixed window when it would run past it.
+    seq_len = int(key.shape[2])
+    slots = min(options.budget, seq_len)
+    prefix = min(options.force_prefix, slots)
+    if selection_mode == "fixed_window" and slots > prefix:
+        window_room = max(0, seq_len - options.offset)
+        slots = prefix + min(slots - prefix, window_room)
     return select_tokens(
         scores,
-        options.budget,
-        force_prefix=options.force_prefix,
+        slots,
+        force_prefix=prefix,
         mode=selection_mode,
         seed=options.seed,
         offset=options.offset,

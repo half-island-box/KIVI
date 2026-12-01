@@ -170,7 +170,7 @@ def select_tokens(
             f"total_slots={total_slots} exceeds the shortest valid sequence "
             f"({int(lengths_tensor.min())})"
         )
-    if mode == "fixed_window":
+    if mode == "fixed_window" and total_slots > force_prefix:
         if offset < force_prefix:
             raise ValueError(
                 f"fixed_window offset={offset} overlaps the forced prefix "
