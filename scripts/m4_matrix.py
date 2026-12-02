@@ -118,6 +118,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--score_mode", default="residual",
                         choices=("residual", "full"))
     parser.add_argument("--num_layers", type=int, default=None)
+    parser.add_argument("--num_kv_heads", type=int, default=8,
+                        help="metadata-only KV head count before the model loads")
+    parser.add_argument("--head_dim", type=int, default=128,
+                        help="metadata-only head dim before the model loads")
 
     parser.add_argument("--modes", default=",".join(mode.key for mode in M4_MODES))
     parser.add_argument("--decode_threshold", type=float, default=0.0)
@@ -423,8 +427,8 @@ def main(argv=None) -> int:
 
     # Metadata needs the model's KV geometry; use explicit defaults before a
     # model is loaded, then overwrite after loading.
-    num_kv_heads = 8
-    head_dim = 128
+    num_kv_heads = args.num_kv_heads
+    head_dim = args.head_dim
     fp16_ppl = None
     if args.fp16_json:
         payload = json.loads(Path(args.fp16_json).read_text(encoding="utf-8"))

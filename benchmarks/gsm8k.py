@@ -71,7 +71,7 @@ from kivi_sink.m4 import (  # noqa: E402
     mode_metadata,
     no_plan_options,
 )
-from kivi_sink.metrics import collect_decode_metrics, merge_metric_totals  # noqa: E402
+from kivi_sink.metrics import collect_decode_metrics  # noqa: E402
 from kivi_sink.prototype import disable_fake_quant, enable_fake_quant  # noqa: E402
 
 DEFAULT_MODES = (
@@ -180,6 +180,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--score_mode", default="residual",
                         choices=("residual", "full"))
     parser.add_argument("--num_layers", type=int, default=None)
+    parser.add_argument("--num_kv_heads", type=int, default=8,
+                        help="metadata-only KV head count before the model loads")
+    parser.add_argument("--head_dim", type=int, default=128,
+                        help="metadata-only head dim before the model loads")
 
     parser.add_argument("--modes", default=",".join(DEFAULT_MODES))
     parser.add_argument("--decode_threshold", type=float, default=0.0)
@@ -435,8 +439,8 @@ def main(argv=None) -> int:
                         plan,
                         mode,
                         residual_length=args.residual_length,
-                        num_kv_heads=8,
-                        head_dim=128,
+                        num_kv_heads=args.num_kv_heads,
+                        head_dim=args.head_dim,
                         decode_threshold=args.decode_threshold,
                     ),
                     "layers": [
