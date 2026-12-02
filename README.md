@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
+> **Project status (2026-12-02):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. M4 is **implemented and CPU verified**: an opt-in decode observation window, dynamic FP slots, threshold / score-rank policies, a PPL matrix, GSM8K and LongBench long-output runners, and a state-transition simulator; its GPU comparisons are pending. All M3/M4 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md) and the [M4 notes](docs/m4_decode_policy.md).
 
 ## Overview
 
@@ -55,7 +55,7 @@ Design constraints:
 | M1 | Attention statistics and sink-score prototype | Done — exact `A_l`, proxy diagnostics, calibration artifacts |
 | M2 | Fake-quant protection and layer-wise budget allocation | Done — 8×2048 PPL: baseline 7.4027 → method 7.0577; control 7.3477 |
 | M3 | Main baseline matrix and long-context accuracy experiments | Implemented — CPU verified; GPU main matrix pending |
-| M4 | Decode-time delayed quantization and dynamic-slot simulation | Not started |
+| M4 | Decode-time delayed quantization and dynamic-slot simulation | Implemented — CPU verified; GPU comparisons pending |
 | M5 | Logical dual-pool cache and segmented attention | Not started |
 | M6 | Efficiency systematization and kernel prototype | Not started |
 | M7 | Ablations, paper, and reproducibility package | Not started |
@@ -466,6 +466,105 @@ python scripts/m3_summary.py \
 
 LongBench keeps the `baseline_v1` contract: `max_length=4096` and the eight English tasks, scored by `eval_long_bench.py`; FP16 51.32 and KIVI-default 50.73 come from `baseline_v1`, so method rows are reported as deltas against both. The NIAH runner is a controlled ≤8k single-needle subset, not the full RULER suite. MultiAlloc is **not reproduced** in this phase because its budget granularity differs; the table does not mix its numbers. See the [M3 notes](docs/m3_main_matrix.md) (Chinese) for the matrix, metadata accounting, static-selection semantics and the pending GPU checklist.
 
+### M4 decode-time delayed quantization (prototype)
+
+M4 adds an **opt-in** decode policy. With `LayerOptions.decode_policy=None` (the default) the prototype's decode path is numerically identical to M3; `tests/test_m4_prototype.py::test_zero_capacity_matches_policy_off` checks that token by token. The 9-tuple cache contract is unchanged — the observation window and dynamic slots live on the attention module and are reset by each prefill. This is still a fake-quant simulation, so the counters describe the mechanism, not a deployment memory saving.
+
+The budget split is strict: `P_l = S_l + D_l`. `combined_static` protects `force_prefix + P_l` tokens at prefill and has no decode policy (the M3 method). Every `dynamic_*` row protects `force_prefix + S_l` at prefill and spends `D_l` slots on decode keep/quantize decisions, so the total slot count is identical.
+
+```mermaid
+flowchart LR
+    PLAN["kivi_sink/m4.py<br/>P_l = S_l + D_l"] --> OPT["LayerOptions<br/>prefill fp+S_l<br/>decode D_l"]
+    OPT --> PROTO["prototype.py decode<br/>FP observation window<br/>+ dynamic slots"]
+    POL["decode_policy.py<br/>threshold / score_rank<br/>attention / key_norm"] --> PROTO
+    PROTO --> MET["metrics.py<br/>keep/quantize/evict<br/>ms/step + M4-only bytes"]
+    PROTO --> PPL["m4_matrix.py<br/>512 + 2048 PPL"]
+    PROTO --> GSM["benchmarks/gsm8k.py"]
+    PROTO --> LB["m4_longbench.py<br/>pred/ -> eval_long_bench.py"]
+    SIM["m4_simulate.py<br/>CPU state transitions"] --> PROTO
+```
+
+Modes: `kivi_default`, `combined_static`, `dynamic_immediate` (`obs_window=0` ablation), `dynamic_threshold`, `dynamic_score_rank` (main M4 method), `dynamic_key_norm` (proxy diagnostic, never a control).
+
+CPU checks (no GPU or model weights):
+
+```bash
+python -m compileall kivi_sink scripts benchmarks tests
+python -m unittest discover -s tests -v
+
+# State-transition simulation: counts + invariant checks (bounds, duplicates,
+# one-way conversion, causal-mask safety).
+python scripts/m4_simulate.py \
+    --steps 256 --slots 4 --obs_window 32 --policy score_rank \
+    --json_out results/sink/m4/sim_rank.json
+python scripts/m4_simulate.py \
+    --steps 256 --slots 2 --obs_window 8 --policy threshold \
+    --threshold 0.5 --score_mode key_norm \
+    --json_out results/sink/m4/sim_threshold.json
+
+# Build plans, S/D split and metadata without loading a model.
+python scripts/m4_matrix.py \
+    --plans_only --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --num_layers 32 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m4/plans_only
+python benchmarks/gsm8k.py --build_only \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m4
+python scripts/m4_longbench.py --build_only \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m4
+```
+
+GPU runs on one 24GB card, sequential and detached from ssh (`nohup`):
+
+```bash
+mkdir -p logs
+nohup bash scripts/m4_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m4_all.log 2>&1 &
+tail -f logs/m4_all.log
+```
+
+The stages can also run separately:
+
+```bash
+# PPL: every mode uses the same 512 prefill + 2048 decode contract.
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank,dynamic_key_norm \
+    --out_dir results/sink/m4 --resume > logs/m4_ppl.log 2>&1 &
+
+# GSM8K long output (start with a 200-sample subset).
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --limit 200 --max_new_tokens 256 --prefill_chunk 512 \
+    --out_dir results/sink/m4 --resume > logs/m4_gsm8k.log 2>&1 &
+
+# LongBench long-output subset; score with the unchanged M0 evaluator.
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --modes combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --tasks samsum,multi_news,qmsum,lcc,repobench-p \
+    --max_samples 50 --max_length 4096 --prefill_chunk 512 \
+    --out_dir results/sink/m4 --resume > logs/m4_longbench.log 2>&1 &
+python eval_long_bench.py --model <run_name>   # run_name is printed by the runner
+```
+
+Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
+
 ## Repository layout
 
 ```text
@@ -473,11 +572,14 @@ models/        KIVI implementations for Llama and Mistral (*_kivi.py)
 quant/         Triton quantization/packing + CUDA extension (kivi_gemv)
 utils/         argument parsing and data helpers
 config/        model paths, max lengths, and LongBench prompts
-scripts/       long_test.sh, m0_baseline.py, m2_oracle.py, m3_matrix.py,
-               m3_longbench.py, niah_eval.py, m3_gpu_runs.sh, m3_summary.py
-kivi_sink/     M1 calibration + M2 fake-quant/prototype + M3 matrix/NIAH
-tests/         unit tests for kivi_sink (CPU only)
-docs/          research plan, roadmap, code walkthrough, LongBench results
+scripts/       M0-M4 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
+               m3_longbench.py, niah_eval.py, m3_summary.py,
+               m4_matrix.py, m4_longbench.py, m4_simulate.py,
+               m3_gpu_runs.sh, m4_gpu_runs.sh
+benchmarks/    M4 long-output GSM8K benchmark
+kivi_sink/     M1 calibration + M2 prototype + M3 matrix/NIAH + M4 decode policy
+tests/         unit tests for kivi_sink and the M4 runners (CPU only)
+docs/          research plan, roadmap, M0-M4 notes, code walkthrough
 example.py, long_context_example.py, mem_spd_test.py
 pred_long_bench.py, eval_long_bench.py, metrics.py
 ```
@@ -500,6 +602,7 @@ Accuracy and efficiency will be compared under identical model, tokenization, ge
 - [M1 calibration notes (Chinese)](docs/m1_sink_calibration.md) — attention stats, sink scores, calibration commands, output schema, GPU TODO list.
 - [M2 fake-quant protection notes (Chinese)](docs/m2_fake_quant_protection.md) — fake-quant contract, budget plan, online selection, oracle PPL runner, acceptance status.
 - [M3 main-matrix notes (Chinese)](docs/m3_main_matrix.md) — frozen matrix, multi-seed rules, static top-k ablation, LongBench/NIAH runners, GPU checklist.
+- [M4 decode-policy notes (Chinese)](docs/m4_decode_policy.md) — observation window, dynamic slots, one-way rules, threshold/rank policies, counters, CPU/GPU commands and limitations.
 - [Code walkthrough (Chinese)](docs/KIVI_项目结构与代码链路分析.md) — cache state machine, kernel layout, and extension points.
 - [LongBench results](docs/long_bench.md) — upstream KIVI results for LongChat and Mistral.
 

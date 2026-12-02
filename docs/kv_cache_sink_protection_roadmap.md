@@ -1066,10 +1066,121 @@ benchmarks/ruler.py
 
 ### 验收标准
 
-- [ ] decode 每步额外计算与内存可测量；
-- [ ] 状态迁移满足预算约束与单向转换规则；
-- [ ] Full dynamic method 与 Combined static + recent window 可直接对比；
-- [ ] 长输出任务显示出观察窗必要性，或得到可解释负结果。
+- [x] decode 每步额外计算与内存可测量（`kivi_sink/metrics.py`，CPU 单测已覆盖；GPU 数字待跑）；
+- [x] 状态迁移满足预算约束与单向转换规则（`dynamic_slots.validate()` + CPU 单测 + 仿真）；
+- [x] Full dynamic method 与 Combined static + recent window 可直接对比（`kivi_sink/m4.py` 同预算校验）；
+- [ ] 长输出任务显示出观察窗必要性，或得到可解释负结果（runner 已实现，GPU 待跑）。
+
+### M4 实现与验证（2026-12-02）
+
+实现边界：M4 **默认关闭**（`LayerOptions.decode_policy=None`），关闭时 prototype 的 decode 数值与 M3 逐位一致（`tests/test_m4_prototype.py::test_zero_capacity_matches_policy_off`）。9 元组 cache 契约未改，观察窗/动态槽状态挂在 attention module 上并由每次 prefill 重置。仍是 fake-quant 仿真，不声明显存/延迟收益。
+
+已落地模块：
+
+```text
+kivi_sink/
+  decode_policy.py     # threshold / score_rank、attention gather、key_norm proxy
+  dynamic_slots.py     # 观察窗 ring、动态槽、单向/预算/因果断言、read 覆盖
+  metrics.py           # keep/quantize/evict、score update、ms/step、M4-only bytes
+  m4.py                # 模式注册表、P=S+D 公平预算、LayerOptions 构造
+  prototype.py         # decode 分支 opt-in 接入
+scripts/
+  m4_simulate.py       # CPU 状态迁移仿真
+  m4_matrix.py         # PPL 矩阵（512 + 2048，8 windows）
+  m4_longbench.py      # LongBench 长输出任务
+  m4_gpu_runs.sh       # 单卡顺序、nohup 保持
+benchmarks/gsm8k.py    # GSM8K 长输出准确率
+tests/
+  test_decode_policy.py test_dynamic_slots.py test_metrics.py
+  test_m4.py test_m4_prototype.py test_m4_matrix.py
+  test_gsm8k.py test_m4_longbench.py
+```
+
+M4 矩阵（`kivi_sink.m4.M4_MODES`）：`kivi_default`、`combined_static`（`force_prefix + P_l` 静态，M3 主方法）、`dynamic_immediate`（`obs_window=0` 消融）、`dynamic_threshold`、`dynamic_score_rank`、`dynamic_key_norm`。后四个把 `D_l` 从 prefill 静态保护移到 decode 动态槽，`force_prefix + S_l + D_l` 与 `force_prefix + P_l` 严格相等。
+
+#### CPU 验证命令（无需 GPU / 模型权重）
+
+```bash
+# 静态检查 + 全部单测（新增 M4 单测约 60 项）
+python -m compileall kivi_sink scripts benchmarks tests
+python -m unittest discover -s tests -v
+
+# 状态迁移仿真：keep/quantize/evict 计数 + 越界/重复保护/单向/causal 断言
+python scripts/m4_simulate.py \
+    --steps 256 --slots 4 --obs_window 32 --policy score_rank \
+    --json_out results/sink/m4/sim_rank.json
+python scripts/m4_simulate.py \
+    --steps 256 --slots 2 --obs_window 8 --policy threshold \
+    --threshold 0.5 --score_mode key_norm \
+    --json_out results/sink/m4/sim_threshold.json
+
+# 只构建 plan / S-D 分配 / metadata，不加载模型
+python scripts/m4_matrix.py \
+    --plans_only --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --num_layers 32 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m4/plans_only
+
+# 长输出 runner 的 build_only 检查
+python benchmarks/gsm8k.py --build_only \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m4
+python scripts/m4_longbench.py --build_only \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --out_dir results/sink/m4
+```
+
+#### GPU 验证命令（单卡 24GB；`nohup` 保持 ssh 断开后继续）
+
+```bash
+mkdir -p logs
+nohup bash scripts/m4_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m4_all.log 2>&1 &
+tail -f logs/m4_all.log
+
+# 或分阶段：PPL
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank,dynamic_key_norm \
+    --out_dir results/sink/m4 --resume > logs/m4_ppl.log 2>&1 &
+
+# 分阶段：GSM8K（先 200 条小规模）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --limit 200 --max_new_tokens 256 --prefill_chunk 512 \
+    --out_dir results/sink/m4 --resume > logs/m4_gsm8k.log 2>&1 &
+
+# 分阶段：LongBench 长输出任务
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --modes combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --tasks samsum,multi_news,qmsum,lcc,repobench-p \
+    --max_samples 50 --max_length 4096 --prefill_chunk 512 \
+    --out_dir results/sink/m4 --resume > logs/m4_longbench.log 2>&1 &
+```
+
+产物：`results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}`、`pred/<run_name>/`（用 `python eval_long_bench.py --model <run_name>` 评分）。设计、状态机、指标与限制见 `docs/m4_decode_policy.md`。
+
+#### M4 GPU 待办
+
+- [ ] `combined_static` vs `dynamic_score_rank` / `dynamic_threshold` 的 PPL delta；
+- [ ] GSM8K 准确率与观察窗消融（`dynamic_immediate` vs `dynamic_score_rank`）；
+- [ ] LongBench 长输出任务（samsum / multi_news / qmsum / lcc / repobench-p）；
+- [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断）；
+- [ ] `ms_per_step` 与 M4-only bytes 的 GPU 实测（当前为模拟开销）。
 
 ---
 
