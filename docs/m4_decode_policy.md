@@ -223,3 +223,4 @@ python eval_long_bench.py --model <run_name>
 - 不兼容 beam search 的 `_reorder_cache`（与现有 prototype 相同限制）。
 - `threshold` 是绝对分数，跨长度/模型需要重扫；`score_rank` 不受分数尺度影响。
 - `key_norm` 只作 proxy 诊断，不进入对照组。
+- **MBPP/HumanEval 未接入**：pass@1 需要执行模型生成的代码，超出本阶段 fake-quant 仿真的安全边界。M4 的长输出验证使用 GSM8K 与 LongBench 长输出子集；代码任务留到有沙箱执行器时再接。
