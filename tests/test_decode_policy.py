@@ -125,6 +125,17 @@ class DecisionTest(unittest.TestCase):
         self.assertTrue(keep.item())
         self.assertEqual(evict.item(), -1)
 
+    def test_rank_uses_partially_free_slots(self):
+        # One slot occupied, one empty: any candidate takes the empty slot,
+        # even when it is below the occupied slot's score.
+        keep, evict = rank_decisions(
+            torch.tensor([0.1]),
+            torch.tensor([[0.9, 0.0]]),
+            torch.tensor([[True, False]]),
+        )
+        self.assertTrue(keep.item())
+        self.assertEqual(evict.item(), -1)
+
     def test_rank_replaces_minimum(self):
         keep, evict = rank_decisions(
             torch.tensor([0.5]),

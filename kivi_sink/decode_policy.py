@@ -334,7 +334,7 @@ def rank_decisions(
             scores, -1, dtype=torch.long
         )
 
-    free = ~slot_mask.any(dim=1)
+    free = ~slot_mask.all(dim=1)
     masked_min = torch.where(
         slot_mask,
         slot_scores,

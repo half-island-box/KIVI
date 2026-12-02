@@ -155,6 +155,29 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(tracker.metrics.quantized, 1)
         self.assertEqual(tracker.used_slots().tolist(), [0])
 
+    def test_capacity_fills_all_free_slots(self):
+        tracker = _make_tracker(obs_window=0, capacity=2)
+        for position in (4, 5):
+            key, value = _token(tracker, position)
+            tracker.append(key, value, torch.tensor([position]))
+            tracker.accumulate_attention(_probs(position + 1, {position: 1.0}))
+            tracker.finalize_step(observed_len=position + 1)
+        self.assertEqual(tracker.used_slots().tolist(), [2])
+        self.assertEqual(
+            sorted(tracker.dyn_pos[tracker.dyn_mask].tolist()), [4, 5]
+        )
+
+    def test_threshold_fills_all_free_slots(self):
+        tracker = _make_tracker(
+            obs_window=0, capacity=2, policy="threshold", threshold=0.5
+        )
+        for position in (4, 5):
+            key, value = _token(tracker, position)
+            tracker.append(key, value, torch.tensor([position]))
+            tracker.accumulate_attention(_probs(position + 1, {position: 1.0}))
+            tracker.finalize_step(observed_len=position + 1)
+        self.assertEqual(tracker.used_slots().tolist(), [2])
+
     def test_key_norm_score_mode(self):
         tracker = _make_tracker(
             obs_window=2, capacity=1, score_mode="key_norm"

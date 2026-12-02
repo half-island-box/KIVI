@@ -311,7 +311,7 @@ class DynamicSlotTracker:
             keep = torch.zeros(self.batch_size, dtype=torch.bool, device=self.device)
             evict = torch.full_like(positions, -1)
         elif self.config.policy == "threshold":
-            has_free = ~self.dyn_mask.any(dim=1)
+            has_free = ~self.dyn_mask.all(dim=1)
             keep = threshold_decisions(scores, has_free, self.config.threshold)
             evict = torch.full_like(positions, -1)
         else:
