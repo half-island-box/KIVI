@@ -426,6 +426,8 @@ class DynamicSlotTracker:
         """
         if quantized is None or self.capacity == 0:
             return quantized
+        if not self.dyn_mask.any():
+            return quantized
         if side not in ("k", "v"):
             raise ValueError(f"side must be 'k' or 'v', got {side!r}")
         values = self.dyn_k if side == "k" else self.dyn_v
