@@ -188,6 +188,13 @@ def main(argv=None) -> int:
     if not tasks:
         parser.error("--tasks selected nothing")
     modes = _parse_modes(args.modes)
+    if any(mode.prefill != "none" for mode in modes) and (
+        args.k_bits >= 16 or args.v_bits >= 16
+    ):
+        raise SystemExit(
+            "protected M4 modes need the KIVI path (k_bits/v_bits < 16); "
+            "run kivi_default alone for a full-precision reference"
+        )
 
     out_dir = Path(args.out_dir)
     num_layers = args.num_layers

@@ -406,6 +406,13 @@ def main(argv=None) -> int:
         parser.error("--eta must be in [0, 1]")
 
     modes = _parse_modes(args.modes)
+    if any(mode.prefill != "none" for mode in modes) and (
+        args.k_bits >= 16 or args.v_bits >= 16
+    ):
+        raise SystemExit(
+            "protected M4 modes need the KIVI path (k_bits/v_bits < 16); "
+            "run kivi_default alone for a full-precision reference"
+        )
     out_dir = Path(args.out_dir)
     runs_path = out_dir / "runs" / "runs.jsonl"
     json_out = Path(args.json_out) if args.json_out else out_dir / "matrix.json"

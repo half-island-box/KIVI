@@ -14,8 +14,8 @@ delayed quantization.  Both families share the same per-layer budget
     window.  ``S_l`` prefill tokens plus ``D_l`` dynamic slots still equal
     ``P_l``.
 
-The registry is pure Python (no torch) so the ``--plans_only``/CPU paths can
-use it without a model.
+The registry does not load a model or touch the KIVI cache, so the
+``--plans_only`` / CPU paths can build and inspect every mode without a GPU.
 """
 
 from __future__ import annotations

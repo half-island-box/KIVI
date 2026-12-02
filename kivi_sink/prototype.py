@@ -30,7 +30,6 @@ The cache tuple is prototype-local (not the 9/11-tuple KIVI cache)::
 
 from __future__ import annotations
 
-import math
 import time
 from dataclasses import dataclass
 from types import MethodType
