@@ -4,6 +4,9 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+
+import torch
 
 from kivi_sink.niah import (
     DEFAULT_QUESTION,
@@ -88,6 +91,52 @@ class ScoringTest(unittest.TestCase):
         case = build_case(_StubTokenizer(), 32, 0.0, add_bos=False)
         with self.assertRaises(ValueError):
             score_predictions([case], [])
+
+
+class _StubInner:
+    def __init__(self):
+        self.step = 0
+
+    def __call__(self, **kwargs):
+        self.step += 1
+        return SimpleNamespace(
+            last_hidden_state=torch.zeros(1, 1, 1),
+            past_key_values=self.step,
+        )
+
+
+class _StubHead:
+    def __init__(self, sequence, inner):
+        self.sequence = sequence
+        self.inner = inner
+
+    def __call__(self, hidden):
+        index = min(self.inner.step - 1, len(self.sequence) - 1)
+        logits = torch.full((1, 1, 5), -10.0)
+        logits[0, 0, self.sequence[index]] = 10.0
+        return logits
+
+
+class _StubModel:
+    def __init__(self, sequence):
+        self.model = _StubInner()
+        self.lm_head = _StubHead(sequence, self.model)
+
+
+class LowMemoryGenerationTest(unittest.TestCase):
+    def test_stops_at_eos(self):
+        model = _StubModel([3, 4, 0])
+        generated = niah_script._generate_low_memory(
+            model, torch.zeros(1, 8, dtype=torch.long), max_new_tokens=10, eos_token_id=4
+        )
+        self.assertEqual(generated, [3, 4])
+
+    def test_respects_max_new_tokens(self):
+        model = _StubModel([3, 1, 2])
+        generated = niah_script._generate_low_memory(
+            model, torch.zeros(1, 8, dtype=torch.long), max_new_tokens=1
+        )
+        self.assertEqual(generated, [3])
 
 
 class ScriptHelpersTest(unittest.TestCase):

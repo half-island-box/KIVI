@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+# Reduce allocator fragmentation on 24GB cards; must be set before CUDA init.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 from kivi_sink.m3 import get_method  # noqa: E402
 from kivi_sink.niah import (  # noqa: E402
@@ -119,6 +122,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--depths", default=",".join(str(v) for v in DEFAULT_DEPTHS))
     parser.add_argument("--case_seeds", default="0,1,2")
     parser.add_argument("--max_new_tokens", type=int, default=24)
+    parser.add_argument(
+        "--generation",
+        choices=("low_memory", "model"),
+        default="low_memory",
+        help=(
+            "low_memory: prefill via model.model + lm_head on the last token, "
+            "then greedy decode (avoids the [T, vocab] prefill logits); "
+            "model: HF model.generate"
+        ),
+    )
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--query_fraction", type=float, default=0.25)
     parser.add_argument("--seed", type=int, default=42)
@@ -147,6 +160,45 @@ def _make_cases(tokenizer, lengths, depths, seeds) -> List[NiahCase]:
 
 def _case_key(case: NiahCase) -> Tuple[int, float, int]:
     return (case.context_length, case.depth, case.seed)
+
+
+def _generate_low_memory(
+    model,
+    input_ids,
+    max_new_tokens: int,
+    eos_token_id: Optional[int] = None,
+) -> List[int]:
+    """Greedy generation without the ``[T, vocab]`` prefill logits.
+
+    HF ``generate`` runs the LM head over every prefill position, which is the
+    dominant memory spike at 8192 tokens (~2.1GB for Llama-3.1-8B).  NIAH only
+    needs the next token, so run the decoder stack (``model.model``) for the
+    prefill and apply ``lm_head`` to the **last hidden state only**; then keep
+    decoding one token at a time with the returned cache.
+    """
+    import torch
+
+    generated: List[int] = []
+    past = None
+    current = input_ids
+    for _ in range(max_new_tokens):
+        outputs = model.model(
+            input_ids=current,
+            past_key_values=past,
+            use_cache=True,
+            return_dict=True,
+        )
+        past = outputs.past_key_values
+        last_hidden = outputs.last_hidden_state[:, -1:, :]
+        logits = model.lm_head(last_hidden)
+        del outputs, last_hidden
+        next_id = int(torch.argmax(logits[:, -1, :], dim=-1).item())
+        del logits
+        generated.append(next_id)
+        if eos_token_id is not None and next_id == eos_token_id:
+            break
+        current = torch.tensor([[next_id]], dtype=torch.long, device=input_ids.device)
+    return generated
 
 
 def _load_done(path: Optional[str]) -> Dict[Tuple[int, float, int], str]:
@@ -320,25 +372,36 @@ def main(argv=None) -> int:
             predictions.append(done[key])
             continue
         input_ids = torch.tensor([case.token_ids], dtype=torch.long, device=device)
-        attention_mask = torch.ones_like(input_ids)
-        generate_kwargs = dict(
-            max_new_tokens=args.max_new_tokens,
-            num_beams=1,
-            do_sample=False,
-            temperature=1.0,
-        )
-        if tokenizer.eos_token_id is not None:
-            generate_kwargs["pad_token_id"] = tokenizer.eos_token_id
         with torch.no_grad():
-            output = model.generate(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                **generate_kwargs,
-            )
-        prediction = tokenizer.decode(
-            output[0, input_ids.shape[1] :], skip_special_tokens=True
-        )
+            if args.generation == "low_memory":
+                generated = _generate_low_memory(
+                    model,
+                    input_ids,
+                    args.max_new_tokens,
+                    tokenizer.eos_token_id,
+                )
+                prediction = tokenizer.decode(generated, skip_special_tokens=True)
+            else:
+                attention_mask = torch.ones_like(input_ids)
+                generate_kwargs = dict(
+                    max_new_tokens=args.max_new_tokens,
+                    num_beams=1,
+                    do_sample=False,
+                    temperature=1.0,
+                )
+                if tokenizer.eos_token_id is not None:
+                    generate_kwargs["pad_token_id"] = tokenizer.eos_token_id
+                output = model.generate(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    **generate_kwargs,
+                )
+                prediction = tokenizer.decode(
+                    output[0, input_ids.shape[1] :], skip_special_tokens=True
+                )
         predictions.append(prediction)
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
         if (index + 1) % 5 == 0 or index + 1 == len(cases):
             _log(f"generated {index + 1}/{len(cases)}")
 

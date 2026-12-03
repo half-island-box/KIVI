@@ -246,7 +246,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 `full_random` 需要 3 个 selection seed：分别用 `--method full_random --seed 0/1/2 --run_suffix m3-full_random-s0/1/2` 运行并各自评分。`static_attention` 需先完成 6.2 的冻结（或显式传 `--static_selection_json`）。
 
-### 6.4 NIAH 子集
+### 6.4 NIAH 子集（24GB 显存）
 
 ```bash
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
@@ -255,10 +255,22 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 4 --k_bits 2 --v_bits 2 --group_size 32 --residual_length 128 \
     --method method --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --lengths 1024,2048,4096,8192 --depths 0,0.25,0.5,0.75,1 \
-    --case_seeds 0,1,2 --prefill_chunk 512 --resume \
+    --case_seeds 0,1,2 --prefill_chunk 512 --generation low_memory --resume \
     --json_out results/sink/m3/niah/method.json \
     > logs/m3_niah_method.log 2>&1 &
 ```
+
+**显存说明**：`--generation low_memory` 是默认值，也是 24GB 单卡跑 8k 的关键。HF `model.generate` 会在 prefill 上计算 `[T, vocab]` logits（8192×128256×fp16 ≈ 2.1GB），叠加 16GB 权重和 fake-quant 的 FP 副本后很容易 OOM。低显存路径改为：
+
+1. 用 `model.model(...)` 跑 prefill，只取最后一个 token 的 hidden state；
+2. 只对该 token 应用 `lm_head`（logits ≈ 0.26MB）；
+3. 用返回的 cache 逐步贪心 decode，每步同样只算一个 token 的 logits。
+
+脚本还默认设置 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`，并在每个 case 后 `empty_cache()`。若仍然 OOM：
+
+- 把 `--lengths` 降到 `1024,2048,4096`（roadmap 允许 ≤8k，4096 档已覆盖主要长度梯度）；
+- 8k 档只对 `fp16` / `kivi_default` 参考行跑，受保护行报 ≤4k；
+- 确认没有其他进程占卡：`nvidia-smi -i 7`。
 
 FP16 与 KIVI default 的 NIAH 参考行用 `--method fp16` / `--method kivi_default` 各跑一次；`full_random` 用 `--seed 0/1/2` 输出到不同 JSON。
 
@@ -398,6 +410,7 @@ prefix_hits = {
 3. **LongBench 仍是 4096 截断**，不能与 120k 的 LongBench 结果混表。
 4. **静态选择只冻结一次校准 prefill**：位置对长 prompt 的覆盖率有限；回填规则是位置顺序，不是分数。这是机制消融，不是新方法。
 5. **NIAH 是单 needle 子集**，不是完整 RULER；只回答“检索信号是否被保护改善”，不覆盖 multi-needle / variable tracking。`context_length` 指 haystack+needle，末尾的问题与 BOS 另计，因此 8192 档的总 prompt 略高于 8k（约 8.2k）。
-6. **短于预算的 prompt 会截断保护集合**：LongBench 个别提示可能短于 320 token，prototype 会把预算截到当前 prefill 长度（`fixed_window` 同时截断窗口），不会报错，但该样本实际保护槽位少于计划。表注应说明这一点。
-7. **PPL 基线走 prototype 零预算路径**，与真实 fused GEMV 存在 fp16 累加顺序差异；M3 的所有行共享这一路径，行间可比，绝对值与 `ppl_eval.py` 的 7.4027 只差实现噪声。
-8. MultiAlloc 未复现；不同预算口径的数字不混表。
+6. **NIAH 8k 在 24GB 上依赖低显存生成**：`--generation low_memory` 只对最后一个 prefill token 算 logits；若仍 OOM，按 6.4 的降级路径先跑 ≤4096，再单独对参考行补 8192。
+7. **短于预算的 prompt 会截断保护集合**：LongBench 个别提示可能短于 320 token，prototype 会把预算截到当前 prefill 长度（`fixed_window` 同时截断窗口），不会报错，但该样本实际保护槽位少于计划。表注应说明这一点。
+8. **PPL 基线走 prototype 零预算路径**，与真实 fused GEMV 存在 fp16 累加顺序差异；M3 的所有行共享这一路径，行间可比，绝对值与 `ppl_eval.py` 的 7.4027 只差实现噪声。
+9. MultiAlloc 未复现；不同预算口径的数字不混表。

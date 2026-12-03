@@ -456,8 +456,10 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 4 --k_bits 2 --v_bits 2 --method method \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --lengths 1024,2048,4096,8192 --depths 0,0.25,0.5,0.75,1 \
-    --case_seeds 0,1,2 --prefill_chunk 512 --resume \
+    --case_seeds 0,1,2 --prefill_chunk 512 --generation low_memory --resume \
     --json_out results/sink/m3/niah/method.json > logs/m3_niah_method.log 2>&1 &
+# 8k NIAH on 24GB: --generation low_memory avoids the [T, vocab] prefill logits.
+# If it still OOMs, use --lengths 1024,2048,4096 for the protected rows.
 
 # Join the three stages into the M3 table
 python scripts/m3_summary.py \
