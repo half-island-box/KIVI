@@ -56,8 +56,8 @@ class PlanTest(unittest.TestCase):
         a_l = [0.1] * 32
         plan = lb._plan_for_method("method", _args(), 32, a_l)
         self.assertEqual(len(plan.P), 32)
-        self.assertEqual(sum(plan.P), 256)
-        self.assertEqual(plan.force_prefix, 2)
+        self.assertEqual(sum(plan.P), 320)
+        self.assertEqual(plan.force_prefix, 0)
 
     def test_fixed_window_plan_uses_uniform(self):
         plan = lb._plan_for_method("fixed_window", _args(method="fixed_window"), 32, None)

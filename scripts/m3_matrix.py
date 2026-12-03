@@ -484,6 +484,23 @@ def _freeze_static_selection(
     finally:
         disable_fake_quant(model)
     # Deduplicate while preserving the first selection order, then sort.
+    # With the main method now at fp=0, positions 0/1 are eligible; recording
+    # how many layers select them is the evidence for the "selection rediscovers
+    # the prefix" observation.
+    prefix_hits = {
+        "position_0_layers": sum(
+            1 for positions in frozen if 0 in set(positions)
+        ),
+        "position_1_layers": sum(
+            1 for positions in frozen if 1 in set(positions)
+        ),
+        "num_layers": num_layers,
+    }
+    _log(
+        "static freeze prefix hits: "
+        f"position 0 in {prefix_hits['position_0_layers']}/{num_layers} layers, "
+        f"position 1 in {prefix_hits['position_1_layers']}/{num_layers} layers"
+    )
     payload = {
         "schema_version": 1,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -495,6 +512,7 @@ def _freeze_static_selection(
         "plan_fingerprint": _plan_fingerprint(plan),
         "query_fraction": args.query_fraction,
         "samples": used,
+        "prefix_hits": prefix_hits,
         "layers": [
             {"positions": sorted(set(frozen[layer]))} for layer in range(num_layers)
         ],
@@ -579,6 +597,23 @@ def _plan_fingerprint(plan) -> Optional[str]:
 
 def _record_matches(record: Dict[str, object], args) -> bool:
     """Only aggregate runs measured under this invocation's contract."""
+    method = record.get("method")
+    try:
+        spec = get_method(method)
+    except KeyError:
+        return False
+    # The matrix definition is part of the contract: after a framing change
+    # (e.g. moving the main method to fp=0 / 320) old rows must not be reused.
+    if record.get("allocation") != spec.allocation:
+        return False
+    if record.get("selection") != spec.selection:
+        return False
+    if record.get("force_prefix") != spec.force_prefix:
+        return False
+    if record.get("total_budget") != spec.total_budget:
+        return False
+    if record.get("selection_offset", spec.selection_offset) != spec.selection_offset:
+        return False
     for field in _MATCH_FIELDS:
         if record.get(field) != getattr(args, field, None):
             return False
@@ -638,7 +673,7 @@ def main(argv=None) -> int:
             a_l_full = m2._load_vector(args.a_l_json, "a_l", 0, "full")
         except SystemExit:
             a_l_full = a_l_resid
-            _log("warning: artifact has no full A_l; budget-only reuses residual A_l")
+            _log("warning: artifact has no full A_l; fp=0 rows reuse residual A_l")
     a_l = a_l_resid if a_l_resid is not None else a_l_full
     e_l = m2._load_vector(args.e_l_json, "e_l", 2, args.score_mode) if args.e_l_json else None
 
@@ -699,7 +734,7 @@ def main(argv=None) -> int:
             e_l = calibration_meta.get("e_l")
         _log(
             f"calibrated A_l on {calibration_meta['samples']} samples "
-            "(budget-only rows reuse the residual A_l)"
+            "(fp=0 rows reuse the residual A_l if no full A_l was provided)"
         )
         if args.calibration_out:
             _write_json(
@@ -818,6 +853,7 @@ def main(argv=None) -> int:
                         "selection": spec.selection,
                         "force_prefix": spec.force_prefix,
                         "total_budget": spec.total_budget,
+                        "selection_offset": spec.selection_offset,
                         "k_bits": args.k_bits,
                         "v_bits": args.v_bits,
                         "group_size": args.group_size,

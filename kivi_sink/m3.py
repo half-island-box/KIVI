@@ -76,7 +76,8 @@ class MethodSpec:
 # remaining rows are the upper bound and mechanism decomposition required by
 # the M3 acceptance criteria.  ``random`` / ``reverse`` / ``quant_error`` /
 # ``combined`` layer allocations are deliberately absent: roadmap M3 refers to
-# their M2 PPL diagnostic (budget-only spread 0.0018) instead of re-running.
+# their M2 PPL diagnostic (allocation-strategy spread 0.0018) instead of
+# re-running.
 M3_MATRIX: Tuple[MethodSpec, ...] = (
     MethodSpec(
         key="kivi_default",
@@ -90,12 +91,15 @@ M3_MATRIX: Tuple[MethodSpec, ...] = (
     ),
     MethodSpec(
         key="method",
-        label="SinkBudget: A_l allocation + attention selection",
+        label="SinkBudget: A_l allocation + attention selection (no fixed prefix)",
         allocation="attention",
         selection="attention",
-        force_prefix=2,
-        total_budget=256,
-        note="Main method (320 slots including the forced prefix).",
+        force_prefix=0,
+        total_budget=320,
+        note=(
+            "Main method: 320 slots distributed by A_l, positions chosen online "
+            "by attention; no forced prefix."
+        ),
     ),
     MethodSpec(
         key="fixed_window",
@@ -119,14 +123,17 @@ M3_MATRIX: Tuple[MethodSpec, ...] = (
         note="Upper bound of the protection family; decode tokens stay quantized.",
     ),
     MethodSpec(
-        key="budget_only_attention",
-        label="budget-only attention (fp=0, 320 slots)",
+        key="prefix_attention",
+        label="forced prefix + attention selection (fp=2, 256 slots)",
         allocation="attention",
         selection="attention",
-        force_prefix=0,
-        total_budget=320,
+        force_prefix=2,
+        total_budget=256,
         main=False,
-        note="Isolates token selection against fixed_window.",
+        note=(
+            "Old main setting, kept for the prefix observation: same 320 slots "
+            "as method but 64 of them are forced to positions 0/1."
+        ),
     ),
     MethodSpec(
         key="prefix_only",
@@ -136,26 +143,26 @@ M3_MATRIX: Tuple[MethodSpec, ...] = (
         force_prefix=2,
         total_budget=0,
         main=False,
-        note="Fixed-prefix contribution.",
+        note="Forced-prefix contribution alone.",
     ),
     MethodSpec(
         key="full_random",
-        label="full random (fp=2, 256 slots, 3 seeds)",
+        label="full random (fp=0, 320 slots, 3 seeds)",
         allocation="attention",
         selection="random",
-        force_prefix=2,
-        total_budget=256,
+        force_prefix=0,
+        total_budget=320,
         seeds=(0, 1, 2),
         main=False,
         note="Chance baseline; mean and spread over three seeds.",
     ),
     MethodSpec(
         key="uniform_attention",
-        label="uniform allocation + attention selection (fp=2, 256)",
+        label="uniform allocation + attention selection (fp=0, 320)",
         allocation="uniform",
         selection="attention",
-        force_prefix=2,
-        total_budget=256,
+        force_prefix=0,
+        total_budget=320,
         main=False,
         note="Layer-heterogeneity ablation.",
     ),
@@ -164,8 +171,8 @@ M3_MATRIX: Tuple[MethodSpec, ...] = (
         label="static top-k selection (frozen calibration positions)",
         allocation="attention",
         selection="static",
-        force_prefix=2,
-        total_budget=256,
+        force_prefix=0,
+        total_budget=320,
         main=False,
         note="Same budget as method; only the selection time changes.",
     ),

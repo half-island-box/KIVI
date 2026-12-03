@@ -24,9 +24,10 @@ class LoadLongBenchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tasks = list(summary.DEFAULT_TASKS)
+            plan = {"force_prefix": 0, "P": [10] * 32}
             for seed, base in ((0, 40.0), (1, 44.0)):
                 run = root / f"m_run_s{seed}"
-                _write(run / "run_meta.json", {"method": "method"})
+                _write(run / "run_meta.json", {"method": "method", "plan": plan})
                 _write(run / "result.json", {task: base + 10 for task in tasks})
             rows = summary.load_longbench(str(root), tasks)
             self.assertEqual(rows["method"]["longbench_runs"], 2)
@@ -36,21 +37,68 @@ class LoadLongBenchTest(unittest.TestCase):
         self.assertEqual(summary.load_longbench("/does/not/exist", ["trec"]), {})
 
 
+class LoadPplRemapTest(unittest.TestCase):
+    def test_old_specs_are_remapped_or_dropped(self):
+        def row(method, allocation, selection, fp, budget, offset=2):
+            return {
+                "method": method,
+                "allocation": allocation,
+                "selection": selection,
+                "force_prefix": fp,
+                "total_budget": budget,
+                "selection_offset": offset,
+                "ppl_mean": 7.0,
+            }
+
+        payload = {
+            "rows": [
+                row("method", "attention", "attention", 2, 256),
+                row("budget_only_attention", "attention", "attention", 0, 320),
+                row("full_random", "attention", "random", 2, 256),
+                row("fixed_window", "uniform", "fixed_window", 0, 320),
+            ],
+            "metadata": {
+                "method": {"fp_bytes_per_token": 2560},
+                "budget_only_attention": {"fp_bytes_per_token": 2560},
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "matrix.json"
+            _write(path, payload)
+            rows = summary.load_ppl(str(path))
+            self.assertEqual(set(rows), {"prefix_attention", "method", "fixed_window"})
+            self.assertEqual(rows["method"]["ppl_mean"], 7.0)
+            self.assertEqual(
+                rows["method"]["metadata"]["fp_bytes_per_token"], 2560
+            )
+            self.assertNotIn("full_random", rows)
+
+    def test_longbench_old_plan_is_skipped(self):
+        current = {"method": "method", "plan": {"force_prefix": 0, "P": [10] * 32}}
+        old = {"method": "method", "plan": {"force_prefix": 2, "P": [8] * 32}}
+        self.assertTrue(summary._meta_matches_spec(current))
+        self.assertFalse(summary._meta_matches_spec(old))
+
+
 class LoadNiahTest(unittest.TestCase):
     def test_averages_seed_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            plan = {"force_prefix": 0, "P": [10] * 32}
             _write(root / "method.json", {
                 "method": "method",
+                "plan": plan,
                 "overall_accuracy": 0.8,
                 "metadata": {"fp_bytes_per_token": 2560},
             })
             _write(root / "full_random-s0.json", {
                 "method": "full_random",
+                "plan": plan,
                 "overall_accuracy": 0.2,
             })
             _write(root / "full_random-s1.json", {
                 "method": "full_random",
+                "plan": plan,
                 "overall_accuracy": 0.4,
             })
             _write(root / "cases.json", {"cases": []})
@@ -93,12 +141,12 @@ class BuildRowsTest(unittest.TestCase):
             {"method": "kivi_default", "ppl_mean": 7.4},
             {"method": "method", "ppl_mean": 7.0},
             {"method": "fixed_window", "ppl_mean": 7.35},
-            {"method": "budget_only_attention", "ppl_mean": 7.06},
+            {"method": "prefix_attention", "ppl_mean": 7.06},
         ]
         deltas = summary.key_deltas(rows)
         self.assertAlmostEqual(deltas["method_vs_kivi"], 0.4)
         self.assertAlmostEqual(deltas["method_vs_fixed_window"], 0.35)
-        self.assertAlmostEqual(deltas["budget_only_vs_fixed_window"], 0.29)
+        self.assertAlmostEqual(deltas["method_vs_prefix_attention"], 0.06)
         text = summary.render_key_deltas(deltas)
         self.assertIn("+0.4000", text)
 

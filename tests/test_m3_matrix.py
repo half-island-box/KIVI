@@ -64,11 +64,11 @@ class ParseMethodsTest(unittest.TestCase):
 class OptionsTest(unittest.TestCase):
     def test_method_options(self):
         spec = m3.get_method("method")
-        plan = SimpleNamespace(P=[8] * 32)
+        plan = SimpleNamespace(P=[10] * 32)
         options = m3._options_for_spec(spec, plan, _args(), 32, seed=5)
         self.assertEqual(len(options), 32)
         self.assertEqual(options[0].budget, 10)
-        self.assertEqual(options[0].force_prefix, 2)
+        self.assertEqual(options[0].force_prefix, 0)
         self.assertEqual(options[0].mode, "attention")
         self.assertEqual(options[1].seed, 6)
 
@@ -197,6 +197,11 @@ class RunRecordsTest(unittest.TestCase):
         args = _args()
         base = {
             "method": "method",
+            "allocation": "attention",
+            "selection": "attention",
+            "force_prefix": 0,
+            "total_budget": 320,
+            "selection_offset": 2,
             "seed": 0,
             "k_bits": 2,
             "v_bits": 2,
@@ -220,7 +225,17 @@ class RunRecordsTest(unittest.TestCase):
                 dict(base),
                 dict(base, ppl=7.1),  # latest wins
                 dict(base, k_bits=4, ppl=9.0),  # other contract
-                dict(base, method="fixed_window", seed=0, ppl=7.3),
+                dict(
+                    base,
+                    method="fixed_window",
+                    allocation="uniform",
+                    selection="fixed_window",
+                    force_prefix=0,
+                    total_budget=320,
+                    selection_offset=2,
+                    seed=0,
+                    ppl=7.3,
+                ),
             ]
             path.write_text(
                 "\n".join(json.dumps(line) for line in lines) + "\n"
@@ -243,6 +258,12 @@ class RunRecordsTest(unittest.TestCase):
             a_l_full_fingerprint="def",
         )
         record = {
+            "method": "method",
+            "allocation": "attention",
+            "selection": "attention",
+            "force_prefix": 0,
+            "total_budget": 320,
+            "selection_offset": 2,
             "k_bits": 2,
             "v_bits": 2,
             "group_size": 32,
@@ -259,6 +280,13 @@ class RunRecordsTest(unittest.TestCase):
             "a_l_full_fingerprint": "def",
         }
         self.assertTrue(m3._record_matches(record, args))
+        # The old main-method framing (fp=2, 256 dynamic slots) is a different
+        # contract and must not be reused after the definition change.
+        self.assertFalse(
+            m3._record_matches(
+                dict(record, force_prefix=2, total_budget=256), args
+            )
+        )
         self.assertFalse(m3._record_matches(record, _args(
             score_mode="full",
             prefill_chunk=0,
@@ -288,6 +316,11 @@ class RunRecordsTest(unittest.TestCase):
         args = _args()
         record = {
             "method": "method",
+            "allocation": "attention",
+            "selection": "attention",
+            "force_prefix": 0,
+            "total_budget": 320,
+            "selection_offset": 2,
             "seed": 0,
             "k_bits": 2,
             "v_bits": 2,
@@ -326,7 +359,7 @@ class ReferenceTest(unittest.TestCase):
 class MetadataTest(unittest.TestCase):
     def test_metadata_per_spec(self):
         args = _args()
-        plan = SimpleNamespace(P=[8] * 32)
+        plan = SimpleNamespace(P=[10] * 32)
         metadata = m3._metadata_for_spec(m3.get_method("method"), plan, args, 32)
         self.assertEqual(metadata["protected_slots_total"], 32 * 10)
         self.assertEqual(metadata["selection_index_bytes"], 32 * 10 * 4)

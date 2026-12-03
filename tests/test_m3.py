@@ -30,8 +30,8 @@ class MatrixTest(unittest.TestCase):
         spec = get_method("method")
         self.assertEqual(spec.allocation, "attention")
         self.assertEqual(spec.selection, "attention")
-        self.assertEqual(spec.force_prefix, 2)
-        self.assertEqual(spec.total_budget, 256)
+        self.assertEqual(spec.force_prefix, 0)
+        self.assertEqual(spec.total_budget, 320)
         with self.assertRaises(KeyError):
             get_method("nope")
 
@@ -52,9 +52,25 @@ class MatrixTest(unittest.TestCase):
     def test_method_and_control_share_slot_budget(self):
         method = get_method("method")
         control = get_method("fixed_window")
-        # 32 layers * fp + total_budget
-        self.assertEqual(32 * method.force_prefix + method.total_budget, 32 * 2 + 256)
+        # Both main rows are 320 slots with no forced prefix.
+        self.assertEqual(32 * method.force_prefix + method.total_budget, 320)
         self.assertEqual(32 * control.force_prefix + control.total_budget, 320)
+
+    def test_forced_prefix_is_an_observation_row(self):
+        spec = get_method("prefix_attention")
+        self.assertEqual(spec.force_prefix, 2)
+        self.assertEqual(spec.total_budget, 256)
+        self.assertFalse(spec.main)
+        # Same total slot count as the main method.
+        self.assertEqual(
+            32 * spec.force_prefix + spec.total_budget,
+            32 * get_method("method").force_prefix
+            + get_method("method").total_budget,
+        )
+
+    def test_budget_only_row_removed(self):
+        with self.assertRaises(KeyError):
+            get_method("budget_only_attention")
 
     def test_index_storage_by_mode(self):
         self.assertTrue(get_method("method").stores_indices())

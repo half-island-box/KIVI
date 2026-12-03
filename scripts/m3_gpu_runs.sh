@@ -55,12 +55,9 @@ mkdir -p "$out/plans" "$out/runs" "$out/summaries" "$out/niah" logs
 
 run_ppl() {
     echo "[m3] PPL main matrix"
-    local static_args
-    if [[ -f "$static_json" ]]; then
-        static_args=(--static_selection_json "$static_json")
-    else
-        static_args=(--freeze_static_out "$static_json")
-    fi
+    # Always re-freeze: the main method moved to fp=0/320, so an artifact
+    # frozen under the old fp=2 framing must not be reused.
+    local static_args=(--freeze_static_out "$static_json")
     python scripts/m3_matrix.py \
         --model_name_or_path "$model" \
         --device "$gpu" --k_bits "$k_bits" --v_bits "$v_bits" \
@@ -101,7 +98,7 @@ run_longbench_row() {
 
 run_longbench() {
     echo "[m3] LongBench protected rows"
-    for method in method fixed_window budget_only_attention prefix_only uniform_attention static_attention; do
+    for method in method fixed_window prefix_attention prefix_only uniform_attention static_attention; do
         run_longbench_row "$method"
     done
     # Chance baseline: three selection seeds, as required by the roadmap.
@@ -148,7 +145,7 @@ run_niah_row() {
 
 run_niah() {
     echo "[m3] NIAH subset"
-    for method in fp16 kivi_default method fixed_window budget_only_attention prefix_only uniform_attention static_attention; do
+    for method in fp16 kivi_default method fixed_window prefix_attention prefix_only uniform_attention static_attention; do
         run_niah_row "$method"
     done
     for seed in 0 1 2; do

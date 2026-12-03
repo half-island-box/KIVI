@@ -12,7 +12,11 @@ by M3 method key and renders the table M3 acceptance asks for:
 - theoretical FP bytes per token and selection-index bytes.
 
 Missing stages are rendered as ``-``, so the script is safe to run after any
-subset of the GPU work.  It never fabricates numbers.
+subset of the GPU work.  It never fabricates numbers.  Rows written before the
+2026-12-03 main-method change (fp=2/256 -> fp=0/320) are remapped by their
+spec: the old ``method`` row feeds ``prefix_attention``, the old
+``budget_only_attention`` row feeds ``method``, and old rows whose spec no
+longer exists are ignored instead of being mislabelled.
 
 Example::
 
@@ -76,16 +80,68 @@ def _read_json(path: Path):
         return None
 
 
+def _spec_key_for_row(row: Dict[str, object]) -> Optional[str]:
+    """Map a stored row back to the current matrix definition.
+
+    The matrix definition changed on 2026-12-03 (main method moved from
+    fp=2/256 to fp=0/320).  Remapping by spec means an old
+    ``budget_only_attention`` row now feeds ``method`` and an old ``method``
+    row feeds ``prefix_attention``; rows whose spec no longer exists (old
+    uniform/random/static at fp=2) are simply not used.
+    """
+    for spec in M3_MATRIX:
+        if (
+            row.get("allocation") == spec.allocation
+            and row.get("selection") == spec.selection
+            and row.get("force_prefix") == spec.force_prefix
+            and row.get("total_budget") == spec.total_budget
+            and row.get("selection_offset", spec.selection_offset)
+            == spec.selection_offset
+        ):
+            return spec.key
+    return None
+
+
 def load_ppl(path: str) -> Dict[str, Dict[str, object]]:
     payload = _read_json(Path(path))
     if not payload:
         return {}
+    metadata = payload.get("metadata") or {}
     rows = {}
     for row in payload.get("rows", []):
         method = row.get("method")
-        if method:
-            rows[method] = row
+        if not method:
+            continue
+        mapped = _spec_key_for_row(row)
+        if mapped is None:
+            # Stored under an old spec that no longer exists (e.g. the old
+            # fp=2/256 random/uniform/static rows).  Do not silently present
+            # them as the new fp=0/320 rows.
+            continue
+        row = dict(row)
+        row.setdefault("metadata", metadata.get(method))
+        rows[mapped] = row
     return rows
+
+
+def _meta_matches_spec(meta: Dict[str, object]) -> bool:
+    """Keep only artifacts whose plan matches the current matrix definition."""
+    method = meta.get("method")
+    if not method:
+        return False
+    try:
+        spec = get_method(method)
+    except KeyError:
+        return method == "fp16"
+    plan = meta.get("plan")
+    if not isinstance(plan, dict):
+        # kivi_default has no plan; it matches the reference spec.
+        return spec.special == "kivi_default"
+    if plan.get("force_prefix") != spec.force_prefix:
+        return False
+    if sum(int(value) for value in plan.get("P", [])) != spec.total_budget:
+        return False
+    return True
 
 
 def load_longbench(root: str, tasks: Sequence[str]) -> Dict[str, Dict[str, object]]:
@@ -100,6 +156,8 @@ def load_longbench(root: str, tasks: Sequence[str]) -> Dict[str, Dict[str, objec
         meta = _read_json(run_dir / "run_meta.json")
         result = _read_json(run_dir / "result.json")
         if not meta or not result:
+            continue
+        if not _meta_matches_spec(meta):
             continue
         method = meta.get("method")
         if not method:
@@ -130,6 +188,8 @@ def load_niah(directory: str) -> Dict[str, Dict[str, object]]:
             continue
         payload = _read_json(path)
         if not payload or "method" not in payload:
+            continue
+        if not _meta_matches_spec(payload):
             continue
         method = payload["method"]
         accuracy = payload.get("overall_accuracy")
@@ -245,9 +305,10 @@ def _format(value, digits: Optional[int]) -> str:
 def key_deltas(rows: Sequence[Dict[str, object]]) -> Dict[str, Optional[float]]:
     """The three M3 acceptance deltas, as PPL improvements (positive = better).
 
-    ``method_vs_kivi`` and ``method_vs_fixed`` answer the main comparison;
-    ``budget_only_vs_fixed`` isolates token selection at the same 320 slots
-    with no forced prefix.
+    ``method_vs_kivi`` and ``method_vs_fixed_window`` answer the main
+    comparison at the same 320 slots and no fixed prefix;
+    ``method_vs_prefix_attention`` measures whether the forced prefix adds
+    anything when selection already rediscovers positions 0/1.
     """
     ppl = {row["method"]: row.get("ppl_mean") for row in rows}
 
@@ -261,9 +322,7 @@ def key_deltas(rows: Sequence[Dict[str, object]]) -> Dict[str, Optional[float]]:
     return {
         "method_vs_kivi": improvement("method", "kivi_default"),
         "method_vs_fixed_window": improvement("method", "fixed_window"),
-        "budget_only_vs_fixed_window": improvement(
-            "budget_only_attention", "fixed_window"
-        ),
+        "method_vs_prefix_attention": improvement("method", "prefix_attention"),
     }
 
 
@@ -271,12 +330,18 @@ def render_key_deltas(deltas: Dict[str, Optional[float]]) -> str:
     labels = (
         ("method_vs_kivi", "method vs KIVI default"),
         ("method_vs_fixed_window", "method vs fixed_window"),
-        ("budget_only_vs_fixed_window", "budget-only attention vs fixed_window"),
+        ("method_vs_prefix_attention", "method vs forced-prefix attention"),
     )
     lines = ["### Key PPL deltas (positive = lower PPL)", ""]
     for key, label in labels:
         value = deltas.get(key)
-        lines.append(f"- {label}: {'-' if value is None else f'{value:+.4f}'}")
+        if value is None:
+            text = "-"
+        elif abs(value) < 0.00005:
+            text = "~0.0000"
+        else:
+            text = f"{value:+.4f}"
+        lines.append(f"- {label}: {text}")
     return "\n".join(lines)
 
 
