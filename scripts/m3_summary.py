@@ -124,24 +124,37 @@ def load_ppl(path: str) -> Dict[str, Dict[str, object]]:
     return rows
 
 
-def _meta_matches_spec(meta: Dict[str, object]) -> bool:
-    """Keep only artifacts whose plan matches the current matrix definition."""
+def _meta_spec_key(meta: Dict[str, object]) -> Optional[str]:
+    """Map an artifact's run_meta to the current matrix key, or ``None``.
+
+    Same idea as :func:`_spec_key_for_row`: the old forced-prefix ``method``
+    run (fp=2/256) is the current ``prefix_attention`` row, while old
+    random/uniform/static runs at fp=2/256 have no current equivalent.
+    """
     method = meta.get("method")
     if not method:
-        return False
+        return None
+    if method == "fp16":
+        return "fp16"
     try:
-        spec = get_method(method)
+        current = get_method(method)
     except KeyError:
-        return method == "fp16"
+        return None
     plan = meta.get("plan")
     if not isinstance(plan, dict):
-        # kivi_default has no plan; it matches the reference spec.
-        return spec.special == "kivi_default"
-    if plan.get("force_prefix") != spec.force_prefix:
-        return False
-    if sum(int(value) for value in plan.get("P", [])) != spec.total_budget:
-        return False
-    return True
+        if current.special == "kivi_default":
+            return "kivi_default"
+        if current.allocation is None and current.total_budget == 0:
+            return current.key  # prefix_only has no plan
+        return None
+    row = {
+        "allocation": current.allocation,
+        "selection": current.selection,
+        "force_prefix": plan.get("force_prefix"),
+        "total_budget": sum(int(value) for value in plan.get("P", [])),
+        "selection_offset": current.selection_offset,
+    }
+    return _spec_key_for_row(row)
 
 
 def load_longbench(root: str, tasks: Sequence[str]) -> Dict[str, Dict[str, object]]:
@@ -157,9 +170,7 @@ def load_longbench(root: str, tasks: Sequence[str]) -> Dict[str, Dict[str, objec
         result = _read_json(run_dir / "result.json")
         if not meta or not result:
             continue
-        if not _meta_matches_spec(meta):
-            continue
-        method = meta.get("method")
+        method = _meta_spec_key(meta)
         if not method:
             continue
         scores = [float(result[task]) for task in tasks if task in result]
@@ -189,9 +200,9 @@ def load_niah(directory: str) -> Dict[str, Dict[str, object]]:
         payload = _read_json(path)
         if not payload or "method" not in payload:
             continue
-        if not _meta_matches_spec(payload):
+        method = _meta_spec_key(payload)
+        if not method:
             continue
-        method = payload["method"]
         accuracy = payload.get("overall_accuracy")
         if accuracy is None:
             continue
@@ -268,6 +279,13 @@ def build_rows(
             else None
         )
         lb_value = row["longbench_mean"]
+        # The two reference rows come from baseline_v1, not from a pred/
+        # directory (M0 run_meta has no M3 method field).
+        if lb_value is None and method == "fp16":
+            lb_value = fp16_longbench
+        if lb_value is None and method == "kivi_default":
+            lb_value = kivi_longbench
+        row["longbench_mean"] = lb_value
         row["delta_lb_vs_fp16"] = (
             float(lb_value) - fp16_longbench if lb_value is not None else None
         )

@@ -73,11 +73,14 @@ class LoadPplRemapTest(unittest.TestCase):
             )
             self.assertNotIn("full_random", rows)
 
-    def test_longbench_old_plan_is_skipped(self):
+    def test_longbench_old_plan_is_remapped(self):
         current = {"method": "method", "plan": {"force_prefix": 0, "P": [10] * 32}}
         old = {"method": "method", "plan": {"force_prefix": 2, "P": [8] * 32}}
-        self.assertTrue(summary._meta_matches_spec(current))
-        self.assertFalse(summary._meta_matches_spec(old))
+        self.assertEqual(summary._meta_spec_key(current), "method")
+        self.assertEqual(summary._meta_spec_key(old), "prefix_attention")
+        # Old random/uniform/static at fp=2 has no current equivalent.
+        old_random = {"method": "full_random", "plan": {"force_prefix": 2, "P": [8] * 32}}
+        self.assertIsNone(summary._meta_spec_key(old_random))
 
 
 class LoadNiahTest(unittest.TestCase):
@@ -133,7 +136,8 @@ class BuildRowsTest(unittest.TestCase):
         self.assertAlmostEqual(method["delta_lb_vs_fp16"], -1.32)
         self.assertAlmostEqual(method["delta_lb_vs_kivi"], -0.73)
         self.assertAlmostEqual(by_method["fp16"]["ppl_mean"], 6.9165)
-        self.assertIsNone(by_method["fp16"]["longbench_mean"])
+        self.assertAlmostEqual(by_method["fp16"]["longbench_mean"], 51.32)
+        self.assertAlmostEqual(by_method["kivi_default"]["longbench_mean"], 50.73)
         self.assertEqual(method["fp_bytes_per_token"], 2560.0)
 
     def test_key_deltas(self):
