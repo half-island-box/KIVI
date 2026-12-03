@@ -247,14 +247,14 @@ $$
 \{s_{l,i}^{\mathrm{test}}\}
 $$
 
-参照 StreamingLLM 对初始 sink token 的观察 [3]，通常强制位置 0 进入保护集合；同时参照 KVSink 的结论，不把保护集合限制为初始前缀 [4]：
+参照 StreamingLLM 对初始 sink token 的观察 [3] 与 KVSink 不把保护集合限制为初始前缀的结论 [4]，**主方法不强制任何位置进入保护集合**，由当前序列的 attention 分数自行决定：
 
 ```text
-position 0 always protected
-remaining S_l - 1 tokens selected by current-sequence attention score
+force_prefix = 0
+S_l tokens selected by current-sequence attention score
 ```
 
-被选中 token 的 K/V 进入 FP protected pool；未选中 token 按 KIVI 量化。
+若位置 0、1 的分数足够高，它们会被自然选中；M3 把它作为发现结论报告（`prefix_hits`），并保留 `prefix_attention` / `prefix_only` 两行做对照，而不是把固定前缀写进主方法。被选中 token 的 K/V 进入 FP protected pool；未选中 token 按 KIVI 量化。
 
 ### 4.9 Decode 延迟量化
 
@@ -341,10 +341,12 @@ $$
 | --- | --- | --- | --- |
 | FP16 / BF16 KV（`all_prefill`） | 无 | 全 FP | FP 上界 |
 | KIVI default | 无 | 无额外保护 | 全量化 baseline |
-| **本方法：sink attention 保护** | 按 $A_l$ 层间异质分配 | selected K/V FP（attention 选 token） | 主方法 |
-| 层间统一固定窗口（对照） | 每层相同预算 | selected K/V FP（32 层都固定保护位置 2–11） | 对照：无层间异质、无 token 分数 |
+| **本方法：sink attention 保护** | 按 $A_l$ 层间异质分配，**不设固定前缀** | selected K/V FP（attention 在线选 token，320 槽） | 主方法 |
+| 层间统一固定窗口（对照） | 每层相同预算 | selected K/V FP（32 层都固定保护位置 2–11，无前缀） | 对照：无层间异质、无 token 分数 |
 
-主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一固定窗口”对照的差距，用来说明收益不是来自任意额外的 FP 存储。该对照完全不用本项目的 sink 分数，也不共享 `force_prefix`，因此差异同时包含前缀收益；若要单独隔离“attention 选 token”，用同预算、同无前缀的 budget-only attention 与 fixed_window 比较（M2 8×2048：7.0608 vs 7.3477，差 +0.2869）。`key_norm` 在 M2 的 7.1104（+0.2923）属于**旧版 proxy** 诊断：它属 proxy 模式，**永不作为对照组**，proxy 模式后续会优化，不进入主表。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
+主叙事两条：其一是主方法相对 KIVI default 恢复了多少全 FP 收益（以 `all_prefill` 为上界）；其二是主方法与“层间统一固定窗口”对照的差距，用来说明收益不是来自任意额外的 FP 存储。主方法与对照同预算、同无前缀，差异只来自“选哪些 token”（M3 PPL：7.0635 vs 7.3477，差 +0.2842）。
+
+**固定前缀不作为方法组件，而作为发现结论报告**：做层间异质选择时，各层会自然选中位置 0、1。旧设置 `prefix_attention`（fp=2，256 动态槽，总 320 槽）用于检验强制前缀是否带来额外收益；M3 PPL 首批与主方法只差 1.8e-5，`prefix_only` 单独贡献 +0.2950。冻结产物记录 `prefix_hits`，报告无强制前缀时多少层仍选中 0/1。`key_norm` 在 M2 的 7.1104（+0.2923）属于**旧版 proxy** 诊断：它属 proxy 模式，**永不作为对照组**，proxy 模式后续会优化，不进入主表。层间异质预算分配作为方法设定保留，但由于各分配策略实测差异在噪声内，正文对其单独贡献如实标注为方向性证据。外部工作 MultiAlloc [16] 若其量化后端与 KIVI 不同，仅作参考行并在表注中说明配置差异。
 
 ### 6.4 K/V 诊断性消融：非主实验
 

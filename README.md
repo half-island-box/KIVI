@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
+> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset. The main method is fixed as **A_l allocation + online attention selection with no forced prefix (320 slots)**; the forced-prefix setting is kept only as the `prefix_attention` observation. The PPL first batch is in (method 7.0635, fixed_window 7.3477, prefix_attention 7.0635); LongBench / NIAH are the next GPU runs. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
 
 ## Overview
 
@@ -29,7 +29,7 @@ The intended cache layout is a token-level hybrid: **FP protected pool + KIVI qu
 | Stage | What happens | Output |
 |---|---|---|
 | Offline calibration | Estimate per-layer sink mass `A_l` (average top-`M` attention mass), optionally combine with normalized KIVI reconstruction error `E_l`; `L_l = A_l (1 + λ E_l)` | Per-layer budget `P_l = S_l + D_l` |
-| Online prefill | Recompute token scores on the current sequence; protect the top `S_l` tokens, with position 0 always protected | FP protected token set per layer |
+| Online prefill | Recompute token scores on the current sequence; protect the top `S_l` tokens, **no forced prefix** (positions 0/1 are selected only if they rank high; reported as a finding) | FP protected token set per layer |
 | Decode | Accumulate attention scores for new tokens; when a token leaves the observation window, keep it FP or quantize it once | Dynamic FP slots, one-way FP → low-bit |
 | Cache | FP protected pool + KIVI quantized pool + recent FP window | Segmented attention with online softmax merge |
 
@@ -374,18 +374,20 @@ Each job re-measures `A_l` at `query_fraction=0.25` with its own `force_prefix` 
 
 M3 freezes the comparison the rest of the project refers to. The matrix lives in `kivi_sink/m3.py` and is shared by three runners, so PPL, LongBench and NIAH cannot drift apart:
 
-- **`method`** — layer-wise `A_l` allocation + attention token selection (`force_prefix=2`, 256 dynamic slots = 320 total);
+- **`method`** — the main method: layer-wise `A_l` allocation + online attention token selection, **no fixed prefix** (`force_prefix=0`, 320 slots);
 - **`fixed_window`** — the layer-uniform control: every layer protects positions `[2,12)`, 320 slots, no prefix, no scores;
-- **`budget_only_attention`** — same 320 slots and no prefix, but attention-selected: isolates token *selection*;
+- **`prefix_attention`** — the old forced-prefix setting (`force_prefix=2`, 256 attention-selected slots = 320 total). It is kept as the prefix observation: with the same 320 slots, if it matches `method`, the forced prefix adds nothing;
 - **`prefix_only`**, **`all_prefill`** (PPL ceiling), **`full_random`** (3 seeds), **`uniform_attention`** (layer-heterogeneity ablation), **`static_attention`** (static top-k vs online selection).
 
-`random` / `reverse` / `quant_error` / `combined` layer allocations are **not re-run**: M3 cites the M2 PPL diagnostic (budget-only spread 0.0018). `key_norm` remains a proxy-mode diagnostic and is never a control.
+**Fixed prefix is a finding, not a design component.** The main method does not reserve positions 0/1; when layer-heterogeneous selection runs, layers naturally pick those sink tokens. The `prefix_attention` row quantifies this against `method`, `prefix_only` measures the prefix alone, and the static-freeze artifact reports `prefix_hits` (how many layers select position 0/1) as per-layer evidence.
+
+`random` / `reverse` / `quant_error` / `combined` layer allocations are **not re-run**: M3 cites the M2 PPL diagnostic (allocation-strategy spread 0.0018). `key_norm` remains a proxy-mode diagnostic and is never a control.
 
 ```mermaid
 flowchart LR
     REG["kivi_sink/m3.py<br/>M3_MATRIX"] --> PLAN["allocation.py<br/>P_l per layer"]
     A_L["M1 A_l"] --> PLAN
-    PLAN --> OPT["LayerOptions<br/>fp + P_l"]
+    PLAN --> OPT["LayerOptions<br/>fp + P_l<br/>main: fp=0"]
     OPT --> SEL["selection.py<br/>attention / fixed_window /<br/>random / static"]
     SEL --> PROTO["prototype.py<br/>chunked eager prefill<br/>fake-quant cache"]
     PROTO --> PPL["m3_matrix.py<br/>512 + 2048 PPL, seeds"]

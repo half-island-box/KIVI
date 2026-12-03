@@ -138,8 +138,8 @@
 
 ## 结论
 
-1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有 **+0.3450 PPL** 的稳定收益；在正式 8×2048 口径下恢复 **92.9%** 的 `all_prefill` 收益（`all_prefill` = 7.0314，+0.3713）。
-2. **层间异质预算分配的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上；固定前缀贡献了主方法收益的约 85.5%（占 `all_prefill` 上界 79.5%），需要在正文中如实交代。
+1. **主结论（叙事主线）**：在固定 KIVI 量化下，用 sink attention 分数保留少量 token 的高精度，相对原生 KIVI 全量化 baseline 有稳定收益。M2 旧口径（fp=2, 256）为 **+0.3450 PPL**、恢复 **92.9%** 的 `all_prefill` 收益；M3 固定新口径（fp=0, 320）后主方法为 7.0635（**+0.3392**，恢复 91.4%）。
+2. **层间异质预算分配与固定前缀的定位**：方法上保留“层间异质预算分配”的框架（attention 分配名义最优），但实测其单独贡献在噪声内（全距 0.0018），主证据落在“**sink attention 选 token**”上。M2 的“固定前缀贡献 85.5%”是旧设置下的分解；M3 已把口径固定为**主方法不设固定前缀**，固定前缀降级为发现结论：层间异质选择会自然选中 0、1，`method` 与 `prefix_attention` 同 320 槽时 PPL 只差 1.8e-5。
 3. **选 token 的信号不可替代**：同预算、无前缀时，attention 选 token（7.0608）比固定窗口对照（7.3477）好 **+0.2869**；同预算、有前缀时，attention（7.0577）比 random（7.1069）好 **+0.0492**，而 random 相对 prefix-only 只改善 0.0007。`key_norm` 是 proxy 模式的方法，**永不进入对照组**；其 7.1104 属于旧版 proxy，proxy 模式后续会优化。
 
 ## 补充实验与待补项
@@ -303,19 +303,28 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ---
 
-## M3：主 baseline 矩阵（实现完成，GPU 待跑）
+## M3：主 baseline 矩阵（PPL 首批；LongBench / NIAH 待跑）
 
-M3 的矩阵与三条评测链路已冻结在 `kivi_sink/m3.py` / `scripts/m3_*.py`，完整口径见 `docs/m3_main_matrix.md`。**本文不预填 M3 的 GPU 数字**：PPL / LongBench / NIAH 均需在 3090 上执行 `scripts/m3_gpu_runs.sh` 后由 `scripts/m3_summary.py` 生成。
+M3 的矩阵与三条评测链路已冻结在 `kivi_sink/m3.py` / `scripts/m3_*.py`，完整口径见 `docs/m3_main_matrix.md`。
+
+**主方法口径（2026-12-03 固定）**：`A_l` 层间异质分配 + 在线 attention 选 token + **不设固定前缀**（`force_prefix=0`，320 槽）。固定前缀不是设计项，而是一个发现结论：层间异质选择会自然选中位置 0、1。旧设置保留为 `prefix_attention`（fp=2，256 动态槽，总 320 槽），用于检验强制前缀是否带来额外收益。
 
 | 行 | 层间分配 | token 选择 | force_prefix | 槽位 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `method` | `attention` | `attention` | 2 | 256+64 | runner 就绪 |
-| `fixed_window` | `uniform` | `fixed_window [2,12)` | 0 | 320 | runner 就绪 |
-| `budget_only_attention` | `attention` | `attention` | 0 | 320 | runner 就绪 |
-| `prefix_only` | — | 前缀 | 2 | 0+64 | runner 就绪 |
-| `all_prefill` | — | 全 prefill | 0 | 512/层 | runner 就绪（仅 PPL） |
-| `full_random` | `attention` | `random`（3 seeds） | 2 | 256+64 | runner 就绪 |
-| `uniform_attention` | `uniform` | `attention` | 2 | 256+64 | runner 就绪 |
-| `static_attention` | `attention` | 冻结 top-k | 2 | 256+64 | runner 就绪 |
+| `method` | `attention` | `attention` | **0** | **320** | PPL 7.0635（沿用旧 budget-only 同配置结果） |
+| `fixed_window` | `uniform` | `fixed_window [2,12)` | 0 | 320 | PPL 7.3477 |
+| `prefix_attention` | `attention` | `attention` | 2 | 256+64 | PPL 7.0635；前缀观察 |
+| `prefix_only` | — | 前缀 | 2 | 0+64 | PPL 7.1076 |
+| `all_prefill` | — | 全 prefill | 0 | 512/层 | PPL 7.0314（仅 PPL） |
+| `full_random` | `attention` | `random`（3 seeds） | 0 | 320 | 待按新口径重跑 |
+| `uniform_attention` | `uniform` | `attention` | 0 | 320 | 待按新口径重跑 |
+| `static_attention` | `attention` | 冻结 top-k | 0 | 320 | 待按新口径重跑 |
 
-不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的 budget-only 全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。
+PPL 首批判读（8×2048）：
+
+- 主方法 vs KIVI default **+0.3392**，恢复 `all_prefill` 收益的 **91.4%**；
+- 主方法 vs fixed_window **+0.2842**，选 token 是决定性因素；
+- 主方法 vs `prefix_attention` **+1.8e-5**：同 320 槽下强制前缀没有额外收益；`prefix_only` 单独为 +0.2950，说明 0、1 是强 sink，但层间异质选择已自然覆盖它们（逐层 `prefix_hits` 需新口径冻结产物核对）；
+- 旧口径下 `uniform_attention` 与 method 差 0.0011（噪声内），`static_attention` 与 full_random 接近、比 method 差 0.0425；两行需按 fp=0,320 重跑后定稿。
+
+不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的层间分配全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。

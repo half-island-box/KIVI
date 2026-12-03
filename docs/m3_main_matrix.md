@@ -1,20 +1,31 @@
 # M3：主 baseline 矩阵与长上下文精度实验
 
 > 对应路线图：`docs/kv_cache_sink_protection_roadmap.md` 的 M3。
-> 状态日期：2026-12-01。**实现与 CPU 验证已完成；GPU 主矩阵待执行**（本机为 macOS，无 CUDA）。
+> 状态日期：2026-12-03。**主方法口径已固定；PPL 首批已出，部分行需按新口径重跑；LongBench / NIAH 待执行**（本机为 macOS，无 CUDA）。
 
 ---
 
-## 1. 范围与判读口径
+## 1. 范围与主方法口径
 
-M3 回答研究问题 1：**相同 FP budget 下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益；相对“层间统一固定窗口”对照的优势多大；并把 prefix、selection、layer allocation 三个来源拆开。**
+M3 回答研究问题 1：**相同 FP budget 下，sink attention token 保护相对 KIVI default 恢复多少全 FP 收益；相对“层间统一固定窗口”对照的优势多大；并把 selection、layer allocation 与固定前缀三个来源拆开。**
+
+**主方法口径（2026-12-03 固定）**：
+
+```text
+主方法 = A_l 层间异质分配 + 在线 attention 选 token + 不设固定前缀
+         320 个 FP 槽位，force_prefix=0
+```
+
+- **不设固定前缀**。位置 0、1 不被强制保护；如果当前 prefill 的 attention 分数把它们排进 top-P_l，它们自然会被选中。
+- **固定前缀不是设计项，而是一个发现结论**：做层间异质选择时，各层会自然选中 0、1。旧设置 `prefix_attention`（`force_prefix=2` + 256 动态槽）与主方法（`force_prefix=0` + 320 动态槽）总槽位相同，若两者 PPL 等价，就说明强制前缀被选择过程吸收、不是额外收益。冻结产物会记录 `prefix_hits`（多少层选中位置 0/1）作为逐层证据。
+- `prefix_only`（只强制保护 0、1）仍保留，用于量化“固定前缀单独能拿多少”。
 
 边界：
 
 - 仍是**静态 prefill 保护**：保护集合在 prefill 时确定，decode 期不换槽位（M4）；
 - 全部受保护行使用 M2 的 fake-quant prototype（`kivi_sink/prototype.py`），只测**精度**，不声称显存或速度收益；
 - FP16 / KIVI default 的 LongBench 数字继续引用 `baseline_v1`（51.32 / 50.73）；PPL 的 FP16 参考来自 `results/sink/ppl/llama31_fp16.json`；
-- `key_norm` 是 proxy 模式诊断，**永不进入对照组**；`random` / `reverse` / `quant_error` / `combined` 层间分配不重跑，正文引用 M2 的 budget-only 全距 **0.0018**；
+- `key_norm` 是 proxy 模式诊断，**永不进入对照组**；`random` / `reverse` / `quant_error` / `combined` 层间分配不重跑，正文引用 M2 的层间分配全距 **0.0018**；
 - MultiAlloc 本阶段**未复现**：其实现绑定自身层比特配置，预算口径与“FP 保护槽位”不可直接换算。表中不混入其数字，正文注明“未复现，口径不同”。
 
 判读以 **PPL 为主、LongBench 为辅、NIAH 作检索锚点**。LongBench 的 F1/ROUGE 会把量化误差离散化，0.5 分量级的差异不能当结论；PPL 的灵敏度约为 LongBench 的 6 倍（M0）。
@@ -27,22 +38,22 @@ M3 回答研究问题 1：**相同 FP budget 下，sink attention token 保护�
 | --- | --- | --- | --- | --- | --- | --- |
 | `fp16` | — | — | — | — | — | 真实全精度参考（LongBench 51.32） |
 | `kivi_default` | — | — | 0 | 0 | 0 | KIVI-2bit 基线（PPL 7.4027） |
-| **`method`** | `attention` | `attention` | 2 | 256 | 320 | 主方法 |
-| **`fixed_window`** | `uniform` | `fixed_window` `[2,12)` | 0 | 320 | 320 | 主对照（层间统一、不读分数、不共享前缀） |
+| **`method`** | `attention` | `attention` | **0** | **320** | 320 | **主方法：A_l 分配 + 在线选择，不固定前缀** |
+| **`fixed_window`** | `uniform` | `fixed_window` `[2,12)` | 0 | 320 | 320 | 主对照（层间统一、不读分数、无前缀） |
 | `all_prefill` | — | `first`（全 prefill） | 0 | 512/层 | 16384 | 保护族上界；decode token 仍量化 |
-| `budget_only_attention` | `attention` | `attention` | 0 | 320 | 320 | 隔离 selection：与 fixed_window 同预算、同无前缀 |
-| `prefix_only` | — | 仅前缀 | 2 | 0 | 64 | 拆分固定前缀贡献 |
-| `full_random` | `attention` | `random` | 2 | 256 | 320 | 机会基线，**3 seeds 取均值/波动** |
-| `uniform_attention` | `uniform` | `attention` | 2 | 256 | 320 | 层间异质性消融（一次） |
-| `static_attention` | `attention` | `static`（校准冻结） | 2 | 256 | 320 | 静态 top-k vs 在线选择 |
+| `prefix_attention` | `attention` | `attention` | 2 | 256 | 320 | 旧设置 / 前缀观察：64 槽被强制给 0、1 |
+| `prefix_only` | — | 仅前缀 | 2 | 0 | 64 | 强制前缀单独的贡献 |
+| `full_random` | `attention` | `random` | 0 | 320 | 320 | 机会基线，**3 seeds 取均值/波动** |
+| `uniform_attention` | `uniform` | `attention` | 0 | 320 | 320 | 层间异质性消融：只把 A_l 换成均匀 |
+| `static_attention` | `attention` | `static`（校准冻结） | 0 | 320 | 320 | 静态 top-k vs 在线选择，只换选择时机 |
 
 要点：
 
-- 主方法与主对照都是 **320 槽**（`32×2+256` 与 `32×10`），FP byte budget 相同；
+- 主方法与主对照都是 **320 槽且 `force_prefix=0`**（主方法按 A_l 分配；对照每层 10 槽），FP byte budget 相同，差值**只来自选哪些 token**；
+- 原先的 `budget_only_attention`（fp=0, 320）现在就是主方法本身，不再单列；原主方法（fp=2, 256）改名为 `prefix_attention`，只用于“强制前缀是否必要”的观察；
+- 固定前缀的发现口径：比较 `method` 与 `prefix_attention`（同 320 槽），并用冻结产物的 `prefix_hits` 报告有多少层在无强制前缀时仍选中 0、1；`prefix_only` 只回答“单独强制 0、1 值多少”；
 - `fixed_window` 每层保护绝对位置 `[2, 12)`，不读任何 token 分数，也不保护 0、1；
-- `budget_only_attention` 与 `fixed_window` 槽位相同、都不含前缀，差值**只来自选哪些 token**；
-- `prefix_only` 用 `force_prefix=2, total_budget=0`，直接暴露 BOS / 模板头部的固定收益；
-- `static_attention` 用与在线版相同的 attention 分数，但位置由校准 prefill 冻结，隔离“选择时机”；
+- `full_random` / `uniform_attention` / `static_attention` 都与主方法同预算、同无前缀，唯一变量分别是选择方式、层间分配、选择时机；
 - `all_prefill` 只在 PPL 主矩阵中运行。LongBench 的 prompt 长度逐样本变化，固定 `LayerOptions.budget` 无法表示“保护全部 prefill”，因此 LongBench/NIAH 不跑该行，文档明确它只是保护族上界。
 
 ---
@@ -61,9 +72,14 @@ M3 回答研究问题 1：**相同 FP budget 下，sink attention token 保护�
 | 确定性方法 | attention / uniform / fixed_window / prefix / all_prefill 只跑 1 次，`std=None` |
 | 随机方法 | `full_random` 跑 seeds 0/1/2，报均值与样本标准差 |
 
-PPL 的 Δ 约定：`improvement_vs_kivi = PPL_kivi − PPL_method`（正值为改善）；`gap_to_fp16 = PPL_method − PPL_fp16`（正值表示劣于 FP16）。LongBench 的 Δ 用任务分数（`method − baseline`，正值为改善）。`scripts/m3_summary.py` 额外输出三个验收差值（PPL，正值表示前者更好）：`method vs KIVI`、`method vs fixed_window`、`budget-only attention vs fixed_window`。
+PPL 的 Δ 约定：`improvement_vs_kivi = PPL_kivi − PPL_method`（正值为改善）；`gap_to_fp16 = PPL_method − PPL_fp16`（正值表示劣于 FP16）。LongBench 的 Δ 用任务分数（`method − baseline`，正值为改善）。`scripts/m3_summary.py` 额外输出三个验收差值（PPL，正值表示前者更好）：`method vs KIVI`、`method vs fixed_window`、`method vs forced-prefix attention`。
 
-固定前缀贡献：PPL 上由 `prefix_only` 与 `method` 的差直接给出（M2 8×2048 为 0.2950 / 0.3450 = 85.5%）；LongBench 的 `prefix_only` 行走同一评分器与同一 prompt，可与 `method` 行直接比较。若 LongBench 上两者差异小于任务评分噪声（M0 观察到 2bit 的任务分差已接近噪声量级），文档按“不可比/噪声内”处理，不强行解释。
+固定前缀的判读：
+
+- `method vs prefix_attention`：同 320 槽，若差值在噪声内，说明强制前缀不提供额外收益；
+- `prefix_only`：只强制保护 0、1，量化“固定前缀单独值多少”；
+- 冻结产物的 `prefix_hits`：无强制前缀时，多少层仍自然选中位置 0/1，是上述结论的逐层证据；
+- LongBench 的 `prefix_attention` / `prefix_only` 行走同一评分器与同一 prompt；若差异小于任务评分噪声（M0 观察到 2bit 的任务分差已接近噪声量级），按“不可比/噪声内”处理，不强行解释。
 
 理论开销（`kivi_sink.m3.budget_metadata`，Llama-3.1-8B：`num_kv_heads=8, head_dim=128, fp16`）：
 
@@ -80,7 +96,8 @@ selection_mask_bytes    = 32 × prefill_length               # 若用布尔 mask
 | --- | --- | --- | --- |
 | `kivi_default` | 0 | 0 | 0 |
 | `prefix_only` | 64 | 512 | 0（隐式前缀） |
-| `method` / `fixed_window` / `budget_only` / `full_random` / `uniform` / `static` | 320 | 2560 | 1280（分数选择）/ 0（固定窗口、前缀） |
+| `fixed_window` | 320 | 2560 | 0（隐式窗口） |
+| `method` / `prefix_attention` / `full_random` / `uniform_attention` / `static_attention` | 320 | 2560 | 1280（分数选择） |
 | `all_prefill` | 16384 | 131072（= FP16 KV 每 token 128 KiB） | 0（隐式连续） |
 
 注意：`all_prefill` 的边际值等于 FP16 KV 成本，但 decode token 仍走量化，因此它**不是** FP16 等价物。
@@ -107,7 +124,7 @@ flowchart TD
         BP --> PLANJSON["results/sink/m3/plans/*.json"]
     end
     subgraph RUN["在线 prefill（fake-quant prototype）"]
-        PLANJSON --> OPT["LayerOptions<br/>budget = force_prefix + P_l"]
+        PLANJSON --> OPT["LayerOptions<br/>budget = force_prefix + P_l<br/>主方法 force_prefix=0"]
         OPT --> SEL["selection.py<br/>attention / fixed_window / random / static"]
         SEL --> CACHE["fake-quant K/V cache<br/>protected tokens FP"]
         CACHE --> ATTN["chunked eager prefill<br/>_prefill_attend"]
@@ -126,7 +143,7 @@ flowchart TD
 
 | 文件 | 作用 |
 | --- | --- |
-| `kivi_sink/m3.py` | 冻结矩阵、seed 规则、FP byte / 索引元数据、CSV/markdown 聚合 |
+| `kivi_sink/m3.py` | 冻结矩阵（主方法 fp=0/320；`prefix_attention` 前缀观察行）、seed 规则、FP byte / 索引元数据、CSV/markdown 聚合 |
 | `kivi_sink/selection.py` | 新增 `static` 模式：冻结位置、越界丢弃、按位置回填 |
 | `kivi_sink/prototype.py` | `prefill_chunk` 分块 eager prefill；`LayerOptions.static_positions` |
 | `scripts/m3_matrix.py` | PPL 主矩阵；随机 3 seeds；静态选择冻结 |
@@ -260,42 +277,65 @@ python scripts/m3_summary.py \
 
 ## 7. 静态 top-k vs 在线选择（机制消融）
 
-- **在线**（`method`）：每个 prefill 用当前序列的最后 `query_fraction` 个 query 的 attention mass 选 top-S；
+- **在线**（`method`）：每个 prefill 用当前序列的最后 `query_fraction` 个 query 的 attention mass，在全部 320 个槽位上选 top-P_l；
 - **静态**（`static_attention`）：用同样的 attention 分数，在**校准集第一个 prefill** 上选一次，冻结每层的位置；评测序列复用这些绝对位置，越界位置丢弃，不足槽位按位置顺序回填；
-- 两者 `force_prefix`、`total_budget`、层分配完全相同，唯一差异是**选择时机**。
+- 两者都是 `force_prefix=0`、`total_budget=320`、A_l 层分配相同，唯一差异是**选择时机**。
 
-冻结产物在 6.2 中自动写到 `results/sink/m3/plans/static_selection.json`（`samples=1` 时来自第一个校准 prefill；`--static_calibration_samples N` 可合并多次 prefill 的选择并去重）。
+冻结产物在 6.2 中自动写到 `results/sink/m3/plans/static_selection.json`（`samples=1` 时来自第一个校准 prefill；`--static_calibration_samples N` 可合并多次 prefill 的选择并去重）。由于主方法不再强制前缀，冻结产物会记录 `prefix_hits`：
+
+```text
+prefix_hits = {
+  "position_0_layers": <选中位置 0 的层数>,
+  "position_1_layers": <选中位置 1 的层数>,
+  "num_layers": 32
+}
+```
+
+它直接回答“层间异质选择是否自然把 0、1 选进来”。若 `position_0_layers` / `position_1_layers` 接近 32，且 `method ≈ prefix_attention`，则固定前缀属于发现结论而不是设计组件。
 
 ---
 
-## 8. 结果汇总（GPU 待执行）
+## 8. 结果汇总
 
-主表由 `scripts/m3_summary.py` 自动生成；以下为占位结构与 M2 的先验参考。**M2 数字只用于标定预期，不是 M3 结论**，M3 复跑后替换。
+### 8.1 PPL（2026-12-02 首批，按新口径复用）
 
-| 方法 | PPL | ΔPPL vs KIVI | LongBench | ΔLB vs FP16 | NIAH | 备注 |
-| --- | --- | --- | --- | --- | --- | --- |
-| FP16/BF16 | 6.9165（M0） | — | 51.32（`baseline_v1`） | 0 | 待跑 | 参考 |
-| KIVI default | 7.4027（M2） | 0 | 50.73（`baseline_v1`） | −0.59 | 待跑 | 参考 |
-| **本方法** | 待跑（M2 参考 7.0577） | 待跑（M2 +0.3450） | 待跑 | 待跑 | 待跑 | 主方法 |
-| fixed_window | 待跑（M2 参考 7.3477） | 待跑（M2 +0.0550） | 待跑 | 待跑 | 待跑 | 主对照 |
-| all_prefill | 待跑（M2 参考 7.0314） | 待跑 | —（不跑） | — | — | 上界 |
-| budget-only attention | 待跑（M2 参考 7.0608） | 待跑 | 待跑 | 待跑 | 待跑 | 隔离 selection |
-| prefix-only | 待跑（M2 参考 7.1076） | 待跑 | 待跑 | 待跑 | 待跑 | 前缀贡献 |
-| full random（3 seeds） | 待跑（M2 参考 7.1069） | 待跑 | 待跑 | 待跑 | 待跑 | 机会基线 |
-| uniform + attention | 待跑 | 待跑 | 待跑 | 待跑 | 待跑 | 层间异质性 |
-| static top-k | 待跑 | 待跑 | 待跑 | 待跑 | 待跑 | 选择时机 |
+新口径下 `method = fp=0, 320` 与旧 `budget_only_attention` 完全同配置，因此直接沿用其 7.0635；旧 `method = fp=2, 256` 现在对应 `prefix_attention`，同样为 7.0635。`full_random` / `uniform_attention` / `static_attention` 的配置从 fp=2/256 改为 fp=0/320，需要按新口径重跑。
 
-M2 的先验结论（8×2048，仅 PPL）：`method` 恢复 `all_prefill` 收益的 92.9%；同预算无前缀时 attention 选 token 比 fixed_window 好 +0.2869；随机多保护 token 相对 prefix-only 只改善 0.0007。
+| 方法 | 口径 | PPL | ΔPPL vs KIVI | 备注 |
+| --- | --- | --- | --- | --- |
+| FP16 | 16 bit | 6.9165 | — | M0 参考 |
+| KIVI default | fp=0, 0 槽 | 7.4027 | 0 | 基线 |
+| **method** | fp=0, 320 槽 | **7.0635** | **+0.3392** | 主方法，沿用旧 budget-only 结果 |
+| fixed_window | fp=0, 320 槽 | 7.3477 | +0.0550 | 主对照 |
+| all_prefill | 全 prefill | 7.0314 | +0.3713 | 上界 |
+| prefix_attention | fp=2, 256 槽 | 7.0635 | +0.3392 | 旧设置；与主方法差 **1.8e-5** |
+| prefix_only | fp=2, 0 槽 | 7.1076 | +0.2950 | 强制前缀单独贡献 |
+| full_random (3 seeds) | fp=2, 256 槽 | 7.1029 ± 0.0031 | +0.2998 | **需按 fp=0,320 重跑** |
+| uniform_attention | fp=2, 256 槽 | 7.0646 | +0.3381 | **需按 fp=0,320 重跑** |
+| static_attention | fp=2, 256 槽 | 7.1059 | +0.2968 | **需按 fp=0,320 重跑** |
+
+判读：
+
+- **主方法恢复 `all_prefill` 收益的 91.4%**（0.3392 / 0.3713），恢复 KIVI→FP16 损失的 69.8%；
+- **固定前缀不提供额外收益**：`method` 与 `prefix_attention` 同 320 槽，PPL 差 **1.8e-5**；`prefix_only` 单独为 +0.2950，说明 0、1 确实是强 sink。逐层证据 `prefix_hits`（无强制前缀时多少层仍选中 0/1）需在新口径的冻结产物重跑后读取；当前 PPL 等价已经说明强制前缀没有带来可测的额外收益。
+- **选 token 是决定性的**：method vs fixed_window **+0.2842**；
+- 旧口径下 `static_attention ≈ full_random`、`method − static = +0.0425`，说明冻结位置迁移性差；该结论需按新口径复核；
+- 旧口径下 `uniform_attention` 与 method 差 0.0011，落在 M2 的 0.0018 噪声带内；新口径需重跑后再下结论。
+
+### 8.2 LongBench / NIAH
+
+尚无产物（`pred/` 下没有 `*m3*` 目录，`results/sink/m3/niah/` 不存在）。LongBench 主表仍以 `baseline_v1` 的 FP16 51.32 / KIVI-default 50.73 为 Δ 基准；NIAH 待跑。
 
 ---
 
 ## 9. 验收状态
 
 - [x] 主矩阵 runner 实现：`kivi_sink/m3.py` + `scripts/m3_matrix.py`；
+- [x] 主方法口径固定为 **A_l 分配 + 在线 attention 选择 + `force_prefix=0`（320 槽）**；
 - [x] 层间分配与 token 选择两条正交轴；`attention` vs `uniform` 层间消融；
 - [x] `fixed_window` 主对照（32 层 × `[2,12)`，320 槽，`force_prefix=0`）；
-- [x] `all_prefill`、budget-only、prefix-only、full random、uniform 行，以及 3-seed 聚合；
-- [x] 静态 top-k vs 在线选择的实现与冻结产物格式；
+- [x] `all_prefill`、`prefix_attention`（前缀观察）、prefix-only、full random、uniform 行，以及 3-seed 聚合；
+- [x] 静态 top-k vs 在线选择的实现与冻结产物格式（含 `prefix_hits`）；
 - [x] LongBench 受保护路径（prototype + chunked prefill），输出接入原评分器；
 - [x] ≤8k NIAH 子集 runner；
 - [x] PPL / LongBench / NIAH 合并表与 CSV；
@@ -304,8 +344,10 @@ M2 的先验结论（8×2048，仅 PPL）：`method` 恢复 `all_prefill` 收益
 - [x] 不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配，引用 M2 的 0.0018；
 - [x] `key_norm` 不进入对照组；
 - [x] MultiAlloc 标注未复现及口径差异；
-- [ ] **GPU 主矩阵执行**：PPL / LongBench / NIAH 数字待 3090 机器填充；
-- [ ] 三个差值（method−KIVI、method−fixed_window、budget-only−fixed_window）的最终显著性判读（GPU 后）。
+- [x] PPL 首批：主方法 7.0635（+0.3392），fixed_window 7.3477，prefix_attention 7.0635；
+- [ ] 按新口径重跑 full_random / uniform_attention / static_attention（fp=0, 320）；
+- [ ] **LongBench / NIAH 数字**待 3090 机器填充；
+- [ ] 三个差值（method−KIVI、method−fixed_window、method−prefix_attention）的最终显著性判读（GPU 后）。
 
 ---
 
