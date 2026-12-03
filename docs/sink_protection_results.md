@@ -327,4 +327,18 @@ PPL 首批判读（8×2048）：
 - 主方法 vs `prefix_attention` **+1.8e-5**：同 320 槽下强制前缀没有额外收益；`prefix_only` 单独为 +0.2950，说明 0、1 是强 sink，但层间异质选择已自然覆盖它们（逐层 `prefix_hits` 需新口径冻结产物核对）；
 - 旧口径下 `uniform_attention` 与 method 差 0.0011（噪声内），`static_attention` 与 full_random 接近、比 method 差 0.0425；两行需按 fp=0,320 重跑后定稿。
 
+LongBench（2026-12-03 合入远程预测）：
+
+| 方法 | 平均 | Δ vs KIVI | Δ vs FP16 | 备注 |
+| --- | --- | --- | --- | --- |
+| FP16 | 51.32 | — | 0 | `baseline_v1` |
+| KIVI default | 50.73 | 0 | −0.59 | `baseline_v1` |
+| `prefix_attention`（旧 fp=2/256） | 51.07 | +0.34 | −0.24 | 远程 `m3-method`，按新口径映射 |
+| `fixed_window` | 50.84 | +0.11 | −0.48 | 远程 `m3-fixed_window` |
+
+- 方向与 PPL 一致：`prefix_attention` > fixed_window，但 LongBench 只有单次评分，0.2–0.3 分差只作指示性证据；
+- 新主方法（fp=0, 320）LongBench 尚未跑，不能把 51.07 当作新主方法分数；
+- `m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 远程文件带重复/损坏尾部，已按预期样本数截断并提交清理；`m3-method` 文件干净；
+- NIAH 仍待跑。
+
 不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的层间分配全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。

@@ -322,9 +322,49 @@ prefix_hits = {
 - 旧口径下 `static_attention ≈ full_random`、`method − static = +0.0425`，说明冻结位置迁移性差；该结论需按新口径复核；
 - 旧口径下 `uniform_attention` 与 method 差 0.0011，落在 M2 的 0.0018 噪声带内；新口径需重跑后再下结论。
 
-### 8.2 LongBench / NIAH
+### 8.2 LongBench（2026-12-03 合入远程预测）
 
-尚无产物（`pred/` 下没有 `*m3*` 目录，`results/sink/m3/niah/` 不存在）。LongBench 主表仍以 `baseline_v1` 的 FP16 51.32 / KIVI-default 50.73 为 Δ 基准；NIAH 待跑。
+远程提交补了 `m3-method` 与 `m3-fixed_window` 两个预测目录。按新口径核对 `run_meta.json`：
+
+- `m3-method` 的 plan 是 **fp=2, 256 动态槽**，对应现在的 `prefix_attention`（旧主设置），**不是**新主方法（fp=0, 320）；
+- `m3-fixed_window` 是 fp=0, 320，配置有效；
+- 新主方法的 LongBench **尚未跑**。
+
+8 任务口径、`max_length=4096`、评分器与 `baseline_v1` 一致。平均分：
+
+| 方法 | LongBench 平均 | Δ vs KIVI | Δ vs FP16 | 恢复 KIVI→FP16 差距 |
+| --- | --- | --- | --- | --- |
+| FP16 | 51.32 | — | 0 | — |
+| KIVI default | 50.73 | 0 | −0.59 | 0% |
+| `prefix_attention`（旧 fp=2/256） | **51.07** | **+0.34** | −0.24 | 58.4% |
+| `fixed_window` | 50.84 | +0.11 | −0.48 | 17.9% |
+
+逐任务：
+
+| 任务 | FP16 | KIVI | prefix_attention | fixed_window |
+| --- | --- | --- | --- | --- |
+| triviaqa | 89.26 | 90.08 | 90.22 | 89.98 |
+| qasper | 41.78 | 41.49 | 42.64 | 41.51 |
+| trec | 68.50 | 68.50 | 68.50 | 68.50 |
+| samsum | 44.82 | 44.14 | 43.46 | 44.01 |
+| lcc | 62.30 | 61.03 | 61.52 | 61.49 |
+| repobench-p | 55.03 | 52.50 | 53.70 | 52.33 |
+| qmsum | 21.73 | 21.48 | 21.36 | 21.85 |
+| multi_news | 27.12 | 26.63 | 27.19 | 27.02 |
+| **平均** | **51.32** | **50.73** | **51.07** | **50.84** |
+
+判读：
+
+- LongBench 上的方向与 PPL 一致：`prefix_attention` 比 KIVI 高 **+0.34**、比 fixed_window 高 **+0.24**；fixed_window 只比 KIVI 高 +0.11。
+- 收益高度任务相关：`qasper +1.15`、`repobench-p +1.20`（vs KIVI）；`samsum −0.68`。fixed_window 在 `lcc +0.46`、`qmsum +0.37`、`multi_news +0.39` 上为正，在 `repobench-p −0.17` 上为负。
+- LongBench 只有单次评分、没有误差棒，0.2–0.3 分级的差异应视为指示性证据，不与 PPL 的显著性等量齐观。
+- 新主方法（fp=0, 320）的 LongBench 仍需补跑；不能直接把 `prefix_attention` 的 51.07 当成新主方法分数，尽管 PPL 上两者只差 1.8e-5。
+
+数据质量：`m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 预测文件在远程提交里带有一段重复的追加记录和一个损坏片段（第 501/201 行起）。本地已按预期样本数（500/200）截断并提交清理；上表用清理后的前 N 条有效记录评分。`m3-method` 文件本身是干净的（500/200 条）。
+
+### 8.3 NIAH
+
+`results/sink/m3/niah/` 仍不存在，NIAH 待跑。
 
 ---
 
