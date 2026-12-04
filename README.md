@@ -551,8 +551,11 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 4 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
-    --limit 200 --max_new_tokens 256 --prefill_chunk 512 \
+    --limit 200 --max_new_tokens 256 --prefill_chunk 512 --stop_at_question \
     --out_dir results/sink/m4 --resume > logs/m4_gsm8k.log 2>&1 &
+# --stop_at_question is on by default.  The 5-shot stream otherwise continues
+# into the next question and the last-number extraction scores ~0% for every
+# mode; old GSM8K artifacts without this field are invalid and must be re-run.
 
 # LongBench long-output subset; score with the unchanged M0 evaluator.
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \

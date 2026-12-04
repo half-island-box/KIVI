@@ -7,7 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from benchmarks.gsm8k import extract_final_number, gold_answer, normalise_number
+from benchmarks.gsm8k import (
+    extract_final_number,
+    gold_answer,
+    normalise_number,
+    truncate_at_next_question,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,6 +33,27 @@ class AnswerTest(unittest.TestCase):
 
     def test_gold_answer(self):
         self.assertEqual(gold_answer("work ... #### 42"), "42")
+
+    def test_truncate_at_next_question(self):
+        text = (
+            "Janet eats 3 + 4 = 7 eggs.\n#### 18\n"
+            "Question: A bookshelf has 10 books.\nAnswer: 10\n#### 10"
+        )
+        self.assertEqual(
+            truncate_at_next_question(text), "Janet eats 3 + 4 = 7 eggs.\n#### 18"
+        )
+        self.assertEqual(
+            extract_final_number(truncate_at_next_question(text)), "18"
+        )
+
+    def test_truncate_handles_blank_line(self):
+        text = "#### 42\n\nQuestion: next problem with 7 apples"
+        self.assertEqual(truncate_at_next_question(text), "#### 42")
+
+    def test_truncate_keeps_plain_completion(self):
+        self.assertEqual(
+            truncate_at_next_question("#### 42"), "#### 42"
+        )
 
 
 class BuildOnlyTest(unittest.TestCase):

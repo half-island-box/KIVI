@@ -83,6 +83,12 @@ DEFAULT_MODES = (
 
 _NUMBER = re.compile(r"-?\d+(?:,\d{3})*(?:\.\d+)?")
 
+# The 5-shot prefix is a repeated ``Question:/Answer:`` stream, so after the
+# target answer the model naturally starts the next question instead of EOS.
+# Stop and truncate there; otherwise ``extract_final_number`` picks a number
+# from the next generated problem.
+STOP_SEQUENCES = ("\nQuestion:", "\n\nQuestion:")
+
 _M2_MODULE = None
 
 
@@ -113,6 +119,16 @@ def _load_a_l(args) -> List[float]:
 # ---------------------------------------------------------------------------
 # answer extraction
 # ---------------------------------------------------------------------------
+
+
+def truncate_at_next_question(text: str) -> str:
+    """Cut the generated continuation before a new ``Question:`` block."""
+    cut = len(text)
+    for marker in STOP_SEQUENCES:
+        index = text.find(marker)
+        if index != -1:
+            cut = min(cut, index)
+    return text[:cut]
 
 
 def extract_final_number(text: str) -> Optional[str]:
@@ -196,6 +212,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int, default=200)
     parser.add_argument("--max_new_tokens", type=int, default=256)
     parser.add_argument("--max_prompt_length", type=int, default=2048)
+    parser.add_argument(
+        "--stop_at_question",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "stop generation and truncate the completion at the next "
+            "\\nQuestion: block (default on; the 5-shot stream otherwise "
+            "continues into a new problem and corrupts answer extraction)"
+        ),
+    )
     parser.add_argument("--seed", type=int, default=0)
 
     parser.add_argument("--out_dir", default="results/sink/m4")
@@ -331,15 +357,43 @@ def _generate(model, tokenizer, prompt: str, args, device) -> str:
         "use_cache": True,
         "pad_token_id": pad_token_id,
     }
+    if getattr(args, "stop_at_question", True):
+        from transformers import StoppingCriteria
+
+        stop_tokens = [
+            torch.tensor(
+                tokenizer.encode(sequence, add_special_tokens=False),
+                dtype=torch.long,
+                device=input_ids.device,
+            )
+            for sequence in STOP_SEQUENCES
+        ]
+        stop_tokens = [ids for ids in stop_tokens if ids.numel() > 0]
+
+        class _StopAtQuestion(StoppingCriteria):
+            def __call__(self, input_ids, scores, **kwargs):  # noqa: D401
+                for ids in stop_tokens:
+                    if input_ids.shape[1] < ids.numel():
+                        continue
+                    if torch.equal(input_ids[0, -ids.numel():], ids):
+                        return True
+                return False
+
+        if stop_tokens:
+            generate_kwargs["stopping_criteria"] = [_StopAtQuestion()]
+
     with torch.no_grad():
         output = model.generate(
             input_ids=input_ids,
             attention_mask=attention_mask,
             **generate_kwargs,
         )
-    return tokenizer.decode(
+    prediction = tokenizer.decode(
         output[0, input_ids.shape[1]:].tolist(), skip_special_tokens=True
     )
+    if getattr(args, "stop_at_question", True):
+        prediction = truncate_at_next_question(prediction)
+    return prediction
 
 
 # ---------------------------------------------------------------------------
@@ -506,6 +560,7 @@ def main(argv=None) -> int:
             "limit": args.limit,
             "shots": args.shots,
             "max_new_tokens": args.max_new_tokens,
+            "stop_at_question": bool(args.stop_at_question),
             "decode_threshold": args.decode_threshold,
             "decode_score_decay": args.decode_score_decay,
             "decode_reorder_every": args.decode_reorder_every,
@@ -628,6 +683,7 @@ def main(argv=None) -> int:
             "shots": args.shots,
             "max_new_tokens": args.max_new_tokens,
             "max_prompt_length": args.max_prompt_length,
+            "stop_at_question": bool(args.stop_at_question),
         },
         "rows": rows,
     }

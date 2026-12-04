@@ -205,13 +205,39 @@ LongBench 仍由 M0 评分器打分；每个 mode 的 run 名形如
 python eval_long_bench.py --model <run_name>
 ```
 
+### GSM8K 停止条件（2026-12-04 修复）
+
+5-shot `Question:/Answer:` 前缀是一个连续问答流。模型答完目标题后不会 EOS，而是继续生成下一道 `Question:`；旧版 runner 直接取整段文本最后一个数字，导致 `kivi_default` 只有 2/200（约 1%），所有模式一起失效。这不是量化或 M4 策略问题。
+
+修复：
+
+- `benchmarks/gsm8k.py` 默认启用 `--stop_at_question`：token 后缀命中 `\nQuestion:` / `\n\nQuestion:` 时停止；
+- 解码后再 `truncate_at_next_question()` 截断一次，作为 token 边界的安全网；
+- stop 开关写入 run meta 与 `gsm8k.json` 的 contract；旧结果（无该字段）不能与新结果 resume 混用。
+
+修复后重跑（建议新目录，避免旧 jsonl 被 resume 逻辑复用）：
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --limit 200 --max_new_tokens 256 --stop_at_question \
+    --out_dir results/sink/m4_v2 --resume \
+    > logs/m4_gsm8k_v2.log 2>&1 &
+```
+
+**旧的 `results/sink/m4/gsm8k/*.jsonl` 与 `gsm8k.json` 全部作废**，不要引用其 0–1% 数字。
+
 ## 9. 验收状态
 
 - [x] decode 每步额外计算与内存可测量（`DecodeMetrics` / `decode_overhead_bytes` / `ms_per_step`）；
 - [x] 状态迁移满足预算约束与单向转换规则（`dynamic_slots.validate()` + CPU 单测 + 仿真）；
 - [x] `combined_static` 与 full dynamic 同预算、可直接对比（`kivi_sink.m4` + `scripts/m4_matrix.py`）；
 - [x] 观察窗消融 `dynamic_immediate` 已实现；
-- [ ] 长输出任务上观察窗必要性的 GPU 结果（GSM8K / LongBench，待跑）；
+- [ ] 长输出任务上观察窗必要性的 GPU 结果（GSM8K / LongBench，待跑）；**2026-12-04 的旧 GSM8K 结果因缺少 stopping criteria 已作废，需按上节用 `--stop_at_question` 重跑**；
 - [ ] PPL / GSM8K / LongBench 的 GPU 数字与波动（待跑）；
 - [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断，待跑）。
 
