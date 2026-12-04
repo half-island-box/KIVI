@@ -177,6 +177,11 @@ python scripts/m5_validate.py \
 # attention 长输出/不同 bit 宽度的额外 smoke
 python scripts/m5_validate.py --seq-len 64 --steps 32 --budget 8 \
     --selection attention --tolerance 1e-3
+
+# float16 + 4k（GPU 数值环境更接近这个配置）
+python scripts/m5_validate.py --dtype float16 --seq-len 4096 --steps 128 \
+    --budget 16 --selection attention --tolerance 1e-2 \
+    --json-out results/sink/m5/validate_4k_fp16.json
 ```
 
 ### GPU（24GB 单卡；`nohup` 保持 ssh 断开后继续）
@@ -233,8 +238,9 @@ python eval_long_bench.py --model "$(basename "$run")"
 - prefill + 多步 decode（含保护 token 从 recent 移入 FP 池、M4 动态槽 overlay）
   与 dense fake-quant 输出一致；
 - 逻辑显存账本与真实 tensor 字节数一致；
-- 4k 合成长上下文（prefill 4096 + 128 步 decode，budget 16）稳定通过，
-  `decode_max_abs_error ≈ 9.7e-8`（`results/sink/m5/validate_4k.json`）；
+- 4k 合成长上下文（prefill 4096 + 128 步 decode，budget 16）稳定通过：
+  float32 `decode_max_abs_error ≈ 9.7e-8`（`results/sink/m5/validate_4k.json`），
+  float16 `≈ 6.1e-5`（`results/sink/m5/validate_4k_fp16.json`）；
 - 全仓 `python -m unittest discover -s tests`：370 项通过（3 项 skip）。
 
 待 GPU：
