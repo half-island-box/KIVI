@@ -100,6 +100,41 @@ class PrefillGeometryTest(unittest.TestCase):
             self.assertFalse(row_fp & row_quant)
             self.assertEqual(row_fp | row_quant, set(range(20)))
 
+    def test_batch_rows_keep_independent_partitions(self):
+        key, value, attention = _tensors(seq_len=20, batch=2)
+        indices = torch.tensor([[0, 1, 5], [2, 7, 9]], dtype=torch.long)
+        mask = torch.tensor(
+            [[True, True, True], [True, False, False]], dtype=torch.bool
+        )
+        selection = TokenSelection(indices=indices, mask=mask, force_prefix=0)
+        cache = DualPoolCache.from_prefill(
+            key,
+            value,
+            selection,
+            group_size=attention.group_size,
+            k_bits=attention.k_bits,
+            v_bits=attention.v_bits,
+            residual_length=attention.residual_length,
+        )
+        self.assertEqual(cache.static_positions[0], [0, 1, 5])
+        self.assertEqual(cache.static_positions[1], [2])
+        cache.validate()
+        segments = cache.segments()
+        fp_rows = _collect_positions(segments.k_fp)
+        quant_rows = _collect_positions(segments.k_quant)
+        v_fp_rows = _collect_positions(segments.v_fp)
+        v_quant_rows = _collect_positions(segments.v_quant)
+        for row in range(2):
+            self.assertEqual(fp_rows[row] | quant_rows[row], set(range(20)))
+            self.assertEqual(v_fp_rows[row] | v_quant_rows[row], set(range(20)))
+            self.assertFalse(fp_rows[row] & quant_rows[row])
+            self.assertEqual(fp_rows[row], v_fp_rows[row])
+            self.assertEqual(quant_rows[row], v_quant_rows[row])
+        # Row 1 protects fewer tokens, so its quantised pool is larger.
+        self.assertGreater(len(quant_rows[1]), len(quant_rows[0]))
+        # The padding mask is reflected in the batched segment shapes.
+        self.assertEqual(segments.k_fp.values.shape[2], len(fp_rows[0]))
+
     def test_quantised_codes_match_fake_quant_reference(self):
         key, value, attention = _tensors()
         selection = _selection([0, 1, 5, 12, 17])
