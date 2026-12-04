@@ -341,12 +341,13 @@ LongBench（2026-12-03 重跑主方法）：
 - 收益集中在 `repobench-p +1.44`、`qasper +0.73`、`multi_news +0.65`、`lcc +0.59`（vs KIVI）；`samsum −0.53`；
 - 与旧 fp=2/256 的 51.07 相比，新主方法 51.12 只高 0.05，方向与 PPL 的前缀冗余结论一致；
 - LongBench 单次评分、无误差棒，0.2–0.3 分差只作指示性证据；
-- `m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 曾带重复/损坏尾部，已按预期样本数截断并提交清理；`m3-method` 干净；旧 `result.json` 已按重跑预测重新评分。
+- `m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 曾带重复/损坏尾部，已按预期样本数截断并提交清理；`m3-method` 干净；旧 `result.json` 已按重跑预测重新评分；
+- **范围决定（2026-12-04）**：LongBench 不再跑其余机制行（prefix_attention / prefix_only / uniform / full_random / static）；主表保留 FP16、KIVI、method、fixed_window 已足够，其余消融由 PPL 回答。
 
-NIAH（2026-12-03，主方法）：
+NIAH（2026-12-04 定稿，主方法）：
 
 - 长度 1024/2048/4096、深度 0–1、seeds 0–2，共 45 case，**45/45 全对**；
-- ≤4k 单 needle 已饱和，只能证明保护未破坏检索，不能区分方法；
-- 8192 档与 fp16 / kivi_default / fixed_window 参考行仍缺；需用低显存生成补 8k，若仍全对则加难（multi-needle / distractor）。
+- **结论：≤4k 单 needle 未破坏检索能力**；该子集已饱和，不能用于方法排序；
+- 按决定不再补 8192 与参考行；结论仅限 ≤4k 单 needle，不推广到完整 RULER。
 
 不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的层间分配全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。

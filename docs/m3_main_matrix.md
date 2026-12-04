@@ -254,11 +254,13 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 4 --k_bits 2 --v_bits 2 --group_size 32 --residual_length 128 \
     --method method --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-    --lengths 1024,2048,4096,8192 --depths 0,0.25,0.5,0.75,1 \
+    --lengths 1024,2048,4096 --depths 0,0.25,0.5,0.75,1 \
     --case_seeds 0,1,2 --prefill_chunk 512 --generation low_memory --resume \
     --json_out results/sink/m3/niah/method.json \
     > logs/m3_niah_method.log 2>&1 &
 ```
+
+M3 的 NIAH 范围已收口为 **≤4k、单 needle、仅主方法**：45/45 全对，结论是“未破坏检索”，不是方法排序。8192 档与 fp16/kivi/fixed 参考行按决定不跑；如后续需要，可用同一命令把 `--lengths` 扩到 8192（低显存路径已支持）。
 
 **显存说明**：`--generation low_memory` 是默认值，也是 24GB 单卡跑 8k 的关键。HF `model.generate` 会在 prefill 上计算 `[T, vocab]` logits（8192×128256×fp16 ≈ 2.1GB），叠加 16GB 权重和 fake-quant 的 FP 副本后很容易 OOM。低显存路径改为：
 
@@ -371,25 +373,30 @@ prefix_hits = {
 
 数据质量：`m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 预测文件曾带重复/损坏尾部，已截断到预期样本数（500/200）并提交清理；`m3-method` 文件干净（500/200）。旧 `result.json` 与重跑预测不一致，已重新评分。
 
-### 8.3 NIAH（2026-12-03，主方法，≤4k）
+**范围决定（2026-12-04）**：LongBench 不再跑其余机制行（`prefix_attention` / `prefix_only` / `uniform_attention` / `full_random` / `static_attention`）。主表只保留 FP16、KIVI default、`method`、`fixed_window`；层间分配、前缀、随机与静态选择的消融由 PPL 回答，对照组已经足够。`scripts/m3_gpu_runs.sh` 的 LongBench stage 只跑 `method` 与 `fixed_window`。
+
+### 8.3 NIAH（结论：≤4k 单 needle 未破坏检索）
 
 `results/sink/m3/niah/method.json` 已有主方法结果：
 
 | 项 | 值 |
 | --- | --- |
-| 长度 | 1024 / 2048 / 4096（**无 8192**） |
+| 长度 | 1024 / 2048 / 4096 |
 | 深度 | 0 / 0.25 / 0.5 / 0.75 / 1 |
 | case seeds | 0 / 1 / 2 |
 | 样本数 | 45 |
 | 总准确率 | **1.000** |
 | 分长度 / 分深度 | 全部 **1.000** |
 
-判读：
+**M3 结论（2026-12-04 定稿）**：主方法在 ≤4k 单 needle NIAH 上 45/45 全对，**未破坏检索能力**。该子集已经饱和，不能用于方法排序，因此 M3 不再补 8192 与参考行，也不把它当作“优于 KIVI”的证据。
 
-- 主方法在 ≤4k 单 needle NIAH 上**完全饱和**，45/45 全对；这只能说明保护没有破坏检索，**不能区分方法优劣**。M0 早已指出 4k 下的 NIAH 接近送分题。
-- 缺少 8192 档，也缺少 FP16 / KIVI default / fixed_window 等参考行；因此 NIAH 目前不能进入方法比较表。
-- 下一步：用 `--generation low_memory` 补 8192（24GB 低显存路径），并至少补 `fp16` / `kivi_default` / `fixed_window`；如果 8k 仍全对，需要加难（multi-needle、distractor、或无显式 “magic number” 提示）才有区分度。
-- 该 artifact 生成时脚本尚未记录 `generation` 字段；当前脚本已补上，后续结果可核对是否走 low-memory 路径。
+限制必须写清楚：
+
+- 只覆盖 **≤4k、单 needle、固定 “magic number” 提示**；
+- 不覆盖 8k–128k、multi-needle、variable tracking 或完整 RULER；
+- 结论是“无退化检查通过”，不是“检索收益”。
+
+该 artifact 生成时脚本尚未记录 `generation` 字段；当前脚本已补上，后续若要重跑可核对是否走 low-memory 路径。
 
 ---
 
@@ -412,9 +419,9 @@ prefix_hits = {
 - [x] PPL 全矩阵（新口径）：method 7.0635，fixed_window 7.3477，full_random 7.3881±0.0051，uniform 7.0626，static 7.1048；
 - [x] `prefix_hits`：32/32 层在无强制前缀时选中位置 0/1；method 与 prefix_attention 差 1.8e-5；
 - [x] 主方法 LongBench：51.12（+0.39 vs KIVI，+0.29 vs fixed_window，恢复 66.7% 差距）；
-- [ ] LongBench 其余机制行（prefix_attention / prefix_only / uniform / full_random / static）尚未跑；
-- [ ] NIAH：仅主方法 ≤4k 且 45/45 全对（饱和）；8k 与 fp16 / kivi_default / fixed_window 参考行待补；
-- [ ] 三个差值（method−KIVI、method−fixed_window、method−prefix_attention）的最终显著性判读（PPL 已出，LongBench 待其余行）。
+- [x] LongBench 其余机制行（prefix_attention / prefix_only / uniform / full_random / static）**按范围决定不跑**；主表只保留 method / fixed_window / 两基线；
+- [x] NIAH：主方法 ≤4k 45/45 全对，结论为“未破坏检索”；按决定不补 8k 与参考行；
+- [x] 三个差值（method−KIVI、method−fixed_window、method−prefix_attention）：PPL 为 +0.3392 / +0.2842 / +1.8e-5；LongBench 为 method−KIVI +0.39、method−fixed_window +0.29。
 
 ---
 
@@ -425,7 +432,7 @@ prefix_hits = {
 3. **LongBench 仍是 4096 截断**，不能与 120k 的 LongBench 结果混表。
 4. **静态选择只冻结一次校准 prefill**：位置对长 prompt 的覆盖率有限；回填规则是位置顺序，不是分数。这是机制消融，不是新方法。
 5. **NIAH 是单 needle 子集**，不是完整 RULER；只回答“检索信号是否被保护改善”，不覆盖 multi-needle / variable tracking。`context_length` 指 haystack+needle，末尾的问题与 BOS 另计，因此 8192 档的总 prompt 略高于 8k（约 8.2k）。
-6. **NIAH 8k 在 24GB 上依赖低显存生成**：`--generation low_memory` 只对最后一个 prefill token 算 logits；若仍 OOM，按 6.4 的降级路径先跑 ≤4096，再单独对参考行补 8192。
+6. **NIAH 范围限定在 ≤4k 单 needle**：M3 只声明“未破坏检索”，不覆盖 8k、multi-needle 或完整 RULER。`--generation low_memory` 已支持 8k，若后续要扩展，按 6.4 的命令加大 `--lengths`。
 7. **短于预算的 prompt 会截断保护集合**：LongBench 个别提示可能短于 320 token，prototype 会把预算截到当前 prefill 长度（`fixed_window` 同时截断窗口），不会报错，但该样本实际保护槽位少于计划。表注应说明这一点。
 8. **PPL 基线走 prototype 零预算路径**，与真实 fused GEMV 存在 fp16 累加顺序差异；M3 的所有行共享这一路径，行间可比，绝对值与 `ppl_eval.py` 的 7.4027 只差实现噪声。
 9. MultiAlloc 未复现；不同预算口径的数字不混表。

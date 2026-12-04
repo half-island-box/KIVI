@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-01):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset. The main method is fixed as **A_l allocation + online attention selection with no forced prefix (320 slots)**; the forced-prefix setting is kept only as the `prefix_attention` observation. PPL is complete for the matrix (method 7.0635, fixed_window 7.3477, random 7.3881±0.0051, uniform 7.0626, static 7.1048); the main method's LongBench is 51.12 (KIVI 50.73 / FP16 51.32). The ≤4k NIAH subset is saturated at 45/45, so 8k and reference rows are still needed. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
+> **Project status (2026-12-04):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset. The main method is fixed as **A_l allocation + online attention selection with no forced prefix (320 slots)**; the forced-prefix setting is kept only as the `prefix_attention` observation. PPL is complete for the matrix (method 7.0635, fixed_window 7.3477, random 7.3881±0.0051, uniform 7.0626, static 7.1048); the main method's LongBench is 51.12 (KIVI 50.73 / FP16 51.32). The NIAH check is closed as “retrieval not damaged”: the main method is 45/45 on the ≤4k single-needle subset (saturated, not a ranking signal). M3 does not run 8k or NIAH reference rows, and LongBench keeps only the main method / fixed-window rows; the remaining mechanism ablations are answered by PPL. All M3 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md) and the [M3 notes](docs/m3_main_matrix.md).
 
 ## Overview
 
@@ -455,11 +455,11 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 4 --k_bits 2 --v_bits 2 --method method \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-    --lengths 1024,2048,4096,8192 --depths 0,0.25,0.5,0.75,1 \
+    --lengths 1024,2048,4096 --depths 0,0.25,0.5,0.75,1 \
     --case_seeds 0,1,2 --prefill_chunk 512 --generation low_memory --resume \
     --json_out results/sink/m3/niah/method.json > logs/m3_niah_method.log 2>&1 &
-# 8k NIAH on 24GB: --generation low_memory avoids the [T, vocab] prefill logits.
-# If it still OOMs, use --lengths 1024,2048,4096 for the protected rows.
+# M3 scope: <=4k single needle, main method only; conclusion is "retrieval not
+# damaged".  --generation low_memory can still be raised to 8192 if needed.
 
 # Join the three stages into the M3 table
 python scripts/m3_summary.py \
@@ -468,7 +468,7 @@ python scripts/m3_summary.py \
     --out_md results/sink/m3/summaries/combined.md
 ```
 
-LongBench keeps the `baseline_v1` contract: `max_length=4096` and the eight English tasks, scored by `eval_long_bench.py`; FP16 51.32 and KIVI-default 50.73 come from `baseline_v1`, so method rows are reported as deltas against both. The NIAH runner is a controlled ≤8k single-needle subset, not the full RULER suite. MultiAlloc is **not reproduced** in this phase because its budget granularity differs; the table does not mix its numbers. See the [M3 notes](docs/m3_main_matrix.md) (Chinese) for the matrix, metadata accounting, static-selection semantics and the pending GPU checklist.
+LongBench keeps the `baseline_v1` contract: `max_length=4096` and the eight English tasks, scored by `eval_long_bench.py`; FP16 51.32 and KIVI-default 50.73 come from `baseline_v1`, so method rows are reported as deltas against both. The M3 main table only runs `method` and `fixed_window`; the remaining mechanism rows are answered by PPL and are not re-run on LongBench. The NIAH result is a **≤4k single-needle “retrieval not damaged” check** (main method 45/45), not a full RULER comparison. MultiAlloc is **not reproduced** in this phase because its budget granularity differs; the table does not mix its numbers. See the [M3 notes](docs/m3_main_matrix.md) (Chinese) for the matrix, metadata accounting, static-selection semantics and the pending GPU checklist.
 
 ## Repository layout
 

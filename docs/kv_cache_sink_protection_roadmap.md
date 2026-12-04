@@ -925,7 +925,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 4. 优先评测仓库已有 LongBench 长输入短输出任务；沿用 `pred_long_bench.py` / `eval_long_bench.py` 的 8 任务口径（或 M3 明确子集），评分口径与 M0 一致。
 5. 补充 PPL 与 RULER/NIAH runner：
    - PPL 复用 decode-based WikiText-2 口径（512 prefill + 2048 decode，8 窗口；与 M0/M2 一致），相对 FP16 报 delta；
-   - RULER/NIAH：先实现可复现小子集（24GB 单卡下受 logits 张量限制，先做 ≤8k 的版本）；
+   - RULER/NIAH：先实现可复现小子集（24GB 单卡下受 logits 张量限制，先做 ≤8k 的版本）；**M3 实际收口为 ≤4k 单 needle、仅主方法，结论限定“未破坏检索”**，8k 与参考行不再作为 M3 阻塞项；
    - 输出逐任务分数与平均分。
 6. 机制消融：**静态组内 top-k vs 在线 prefill 选择**。静态版用与在线版相同的 attention 分数，但保护位置由校准集冻结；在线版按当前序列重新选 token。用同一预算、同一 prefix 口径比较，隔离的是“选择时机”而不是分数差异。
 7. 外部 baseline：MultiAlloc。优先在相同 KV 预算与相同量化后端下复现；若其实现绑定自身的层比特配置，则报告原文数字并明确标注预算口径差异，不把不同口径的数字直接混表。
@@ -942,13 +942,13 @@ results/sink/
 
 ### 验收标准
 
-> **实现状态（2026-12-04）**：主方法口径固定为 **A_l 分配 + 在线 attention 选择 + 不设固定前缀（fp=0, 320 槽）**。PPL 全矩阵已重跑；主方法 LongBench 51.12；NIAH 仅主方法 ≤4k 且 45/45 饱和。其余 LongBench 机制行、NIAH 8k 与参考行待补。
+> **实现状态（2026-12-04，收口）**：主方法口径固定为 **A_l 分配 + 在线 attention 选择 + 不设固定前缀（fp=0, 320 槽）**。PPL 全矩阵已重跑；主方法 LongBench 51.12；NIAH 主方法 ≤4k 45/45，结论为“未破坏检索”。**LongBench 其余机制行与 NIAH 8k/参考行按决定不再跑**，对照组已足够。
 
-- [ ] 主矩阵完成：FP16/BF16、KIVI default、本方法（fp=0, 320）、`fixed_window` 主对照；上界 / 机制拆解行（`all_prefill`、`prefix_attention`、prefix-only、full random、`uniform` 层间消融）齐全（**PPL 全矩阵已出；LongBench 仅有 method/fixed_window；NIAH 仅 method ≤4k**）；
+- [x] 主矩阵完成（收口口径）：PPL 全矩阵；LongBench 主表为 FP16、KIVI default、`method`、`fixed_window`；NIAH 为主方法 ≤4k 无退化检查；其余机制行由 PPL 回答、不在 LongBench 重复；
 - [x] M3 不重跑 `random` / `reverse` / `quant_error` / `combined` 分配策略；正文引用 M2 的 PPL 诊断（层间分配全距 0.0018）并注明；
 - [x] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动（`kivi_sink/m3.py` 的 `run_seeds` / `aggregate_seed_records`）；
-- [ ] 主表格包含精度（LongBench / PPL / RULER-NIAH）、理论 FP bytes/token、metadata 估计（**PPL 全矩阵 + 主方法 LongBench + 主方法 NIAH 已出；其余 LongBench/NIAH 行待补**）；
-- [ ] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列，方法间差异以此为准，不只报绝对分数（**method 与 fixed_window 两列已出；其余机制行待跑**）；
+- [x] 主表格包含精度（LongBench / PPL / NIAH）、理论 FP bytes/token、metadata 估计（**PPL 全矩阵 + LongBench 主表 + 主方法 NIAH 无退化检查已齐；NIAH 结论限定 ≤4k 单 needle**）；
+- [x] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列（**method 与 fixed_window 两列已出；其余机制行按决定不跑**）；
 - [x] 量化三个差值：本方法 vs KIVI default；本方法 vs `fixed_window`；本方法 vs `prefix_attention`（**PPL +0.3392 / +0.2842 / +1.8e-5；LongBench method vs KIVI +0.39、vs fixed +0.29**）；
 - [x] 固定前缀作为**发现结论**明确：无强制前缀时层间异质选择自然选中 0、1；`prefix_hits = 32/32 layers`，`method vs prefix_attention` PPL 差 1.8e-5；`prefix_only` 单独 +0.2950。LongBench 的 prefix_attention 行未单独重跑，但 PPL 与逐层位置已足以支撑该结论；
 - [x] 层间异质性只跑 `attention` vs `uniform` 一次，结合 M2 的 0.0018 给出“噪声内 / 外”的明确结论（**uniform 7.0626 vs method 7.0635，差 0.0009，噪声内 → 无检出收益**）；

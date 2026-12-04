@@ -97,24 +97,13 @@ run_longbench_row() {
 }
 
 run_longbench() {
-    echo "[m3] LongBench protected rows"
-    for method in method fixed_window prefix_attention prefix_only uniform_attention static_attention; do
+    # M3 main-table scope (2026-12-04): method vs fixed_window plus the two
+    # reference rows are enough.  Layer-allocation / prefix / static / random
+    # mechanism rows are answered by PPL and are intentionally not re-run on
+    # LongBench.  Run them by hand with scripts/m3_longbench.py if needed.
+    echo "[m3] LongBench main rows (method, fixed_window)"
+    for method in method fixed_window; do
         run_longbench_row "$method"
-    done
-    # Chance baseline: three selection seeds, as required by the roadmap.
-    for seed in 0 1 2; do
-        python scripts/m3_longbench.py \
-            --model_name_or_path "$model" \
-            --device "$gpu" --k_bits "$k_bits" --v_bits "$v_bits" \
-            --group_size "$group_size" --residual_length "$residual_length" \
-            --method full_random --run_suffix "m3-full_random-s${seed}" \
-            --seed "$seed" --max_length "$max_length" \
-            --prefill_chunk "$prefill_chunk" --resume --a_l_json "$a_l_json"
-        local run
-        run=$(ls -td "pred/${model##*/}_m3-full_random-s${seed}_"* 2>/dev/null | head -1)
-        if [[ -n "$run" ]]; then
-            python eval_long_bench.py --model "$(basename "$run")"
-        fi
     done
 }
 
@@ -137,20 +126,18 @@ run_niah_row() {
         --device "$gpu" --k_bits "$k_bits" --v_bits "$v_bits" \
         --group_size "$group_size" --residual_length "$residual_length" \
         --method "$method" --seed "$seed" \
-        --lengths 1024,2048,4096,8192 \
+        --lengths 1024,2048,4096 \
         --depths 0,0.25,0.5,0.75,1 --case_seeds 0,1,2 \
         --prefill_chunk "$prefill_chunk" --resume \
         --json_out "$out/niah/${tag}.json" "${extra[@]}"
 }
 
 run_niah() {
-    echo "[m3] NIAH subset"
-    for method in fp16 kivi_default method fixed_window prefix_attention prefix_only uniform_attention static_attention; do
-        run_niah_row "$method"
-    done
-    for seed in 0 1 2; do
-        run_niah_row full_random "$seed"
-    done
+    # NIAH is a "retrieval not damaged" check, not a comparison table:
+    # main method on the <=4k single-needle subset is sufficient.  The runner
+    # still supports fp16 / kivi_default / fixed_window manually.
+    echo "[m3] NIAH subset (main method, <=4k)"
+    run_niah_row method
 }
 
 case "$stage" in
