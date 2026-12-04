@@ -118,6 +118,8 @@ class LayerOptions:
         ).validate(residual_length=residual_length)
 
     def validate(self) -> "LayerOptions":
+        if not isinstance(self.dual_pool, bool):
+            raise ValueError(f"dual_pool must be a bool, got {self.dual_pool!r}")
         if self.budget < 0:
             raise ValueError(f"budget must be >= 0, got {self.budget}")
         if self.force_prefix < 0:

@@ -624,6 +624,11 @@ def _record_matches(record: Dict[str, object], args) -> bool:
     if record.get("selection_offset", spec.selection_offset) != spec.selection_offset:
         return False
     for field in _MATCH_FIELDS:
+        if field == "dual_pool":
+            # Records written before M5 have no field; treat them as dense.
+            if bool(record.get(field, False)) != bool(getattr(args, field, False)):
+                return False
+            continue
         if record.get(field) != getattr(args, field, None):
             return False
     model = record.get("model")

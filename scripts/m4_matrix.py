@@ -269,6 +269,11 @@ _MATCH_FIELDS = (
 
 def _record_matches(record, args, fingerprint: str) -> bool:
     for field in _MATCH_FIELDS:
+        if field == "dual_pool":
+            # Records written before M5 have no field; treat them as dense.
+            if bool(record.get(field, False)) != bool(getattr(args, field, False)):
+                return False
+            continue
         expected = fingerprint if field == "plan_fingerprint" else getattr(args, field, None)
         if record.get(field) != expected:
             return False

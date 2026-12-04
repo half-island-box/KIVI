@@ -101,30 +101,46 @@ def _mask_terms(
     attention_mask: Optional[torch.Tensor],
     positions: torch.Tensor,
     query_len: int,
+    key_length: int,
 ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
     """Turn an HF 2D/4D attention mask into per-token visibility or logit bias.
+
+    The dense prototype slices the *last* ``key_length`` mask entries; M5
+    gathers by absolute position from the same tail, so a mask that is longer
+    than the logical cache still matches.
 
     Returns ``(visible [B, 1, 1, N] bool | None, bias [B, 1, Q, N] | None)``.
     """
     if attention_mask is None:
         return None, None
+    positional = positions.clamp(min=0, max=max(key_length - 1, 0))
     if attention_mask.dim() == 2:
-        key_len = int(attention_mask.shape[-1])
-        valid = attention_mask[:, -key_len:].to(torch.bool)
-        index = positions.clamp(min=0, max=max(key_len - 1, 0))
-        gathered = torch.gather(valid, 1, index)
-        gathered = gathered & (positions >= 0)
+        mask_key_len = int(attention_mask.shape[-1])
+        if mask_key_len < key_length:
+            raise ValueError(
+                f"2D attention mask has {mask_key_len} keys, expected at least "
+                f"key_length={key_length}"
+            )
+        valid = attention_mask[:, -key_length:].to(torch.bool)
+        gathered = torch.gather(valid, 1, positional)
+        gathered = gathered & (positions >= 0) & (positions < key_length)
         return gathered[:, None, None, :], None
     if attention_mask.dim() == 4:
-        key_len = int(attention_mask.shape[-1])
+        mask_key_len = int(attention_mask.shape[-1])
+        if mask_key_len < key_length:
+            raise ValueError(
+                f"4D attention mask has {mask_key_len} keys, expected at least "
+                f"key_length={key_length}"
+            )
         query_axis = int(attention_mask.shape[-2])
-        bias = attention_mask[:, :, max(query_axis - query_len, 0) :, :]
+        bias = attention_mask[
+            :, :, max(query_axis - query_len, 0) :, -key_length:
+        ]
         batch, _, q_rows, _ = bias.shape
-        index = positions.clamp(min=0, max=max(key_len - 1, 0))
-        index = index[:, None, None, :].expand(batch, 1, q_rows, -1)
+        index = positional[:, None, None, :].expand(batch, 1, q_rows, -1)
         gathered = torch.gather(bias, 3, index)
-        invalid = (positions < 0)[:, None, None, :]
-        gathered = gathered.masked_fill(invalid, float("-inf"))
+        invalid = (positions < 0) | (positions >= key_length)
+        gathered = gathered.masked_fill(invalid[:, None, None, :], float("-inf"))
         return None, gathered.to(torch.float32)
     raise ValueError(
         "attention_mask must be 2D [batch, key] or 4D "
@@ -164,7 +180,6 @@ def _segment_logits(
     return logits.masked_fill(~visible, float("-inf"))
 
 
-@torch.no_grad()
 def _merge_logits(
     acc: torch.Tensor,
     running_sum: torch.Tensor,
@@ -267,9 +282,11 @@ def segmented_attention(
         key_length = max_position + 1
     key_length = int(key_length)
 
-    visible_fp, bias_fp = _mask_terms(attention_mask, fp_key.positions, query_len)
+    visible_fp, bias_fp = _mask_terms(
+        attention_mask, fp_key.positions, query_len, key_length
+    )
     visible_quant, bias_quant = _mask_terms(
-        attention_mask, quant_key.positions, query_len
+        attention_mask, quant_key.positions, query_len, key_length
     )
 
     fp_logits = _segment_logits(
@@ -280,13 +297,20 @@ def segmented_attention(
     )
 
     accumulator = torch.zeros(
-        (batch, query_heads, query_len, head_dim), dtype=torch.float32
+        (batch, query_heads, query_len, head_dim),
+        dtype=torch.float32,
+        device=query.device,
     )
     running_sum = torch.zeros(
-        (batch, query_heads, query_len), dtype=torch.float32
+        (batch, query_heads, query_len),
+        dtype=torch.float32,
+        device=query.device,
     )
     running_max = torch.full(
-        (batch, query_heads, query_len), float("-inf"), dtype=torch.float32
+        (batch, query_heads, query_len),
+        float("-inf"),
+        dtype=torch.float32,
+        device=query.device,
     )
     group_rep = query_heads // fp_key.num_heads
     accumulator, running_sum, running_max = _merge_logits(
@@ -317,7 +341,9 @@ def segmented_attention(
         if key_length < 1:
             raise ValueError("return_probabilities requires key_length >= 1")
         probabilities = torch.zeros(
-            (batch, query_heads, query_len, key_length), dtype=torch.float32
+            (batch, query_heads, query_len, key_length),
+            dtype=torch.float32,
+            device=query.device,
         )
         for logits, segment in ((fp_logits, fp_key), (quant_logits, quant_key)):
             if logits.shape[-1] == 0:

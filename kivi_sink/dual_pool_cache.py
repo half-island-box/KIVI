@@ -264,27 +264,6 @@ class DualPoolSegments:
         return self.k_quant, self.v_quant
 
 
-def _gather_positions(
-    value_map: Dict[int, torch.Tensor],
-    positions: Sequence[int],
-    device,
-) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Concatenate a position->``[H, 1, D]`` map in the requested order."""
-    sorted_positions = sorted(int(position) for position in positions)
-    if value_map:
-        sample = next(iter(value_map.values()))
-        empty = sample.new_empty((sample.shape[0], 0, sample.shape[2]))
-    else:  # pragma: no cover - a legal cache always has at least one position
-        empty = torch.empty((0, 0, 0))
-    if not sorted_positions:
-        return empty, torch.empty(0, dtype=torch.long, device=device)
-    values = torch.cat([value_map[position] for position in sorted_positions], dim=1)
-    positions_tensor = torch.as_tensor(
-        sorted_positions, dtype=torch.long, device=device
-    )
-    return values, positions_tensor
-
-
 def _pad_rows(
     rows: Sequence[Tuple[torch.Tensor, torch.Tensor]],
     *,
@@ -635,16 +614,18 @@ class DualPoolCache:
         claim that both sides share one precision boundary.
         """
         layouts = []
+        joint_quant_len = min(self.quant_len_k, self.quant_len_v)
         for row in range(self.batch_size):
-            k_values, k_fp = self._side_value_map(row, dynamic, "k")
-            v_values, v_fp = self._side_value_map(row, dynamic, "v")
-            self._check_coverage(row, "k", k_values)
-            self._check_coverage(row, "v", v_values)
-            joint_fp = {position for position in k_values if k_fp[position] or v_fp[position]}
-            protected = sorted(position for position in joint_fp if position < min(
-                self.quant_len_k, self.quant_len_v
-            ))
-            joint_quant_len = min(self.quant_len_k, self.quant_len_v)
+            _, k_fp = self._side_read(row, dynamic, "k")
+            _, v_fp = self._side_read(row, dynamic, "v")
+            joint_fp = k_fp | v_fp
+            if not bool(joint_fp[joint_quant_len:].all()):
+                raise AssertionError(
+                    f"row {row}: recent positions must be FP on at least one side"
+                )
+            protected = joint_fp[:joint_quant_len].nonzero(
+                as_tuple=False
+            ).reshape(-1)
             layouts.append(
                 SegmentLayout(self.length, joint_quant_len, protected).validate()
             )
@@ -658,32 +639,22 @@ class DualPoolCache:
         v_quant_rows: List[Tuple[torch.Tensor, torch.Tensor]] = []
 
         for row in range(self.batch_size):
-            k_values, k_fp = self._side_value_map(row, dynamic, "k")
-            v_values, v_fp = self._side_value_map(row, dynamic, "v")
-            self._check_coverage(row, "k", k_values)
-            self._check_coverage(row, "v", v_values)
-
-            fp_positions = [
-                position
-                for position in range(self.length)
-                if k_fp.get(position, False) or v_fp.get(position, False)
-            ]
-            quant_positions = [
-                position
-                for position in range(self.length)
-                if position not in set(fp_positions)
-            ]
+            k_dense, k_fp = self._side_read(row, dynamic, "k")
+            v_dense, v_fp = self._side_read(row, dynamic, "v")
+            joint_fp = k_fp | v_fp
+            fp_positions = joint_fp.nonzero(as_tuple=False).reshape(-1)
+            quant_positions = (~joint_fp).nonzero(as_tuple=False).reshape(-1)
             k_fp_rows.append(
-                _gather_positions(k_values, fp_positions, self.device)
+                (k_dense[:, fp_positions, :], fp_positions)
             )
             k_quant_rows.append(
-                _gather_positions(k_values, quant_positions, self.device)
+                (k_dense[:, quant_positions, :], quant_positions)
             )
             v_fp_rows.append(
-                _gather_positions(v_values, fp_positions, self.device)
+                (v_dense[:, fp_positions, :], fp_positions)
             )
             v_quant_rows.append(
-                _gather_positions(v_values, quant_positions, self.device)
+                (v_dense[:, quant_positions, :], quant_positions)
             )
 
         kwargs = dict(
@@ -699,10 +670,16 @@ class DualPoolCache:
             v_quant=_pad_rows(v_quant_rows, **kwargs),
         )
 
-    def _side_value_map(
+    def _side_read(
         self, row: int, dynamic: Optional[DynamicOverlay], side: str
-    ) -> Tuple[Dict[int, torch.Tensor], Dict[int, bool]]:
-        """Read values and FP flags for every position on one side."""
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Reconstruct one side's full read tensor and FP flags.
+
+        Returns ``(values [heads, length, head_dim], is_fp [length] bool)``.
+        The reconstruction is vectorised: quantised codes are dequantised and
+        scattered to their absolute positions, then the FP sources overwrite
+        their positions (recent window, static protection, dynamic overlay).
+        """
         if side == "k":
             fp_row = self.k_fp[row]
             quant_row = self.k_rows[row]
@@ -716,50 +693,40 @@ class DualPoolCache:
         else:
             raise ValueError(f"side must be 'k' or 'v', got {side!r}")
 
-        values: Dict[int, torch.Tensor] = {}
-        is_fp: Dict[int, bool] = {}
-        for index, position in enumerate(fp_row.positions.tolist()):
-            values[int(position)] = fp_row.values[:, index : index + 1, :]
-            is_fp[int(position)] = True
-
-        dynamic_positions = set(self._dynamic_positions(row, dynamic))
-        if dynamic is not None:
-            source = dynamic.key if side == "k" else dynamic.value
-            for position in dynamic_positions:
-                if position >= quant_len or self._is_static(row, position):
-                    # Already covered by the recent window or the static pool.
-                    continue
-                slot = self._dynamic_slot(dynamic, row, position)
-                values[position] = source[row, :, slot, :].unsqueeze(1)
-                is_fp[position] = True
-
-        if recent is not None:
-            for index in range(self.length - quant_len):
-                position = quant_len + index
-                if position not in values:
-                    values[position] = recent[row, :, index : index + 1, :]
-                    is_fp[position] = True
+        values = torch.zeros(
+            (self.num_heads, self.length, self.head_dim),
+            dtype=self.value_dtype,
+            device=self.device,
+        )
+        is_fp = torch.zeros(self.length, dtype=torch.bool, device=self.device)
 
         if quant_row.num_tokens:
-            quant_values = quant_row.dequantize()
-            for index, position in enumerate(quant_row.positions.tolist()):
-                position = int(position)
-                if position in dynamic_positions:
-                    # The dynamic overlay owns this position (FP wins).
-                    continue
-                values[position] = quant_values[:, index : index + 1, :]
-                is_fp[position] = False
-        return values, is_fp
-
-    def _check_coverage(
-        self, row: int, side: str, values: Dict[int, torch.Tensor]
-    ) -> None:
-        if len(values) != self.length:
-            missing = sorted(set(range(self.length)) - set(values))
-            raise AssertionError(
-                f"row {row} {side}: value map covers {len(values)}/{self.length} "
-                f"positions; missing {missing[:8]}"
+            values[:, quant_row.positions, :] = quant_row.dequantize().to(
+                self.value_dtype
             )
+
+        if recent is not None:
+            recent_count = self.length - quant_len
+            if recent_count > 0:
+                values[:, quant_len :, :] = recent[row][:, :recent_count, :].to(
+                    self.value_dtype
+                )
+                is_fp[quant_len:] = True
+
+        if fp_row.num_tokens:
+            values[:, fp_row.positions, :] = fp_row.values.to(self.value_dtype)
+            is_fp[fp_row.positions] = True
+
+        if dynamic is not None:
+            source = dynamic.key if side == "k" else dynamic.value
+            for position in self._dynamic_positions(row, dynamic):
+                if position >= quant_len or self._is_static(row, position):
+                    # Recent already holds the same FP token; static wins.
+                    continue
+                slot = self._dynamic_slot(dynamic, row, position)
+                values[:, position, :] = source[row, :, slot, :].to(self.value_dtype)
+                is_fp[position] = True
+        return values, is_fp
 
     # ------------------------------------------------------------------
     # validation / accounting
