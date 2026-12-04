@@ -420,6 +420,7 @@ def main(argv=None) -> int:
         "case_seeds": seeds,
         "max_new_tokens": args.max_new_tokens,
         "prefill_chunk": args.prefill_chunk,
+        "generation": args.generation,
         "plan": plan.to_dict() if plan is not None else None,
         "metadata": metadata,
         **summary,

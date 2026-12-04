@@ -303,7 +303,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ---
 
-## M3：主 baseline 矩阵（PPL 首批；LongBench / NIAH 待跑）
+## M3：主 baseline 矩阵（PPL 全矩阵 + 主方法 LongBench；NIAH 饱和）
 
 M3 的矩阵与三条评测链路已冻结在 `kivi_sink/m3.py` / `scripts/m3_*.py`，完整口径见 `docs/m3_main_matrix.md`。
 
@@ -311,34 +311,42 @@ M3 的矩阵与三条评测链路已冻结在 `kivi_sink/m3.py` / `scripts/m3_*.
 
 | 行 | 层间分配 | token 选择 | force_prefix | 槽位 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `method` | `attention` | `attention` | **0** | **320** | PPL 7.0635（沿用旧 budget-only 同配置结果） |
-| `fixed_window` | `uniform` | `fixed_window [2,12)` | 0 | 320 | PPL 7.3477 |
+| `method` | `attention` | `attention` | **0** | **320** | **PPL 7.0635**；LongBench **51.12**；NIAH 1.000（≤4k） |
+| `fixed_window` | `uniform` | `fixed_window [2,12)` | 0 | 320 | PPL 7.3477；LongBench 50.84 |
 | `prefix_attention` | `attention` | `attention` | 2 | 256+64 | PPL 7.0635；前缀观察 |
 | `prefix_only` | — | 前缀 | 2 | 0+64 | PPL 7.1076 |
 | `all_prefill` | — | 全 prefill | 0 | 512/层 | PPL 7.0314（仅 PPL） |
-| `full_random` | `attention` | `random`（3 seeds） | 0 | 320 | 待按新口径重跑 |
-| `uniform_attention` | `uniform` | `attention` | 0 | 320 | 待按新口径重跑 |
-| `static_attention` | `attention` | 冻结 top-k | 0 | 320 | 待按新口径重跑 |
+| `full_random` | `attention` | `random`（3 seeds） | 0 | 320 | **PPL 7.3881 ± 0.0051** |
+| `uniform_attention` | `uniform` | `attention` | 0 | 320 | **PPL 7.0626** |
+| `static_attention` | `attention` | 冻结 top-k | 0 | 320 | **PPL 7.1048** |
 
-PPL 首批判读（8×2048）：
+PPL 判读（8×2048，2026-12-03 重跑）：
 
-- 主方法 vs KIVI default **+0.3392**，恢复 `all_prefill` 收益的 **91.4%**；
-- 主方法 vs fixed_window **+0.2842**，选 token 是决定性因素；
-- 主方法 vs `prefix_attention` **+1.8e-5**：同 320 槽下强制前缀没有额外收益；`prefix_only` 单独为 +0.2950，说明 0、1 是强 sink，但层间异质选择已自然覆盖它们（逐层 `prefix_hits` 需新口径冻结产物核对）；
-- 旧口径下 `uniform_attention` 与 method 差 0.0011（噪声内），`static_attention` 与 full_random 接近、比 method 差 0.0425；两行需按 fp=0,320 重跑后定稿。
+- 主方法 vs KIVI default **+0.3392**，恢复 `all_prefill` 收益的 **91.4%**，恢复 KIVI→FP16 损失的 69.8%；
+- 主方法 vs fixed_window **+0.2842**；主方法 vs random **+0.3246**（约为 3-seed 波动的 64 倍）；
+- **固定前缀被选择过程完全吸收**：冻结产物 `prefix_hits` 显示 **32/32 层**在无强制前缀时都选中位置 0/1；`method` 与 `prefix_attention` 同 320 槽，PPL 差 **1.8e-5**。`prefix_only` 单独为 +0.2950；
+- **随机选 token 的无前缀版本大幅退化**：`full_random` 7.3881，比旧 fp=2/256 的 7.1029 差很多，甚至差于 fixed_window（7.3477）和 prefix_only（7.1076）。旧随机基线的收益几乎全部来自强制前缀，320 个随机槽本身几乎没有价值；
+- **层间分配仍无信号**：`uniform_attention` 7.0626 名义上还比 method 低 0.0009，远在 0.0018 噪声带内；
+- **静态冻结位置迁移性差**：`static_attention` 7.1048，比在线差 +0.0413，仅略好于 prefix_only。
 
-LongBench（2026-12-03 合入远程预测）：
+LongBench（2026-12-03 重跑主方法）：
 
-| 方法 | 平均 | Δ vs KIVI | Δ vs FP16 | 备注 |
+| 方法 | 平均 | Δ vs KIVI | Δ vs FP16 | 恢复 KIVI→FP16 差距 |
 | --- | --- | --- | --- | --- |
-| FP16 | 51.32 | — | 0 | `baseline_v1` |
-| KIVI default | 50.73 | 0 | −0.59 | `baseline_v1` |
-| `prefix_attention`（旧 fp=2/256） | 51.07 | +0.34 | −0.24 | 远程 `m3-method`，按新口径映射 |
-| `fixed_window` | 50.84 | +0.11 | −0.48 | 远程 `m3-fixed_window` |
+| FP16 | 51.32 | — | 0 | — |
+| KIVI default | 50.73 | 0 | −0.59 | 0% |
+| **method（fp=0, 320）** | **51.12** | **+0.39** | −0.20 | **66.7%** |
+| `fixed_window` | 50.84 | +0.11 | −0.48 | 17.9% |
 
-- 方向与 PPL 一致：`prefix_attention` > fixed_window，但 LongBench 只有单次评分，0.2–0.3 分差只作指示性证据；
-- 新主方法（fp=0, 320）LongBench 尚未跑，不能把 51.07 当作新主方法分数；
-- `m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 远程文件带重复/损坏尾部，已按预期样本数截断并提交清理；`m3-method` 文件干净；
-- NIAH 仍待跑。
+- 收益集中在 `repobench-p +1.44`、`qasper +0.73`、`multi_news +0.65`、`lcc +0.59`（vs KIVI）；`samsum −0.53`；
+- 与旧 fp=2/256 的 51.07 相比，新主方法 51.12 只高 0.05，方向与 PPL 的前缀冗余结论一致；
+- LongBench 单次评分、无误差棒，0.2–0.3 分差只作指示性证据；
+- `m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 曾带重复/损坏尾部，已按预期样本数截断并提交清理；`m3-method` 干净；旧 `result.json` 已按重跑预测重新评分。
+
+NIAH（2026-12-03，主方法）：
+
+- 长度 1024/2048/4096、深度 0–1、seeds 0–2，共 45 case，**45/45 全对**；
+- ≤4k 单 needle 已饱和，只能证明保护未破坏检索，不能区分方法；
+- 8192 档与 fp16 / kivi_default / fixed_window 参考行仍缺；需用低显存生成补 8k，若仍全对则加难（multi-needle / distractor）。
 
 不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的层间分配全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。

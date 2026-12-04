@@ -1,10 +1,10 @@
 {
-    "repobench-p": 53.7,
-    "multi_news": 27.19,
-    "triviaqa": 90.22,
-    "qasper": 42.64,
-    "lcc": 61.52,
-    "samsum": 43.46,
+    "lcc": 61.62,
+    "qasper": 42.22,
+    "samsum": 43.61,
+    "triviaqa": 90.34,
+    "qmsum": 21.47,
     "trec": 68.5,
-    "qmsum": 21.36
+    "multi_news": 27.28,
+    "repobench-p": 53.94
 }

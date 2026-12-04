@@ -1,7 +1,7 @@
 # M3：主 baseline 矩阵与长上下文精度实验
 
 > 对应路线图：`docs/kv_cache_sink_protection_roadmap.md` 的 M3。
-> 状态日期：2026-12-03。**主方法口径已固定；PPL 首批已出，部分行需按新口径重跑；LongBench / NIAH 待执行**（本机为 macOS，无 CUDA）。
+> 状态日期：2026-12-04。**主方法口径已固定；PPL 全矩阵与主方法 LongBench 已重跑；NIAH 仅主方法 ≤4k 且饱和，8k 与参考行待补**（本机为 macOS，无 CUDA）。
 
 ---
 
@@ -309,38 +309,35 @@ prefix_hits = {
 
 ## 8. 结果汇总
 
-### 8.1 PPL（2026-12-02 首批，按新口径复用）
+### 8.1 PPL（2026-12-03 全矩阵重跑）
 
-新口径下 `method = fp=0, 320` 与旧 `budget_only_attention` 完全同配置，因此直接沿用其 7.0635；旧 `method = fp=2, 256` 现在对应 `prefix_attention`，同样为 7.0635。`full_random` / `uniform_attention` / `static_attention` 的配置从 fp=2/256 改为 fp=0/320，需要按新口径重跑。
+`method` 以 fp=0/320 重跑（7.0635）；`prefix_attention`（旧 fp=2/256）也重跑为 7.0635；`full_random` / `uniform_attention` / `static_attention` 已按 fp=0/320 重跑。cuda:7，峰值显存 20.33GB。
 
 | 方法 | 口径 | PPL | ΔPPL vs KIVI | 备注 |
 | --- | --- | --- | --- | --- |
 | FP16 | 16 bit | 6.9165 | — | M0 参考 |
 | KIVI default | fp=0, 0 槽 | 7.4027 | 0 | 基线 |
-| **method** | fp=0, 320 槽 | **7.0635** | **+0.3392** | 主方法，沿用旧 budget-only 结果 |
+| **method** | fp=0, 320 槽 | **7.0635** | **+0.3392** | 主方法（2026-12-03 重跑） |
 | fixed_window | fp=0, 320 槽 | 7.3477 | +0.0550 | 主对照 |
 | all_prefill | 全 prefill | 7.0314 | +0.3713 | 上界 |
 | prefix_attention | fp=2, 256 槽 | 7.0635 | +0.3392 | 旧设置；与主方法差 **1.8e-5** |
 | prefix_only | fp=2, 0 槽 | 7.1076 | +0.2950 | 强制前缀单独贡献 |
-| full_random (3 seeds) | fp=2, 256 槽 | 7.1029 ± 0.0031 | +0.2998 | **需按 fp=0,320 重跑** |
-| uniform_attention | fp=2, 256 槽 | 7.0646 | +0.3381 | **需按 fp=0,320 重跑** |
-| static_attention | fp=2, 256 槽 | 7.1059 | +0.2968 | **需按 fp=0,320 重跑** |
+| **full_random (3 seeds)** | fp=0, 320 槽 | **7.3881 ± 0.0051** | **+0.0146** | 重跑；seed 0/1/2 = 7.3829/7.3884/7.3930 |
+| **uniform_attention** | fp=0, 320 槽 | **7.0626** | **+0.3401** | 重跑；层间异质性消融 |
+| **static_attention** | fp=0, 320 槽 | **7.1048** | **+0.2979** | 重跑；静态 top-k |
 
 判读：
 
-- **主方法恢复 `all_prefill` 收益的 91.4%**（0.3392 / 0.3713），恢复 KIVI→FP16 损失的 69.8%；
-- **固定前缀不提供额外收益**：`method` 与 `prefix_attention` 同 320 槽，PPL 差 **1.8e-5**；`prefix_only` 单独为 +0.2950，说明 0、1 确实是强 sink。逐层证据 `prefix_hits`（无强制前缀时多少层仍选中 0/1）需在新口径的冻结产物重跑后读取；当前 PPL 等价已经说明强制前缀没有带来可测的额外收益。
-- **选 token 是决定性的**：method vs fixed_window **+0.2842**；
-- 旧口径下 `static_attention ≈ full_random`、`method − static = +0.0425`，说明冻结位置迁移性差；该结论需按新口径复核；
-- 旧口径下 `uniform_attention` 与 method 差 0.0011，落在 M2 的 0.0018 噪声带内；新口径需重跑后再下结论。
+- **主方法恢复 `all_prefill` 收益的 91.4%**（0.3392 / 0.3713），恢复 KIVI→FP16 损失的 69.8%。
+- **固定前缀被选择过程完全吸收**：冻结产物 `prefix_hits = {position_0_layers: 32, position_1_layers: 32, num_layers: 32}`，即无强制前缀时 **32/32 层都自然选中位置 0 和 1**；`method` 与 `prefix_attention` 同 320 槽，PPL 只差 **1.8e-5**。这从逐层位置和 PPL 两个角度支持“固定前缀是发现结论，不是设计组件”。
+- **层间异质性仍无线索**：`uniform_attention` 7.0626 vs `method` 7.0635，uniform 名义上还低 **0.0009**，远在 M2 的 0.0018 噪声带内。A_l 分配本身没有检出收益。
+- **选 token 是决定性的**：`method` vs fixed_window **+0.2842**。
+- **随机选 token 的无前缀版本大幅退化**：`full_random` 7.3881 ± 0.0051，比旧口径（fp=2/256，7.1029）差很多，甚至比 fixed_window（7.3477）和 prefix_only（7.1076）都差。说明旧随机基线的收益几乎全部来自强制前缀；320 个随机槽本身几乎没有价值。主方法比随机均值好 **+0.3246**，约为 3-seed 波动的 64 倍。
+- **静态冻结位置迁移性差**：`static_attention` 7.1048，比在线选择差 **+0.0413**，仅比 prefix_only 好 0.0028、比随机好 0.2833。冻结位置能保留部分 sink，但远不如在线重选。
 
-### 8.2 LongBench（2026-12-03 合入远程预测）
+### 8.2 LongBench（2026-12-03 重跑）
 
-远程提交补了 `m3-method` 与 `m3-fixed_window` 两个预测目录。按新口径核对 `run_meta.json`：
-
-- `m3-method` 的 plan 是 **fp=2, 256 动态槽**，对应现在的 `prefix_attention`（旧主设置），**不是**新主方法（fp=0, 320）；
-- `m3-fixed_window` 是 fp=0, 320，配置有效；
-- 新主方法的 LongBench **尚未跑**。
+`m3-method` 预测已按新口径重跑（`run_meta.plan`：fp=0，ΣP=320），旧的 fp=2/256 预测被覆盖；`result.json` 已用同一评分器重新生成。`m3-fixed_window` 仍为 fp=0/320。
 
 8 任务口径、`max_length=4096`、评分器与 `baseline_v1` 一致。平均分：
 
@@ -348,35 +345,51 @@ prefix_hits = {
 | --- | --- | --- | --- | --- |
 | FP16 | 51.32 | — | 0 | — |
 | KIVI default | 50.73 | 0 | −0.59 | 0% |
-| `prefix_attention`（旧 fp=2/256） | **51.07** | **+0.34** | −0.24 | 58.4% |
+| **method（fp=0, 320）** | **51.12** | **+0.39** | −0.20 | **66.7%** |
 | `fixed_window` | 50.84 | +0.11 | −0.48 | 17.9% |
 
 逐任务：
 
-| 任务 | FP16 | KIVI | prefix_attention | fixed_window |
+| 任务 | FP16 | KIVI | method | fixed_window |
 | --- | --- | --- | --- | --- |
-| triviaqa | 89.26 | 90.08 | 90.22 | 89.98 |
-| qasper | 41.78 | 41.49 | 42.64 | 41.51 |
+| triviaqa | 89.26 | 90.08 | 90.34 | 89.98 |
+| qasper | 41.78 | 41.49 | 42.22 | 41.51 |
 | trec | 68.50 | 68.50 | 68.50 | 68.50 |
-| samsum | 44.82 | 44.14 | 43.46 | 44.01 |
-| lcc | 62.30 | 61.03 | 61.52 | 61.49 |
-| repobench-p | 55.03 | 52.50 | 53.70 | 52.33 |
-| qmsum | 21.73 | 21.48 | 21.36 | 21.85 |
-| multi_news | 27.12 | 26.63 | 27.19 | 27.02 |
-| **平均** | **51.32** | **50.73** | **51.07** | **50.84** |
+| samsum | 44.82 | 44.14 | 43.61 | 44.01 |
+| lcc | 62.30 | 61.03 | 61.62 | 61.49 |
+| repobench-p | 55.03 | 52.50 | 53.94 | 52.33 |
+| qmsum | 21.73 | 21.48 | 21.47 | 21.85 |
+| multi_news | 27.12 | 26.63 | 27.28 | 27.02 |
+| **平均** | **51.32** | **50.73** | **51.12** | **50.84** |
 
 判读：
 
-- LongBench 上的方向与 PPL 一致：`prefix_attention` 比 KIVI 高 **+0.34**、比 fixed_window 高 **+0.24**；fixed_window 只比 KIVI 高 +0.11。
-- 收益高度任务相关：`qasper +1.15`、`repobench-p +1.20`（vs KIVI）；`samsum −0.68`。fixed_window 在 `lcc +0.46`、`qmsum +0.37`、`multi_news +0.39` 上为正，在 `repobench-p −0.17` 上为负。
-- LongBench 只有单次评分、没有误差棒，0.2–0.3 分级的差异应视为指示性证据，不与 PPL 的显著性等量齐观。
-- 新主方法（fp=0, 320）的 LongBench 仍需补跑；不能直接把 `prefix_attention` 的 51.07 当成新主方法分数，尽管 PPL 上两者只差 1.8e-5。
+- 新主方法比 KIVI 高 **+0.39**、比 fixed_window 高 **+0.29**，恢复 KIVI→FP16 差距的 **66.7%**；fixed_window 只恢复 17.9%。LongBench 方向与 PPL 一致。
+- 收益集中在 `repobench-p +1.44`、`qasper +0.73`、`multi_news +0.65`、`lcc +0.59`（vs KIVI）；`samsum −0.53` 是明显负项，`qmsum` 基本持平。
+- 与旧 fp=2/256 的 LongBench 51.07 相比，新主方法 51.12 只高 0.05，方向与 PPL 的“前缀冗余”一致；但 LongBench 单次评分、无误差棒，0.2–0.3 分级的差异只能作指示性证据。
+- `fixed_window` 的收益主要来自 `lcc +0.46`、`multi_news +0.39`、`qmsum +0.37`，但在 `repobench-p −0.17` 上为负。
 
-数据质量：`m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 预测文件在远程提交里带有一段重复的追加记录和一个损坏片段（第 501/201 行起）。本地已按预期样本数（500/200）截断并提交清理；上表用清理后的前 N 条有效记录评分。`m3-method` 文件本身是干净的（500/200 条）。
+数据质量：`m3-fixed_window` 的 `lcc/repobench-p/qmsum/samsum` 预测文件曾带重复/损坏尾部，已截断到预期样本数（500/200）并提交清理；`m3-method` 文件干净（500/200）。旧 `result.json` 与重跑预测不一致，已重新评分。
 
-### 8.3 NIAH
+### 8.3 NIAH（2026-12-03，主方法，≤4k）
 
-`results/sink/m3/niah/` 仍不存在，NIAH 待跑。
+`results/sink/m3/niah/method.json` 已有主方法结果：
+
+| 项 | 值 |
+| --- | --- |
+| 长度 | 1024 / 2048 / 4096（**无 8192**） |
+| 深度 | 0 / 0.25 / 0.5 / 0.75 / 1 |
+| case seeds | 0 / 1 / 2 |
+| 样本数 | 45 |
+| 总准确率 | **1.000** |
+| 分长度 / 分深度 | 全部 **1.000** |
+
+判读：
+
+- 主方法在 ≤4k 单 needle NIAH 上**完全饱和**，45/45 全对；这只能说明保护没有破坏检索，**不能区分方法优劣**。M0 早已指出 4k 下的 NIAH 接近送分题。
+- 缺少 8192 档，也缺少 FP16 / KIVI default / fixed_window 等参考行；因此 NIAH 目前不能进入方法比较表。
+- 下一步：用 `--generation low_memory` 补 8192（24GB 低显存路径），并至少补 `fp16` / `kivi_default` / `fixed_window`；如果 8k 仍全对，需要加难（multi-needle、distractor、或无显式 “magic number” 提示）才有区分度。
+- 该 artifact 生成时脚本尚未记录 `generation` 字段；当前脚本已补上，后续结果可核对是否走 low-memory 路径。
 
 ---
 
@@ -396,10 +409,12 @@ prefix_hits = {
 - [x] 不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配，引用 M2 的 0.0018；
 - [x] `key_norm` 不进入对照组；
 - [x] MultiAlloc 标注未复现及口径差异；
-- [x] PPL 首批：主方法 7.0635（+0.3392），fixed_window 7.3477，prefix_attention 7.0635；
-- [ ] 按新口径重跑 full_random / uniform_attention / static_attention（fp=0, 320）；
-- [ ] **LongBench / NIAH 数字**待 3090 机器填充；
-- [ ] 三个差值（method−KIVI、method−fixed_window、method−prefix_attention）的最终显著性判读（GPU 后）。
+- [x] PPL 全矩阵（新口径）：method 7.0635，fixed_window 7.3477，full_random 7.3881±0.0051，uniform 7.0626，static 7.1048；
+- [x] `prefix_hits`：32/32 层在无强制前缀时选中位置 0/1；method 与 prefix_attention 差 1.8e-5；
+- [x] 主方法 LongBench：51.12（+0.39 vs KIVI，+0.29 vs fixed_window，恢复 66.7% 差距）；
+- [ ] LongBench 其余机制行（prefix_attention / prefix_only / uniform / full_random / static）尚未跑；
+- [ ] NIAH：仅主方法 ≤4k 且 45/45 全对（饱和）；8k 与 fp16 / kivi_default / fixed_window 参考行待补；
+- [ ] 三个差值（method−KIVI、method−fixed_window、method−prefix_attention）的最终显著性判读（PPL 已出，LongBench 待其余行）。
 
 ---
 
