@@ -1267,7 +1267,7 @@ tests/test_dual_pool.py
 验证命令（完整说明见 `docs/m5_dual_pool_cache.md`）：
 
 ```bash
-# CPU：静态检查 + 370 项单测（3 skip）+ 合成张量 correctness/账本
+# CPU：静态检查 + 371 项单测（3 skip）+ 合成张量 correctness/账本
 python -m compileall kivi_sink scripts benchmarks tests
 python -m unittest discover -s tests -v
 python scripts/m5_validate.py \

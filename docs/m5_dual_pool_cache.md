@@ -241,7 +241,7 @@ python eval_long_bench.py --model "$(basename "$run")"
 - 4k 合成长上下文（prefill 4096 + 128 步 decode，budget 16）稳定通过：
   float32 `decode_max_abs_error ≈ 9.7e-8`（`results/sink/m5/validate_4k.json`），
   float16 `≈ 6.1e-5`（`results/sink/m5/validate_4k_fp16.json`）；
-- 全仓 `python -m unittest discover -s tests`：370 项通过（3 项 skip）。
+- 全仓 `python -m unittest discover -s tests`：371 项通过（3 项 skip）。
 
 待 GPU：
 

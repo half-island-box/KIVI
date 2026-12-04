@@ -419,6 +419,60 @@ class PrototypeEquivalenceTest(unittest.TestCase):
         if overlay is not None:
             dual.m5_cache.validate(overlay)
 
+    def test_decode_values_reconstruct_the_dense_read_exactly(self):
+        dense, dual = self._attentions(
+            dict(budget=5, force_prefix=0, mode="attention")
+        )
+        generator = torch.Generator().manual_seed(321)
+        hidden = torch.randn((1, 20, dense.hidden_size), generator=generator)
+        position_ids = torch.arange(20).unsqueeze(0)
+        with torch.no_grad():
+            _, _, dense_cache = fake_quant_attention_forward(
+                dense, hidden, position_ids=position_ids, use_cache=True
+            )
+            _, _, dual_cache = fake_quant_attention_forward(
+                dual, hidden, position_ids=position_ids, use_cache=True
+            )
+        for step in range(12):
+            hidden = torch.randn(
+                (1, 1, dense.hidden_size), generator=generator
+            )
+            position_ids = torch.full((1, 1), dual_cache[-1], dtype=torch.long)
+            with torch.no_grad():
+                _, _, dense_cache = fake_quant_attention_forward(
+                    dense,
+                    hidden,
+                    position_ids=position_ids,
+                    past_key_value=dense_cache,
+                    use_cache=True,
+                )
+                _, _, dual_cache = fake_quant_attention_forward(
+                    dual,
+                    hidden,
+                    position_ids=position_ids,
+                    past_key_value=dual_cache,
+                    use_cache=True,
+                )
+            key_quant, key_full, value_quant, value_full = dense_cache[:4]
+            key_prot, value_prot, indices, mask = dense_cache[4:8]
+            dense_k = _read_cache(key_quant, key_full, key_prot, indices, mask)
+            dense_v = _read_cache(value_quant, value_full, value_prot, indices, mask)
+            segments = dual.m5_cache.segments()
+            rebuilt_k = segment_to_dense(
+                segments.k_fp, dual_cache[-1]
+            ) + segment_to_dense(segments.k_quant, dual_cache[-1])
+            rebuilt_v = segment_to_dense(
+                segments.v_fp, dual_cache[-1]
+            ) + segment_to_dense(segments.v_quant, dual_cache[-1])
+            self.assertTrue(
+                torch.equal(rebuilt_k, dense_k),
+                msg=f"K mismatch at decode step {step}",
+            )
+            self.assertTrue(
+                torch.equal(rebuilt_v, dense_v),
+                msg=f"V mismatch at decode step {step}",
+            )
+
     def test_without_dual_pool_no_cache_is_built(self):
         attention = _StubAttention()
         attention.m2_options = LayerOptions(budget=5)
