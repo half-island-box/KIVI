@@ -7,6 +7,10 @@ selection, and a monkeypatchable fake-quant attention prototype.
 M4 scope: an opt-in decode observation window, dynamic FP slots, threshold /
 score-rank keep-quantize policies, and decode-side counters.  It stays off
 unless ``LayerOptions.decode_policy`` is set, so M3 numerics are unchanged.
+M5 scope: an opt-in logical dual-pool cache (compact quantised codes + scattered
+FP protection + recent window), segmented attention with an online softmax
+merge, and logical memory accounting.  It stays off unless
+``LayerOptions.dual_pool`` is set.
 
 Everything in this package is opt-in.  The KIVI inference path is not modified
 and no module here is imported by ``models/`` or ``quant/``.  Calibration runs

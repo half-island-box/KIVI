@@ -206,6 +206,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
     parser.add_argument("--prefill_chunk", type=int, default=512)
+    parser.add_argument("--dual_pool", action="store_true",
+                        help="use the M5 logical dual-pool cache + segmented attention")
 
     parser.add_argument("--split", default="test")
     parser.add_argument("--shots", type=int, default=5)
@@ -290,6 +292,7 @@ def _options_for_mode(mode, plan, args, num_layers):
             query_fraction=args.query_fraction,
             prefill_chunk=args.prefill_chunk,
             seed=args.seed,
+            dual_pool=getattr(args, "dual_pool", False),
         )
     return build_layer_options(
         plan,
@@ -301,6 +304,7 @@ def _options_for_mode(mode, plan, args, num_layers):
         decode_threshold=args.decode_threshold,
         decode_score_decay=args.decode_score_decay,
         decode_reorder_every=args.decode_reorder_every,
+        dual_pool=getattr(args, "dual_pool", False),
     )
 
 
@@ -561,6 +565,7 @@ def main(argv=None) -> int:
             "shots": args.shots,
             "max_new_tokens": args.max_new_tokens,
             "stop_at_question": bool(args.stop_at_question),
+            "dual_pool": bool(getattr(args, "dual_pool", False)),
             "decode_threshold": args.decode_threshold,
             "decode_score_decay": args.decode_score_decay,
             "decode_reorder_every": args.decode_reorder_every,

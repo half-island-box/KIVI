@@ -150,6 +150,7 @@ def build_layer_options(
     decode_threshold: float = 0.0,
     decode_score_decay: float = 1.0,
     decode_reorder_every: int = 0,
+    dual_pool: bool = False,
 ) -> List[LayerOptions]:
     """Build one :class:`LayerOptions` per layer for an M4 mode.
 
@@ -200,6 +201,7 @@ def build_layer_options(
             seed=seed + layer,
             static_positions=positions,
             prefill_chunk=prefill_chunk,
+            dual_pool=dual_pool,
             decode_policy=decode_policy,
             decode_slots=decode_slots,
             decode_obs_window=mode.obs_window,
@@ -220,6 +222,7 @@ def no_plan_options(
     query_fraction: float = 0.25,
     prefill_chunk: int = 0,
     seed: int = 0,
+    dual_pool: bool = False,
 ) -> List[LayerOptions]:
     """Zero-budget options for the plan-less ``kivi_default`` reference."""
     if isinstance(mode, str):
@@ -232,6 +235,7 @@ def no_plan_options(
             query_fraction=query_fraction,
             seed=seed + layer,
             prefill_chunk=prefill_chunk,
+            dual_pool=dual_pool,
         ).validate()
         for layer in range(num_layers)
     ]
