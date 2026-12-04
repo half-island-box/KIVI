@@ -132,6 +132,20 @@ class ReferenceEquivalenceTest(unittest.TestCase):
             query, (fp_k, fp_v), (quant_k, quant_v), length, causal=False, mask=mask
         )
 
+    def test_2d_left_padding_mask_matches_dense(self):
+        batch, kv_heads, head_dim = 2, 1, 4
+        length = 8
+        query = _random_query(batch, 2, 1, head_dim, seed=71)
+        fp_k = _segment([0, 3, 6], batch, kv_heads, head_dim, seed=29)
+        fp_v = _segment([0, 3, 6], batch, kv_heads, head_dim, seed=30)
+        quant_k = _segment([1, 2, 4, 5, 7], batch, kv_heads, head_dim, seed=31)
+        quant_v = _segment([1, 2, 4, 5, 7], batch, kv_heads, head_dim, seed=32)
+        mask = torch.ones((batch, length), dtype=torch.long)
+        mask[1, :2] = 0  # left padding on the second row
+        self._compare(
+            query, (fp_k, fp_v), (quant_k, quant_v), length, causal=False, mask=mask
+        )
+
     def test_longer_2d_mask_uses_the_last_key_length_entries(self):
         batch, kv_heads, head_dim = 1, 1, 4
         length = 4

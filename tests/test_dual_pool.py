@@ -311,6 +311,28 @@ class DualPoolOverlayTest(unittest.TestCase):
         self.assertTrue(torch.all(dense_fp[:, :, 4, :] == 9.0))
         cache.validate(overlay)
 
+        # An evicted dynamic slot falls back to the low-bit code.
+        empty_overlay = DynamicOverlay(
+            positions=torch.full_like(positions, -1),
+            mask=torch.zeros_like(mask),
+            key=overlay_key,
+            value=overlay_value,
+        )
+        fallback = cache.segments(empty_overlay)
+        fallback_quant = _collect_positions(fallback.k_quant)[0]
+        self.assertIn(2, fallback_quant)
+        self.assertIn(4, fallback_quant)
+        expected = cache.k_rows[0].dequantize()
+        index_2 = cache.k_rows[0].positions.tolist().index(2)
+        dense_quant = segment_to_dense(fallback.k_quant, cache.length)
+        self.assertTrue(
+            torch.equal(
+                dense_quant[:, :, 2, :],
+                expected[:, index_2, :].unsqueeze(0),
+            )
+        )
+        cache.validate(empty_overlay)
+
 
 class PrototypeEquivalenceTest(unittest.TestCase):
     def _attentions(self, options_kwargs):
