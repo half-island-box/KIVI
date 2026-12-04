@@ -792,6 +792,9 @@ class DualPoolCache:
             self._validate_row(row, self.v_rows[row], self.v_fp[row], v_layout)
         if dynamic is not None:
             self._validate_dynamic(dynamic)
+        # Coverage check for the joint attention partition (also validates the
+        # three-segment layout once more).
+        self.attention_layouts(dynamic)
         return self
 
     def _validate_dynamic(self, dynamic: DynamicOverlay) -> None:
