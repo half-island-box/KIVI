@@ -51,12 +51,12 @@ KIVI 将 Key Cache 按通道量化、Value Cache 按 token 量化到 2/4 bit，�
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| M0 | 跑通原始 KIVI 项目；确认新测试模型；冻结基线 | 进行中 —— 非 GPU 部分完成，GPU 运行待执行 |
-| M1 | Attention 统计与 sink 分数原型 | 未开始 |
-| M2 | Fake-quant 保护与层间预算分配 | 未开始 |
-| M3 | 主 baseline 矩阵与长上下文精度实验 | 未开始 |
-| M4 | Decode 延迟量化与动态槽位仿真 | 未开始 |
-| M5 | Logical dual-pool cache 与分段 attention | 未开始 |
+| M0 | 跑通原始 KIVI 项目；确认新测试模型；冻结基线 | 进行中 —— `baseline_v1` 已冻结，重复与示例脚本待 GPU |
+| M1 | Attention 统计与 sink 分数原型 | 完成 |
+| M2 | Fake-quant 保护与层间预算分配 | 完成 |
+| M3 | 主 baseline 矩阵与长上下文精度实验 | 完成 —— PPL 矩阵、LongBench 主表、≤4k NIAH 已收口 |
+| M4 | Decode 延迟量化与动态槽位仿真 | 已实现 —— CPU 验证通过，GPU 对照待跑 |
+| M5 | Logical dual-pool cache 与分段 attention | 已实现 —— CPU 正确性、partition、显存账本通过；GPU PPL/LongBench 待跑 |
 | M6 | 效率系统化与 kernel 原型 | 未开始 |
 | M7 | 消融、论文与复现包 | 未开始 |
 
@@ -213,6 +213,39 @@ python scripts/m0_baseline.py run --name llama2_kivi2_longbench --repeat 3 -- \
 ```
 
 原始记录写入 `results/m0_baselines/`（已被 git 忽略）。整理后的状态、固定 KIVI 配置、L1 选型记录与 GPU TODO 清单见 [M0 Llama 基线记录](docs/m0_llama_baseline.md)。
+
+### M5 logical dual-pool cache（原型）
+
+M5 默认关闭（`LayerOptions.dual_pool=False`，或 runner 的 `--dual_pool`）。开启后 cache 拆成三段：散落 FP 保护池、uint8 codes + scale/min 的量化池、最近 `residual_length` 个 FP token 的 recent window；decode 读取改用 FP/quant 两段 + online softmax 合并。`models/`、`quant/`、CUDA kernel 与 9 元组契约均未修改，仍属逻辑原型，不声称真实显存/延迟收益。
+
+```bash
+# CPU：单测 + 合成张量 dense-vs-dual 正确性与显存账本
+python -m compileall kivi_sink scripts benchmarks tests
+python -m unittest discover -s tests -v
+python scripts/m5_validate.py \
+    --seq-len 32 --steps 16 --budget 5 --selection fixed_window \
+    --json-out results/sink/m5/validate.json
+
+# GPU：validate → PPL(combined_static, --dual_pool) → LongBench smoke
+mkdir -p logs
+nohup bash scripts/m5_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m5_all.log 2>&1 &
+tail -f logs/m5_all.log
+
+# 也可直接复用现有 runner
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --prefill_length 512 --decode_length 512 --windows 2 \
+    --total_budget 320 --force_prefix 0 \
+    --modes combined_static --dual_pool \
+    --out_dir results/sink/m5/ppl --resume > logs/m5_ppl.log 2>&1 &
+```
+
+详细分区契约、更新时序、联合分区与显存字段见 [M5 dual-pool notes](docs/m5_dual_pool_cache.md)。
 
 ## 仓库结构
 
