@@ -4,6 +4,9 @@
 M1 scope: read-only attention statistics and token/layer sink scores.
 M2 scope: pure-torch fake-quant K/V, layer budget plans, online token
 selection, and a monkeypatchable fake-quant attention prototype.
+M4 scope: an opt-in decode observation window, dynamic FP slots, threshold /
+score-rank keep-quantize policies, and decode-side counters.  It stays off
+unless ``LayerOptions.decode_policy`` is set, so M3 numerics are unchanged.
 
 Everything in this package is opt-in.  The KIVI inference path is not modified
 and no module here is imported by ``models/`` or ``quant/``.  Calibration runs

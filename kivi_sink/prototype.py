@@ -30,7 +30,7 @@ The cache tuple is prototype-local (not the 9/11-tuple KIVI cache)::
 
 from __future__ import annotations
 
-import math
+import time
 from dataclasses import dataclass
 from types import MethodType
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -44,7 +44,10 @@ from kivi_sink.attention_stats import (
     repeat_kv,
     select_query_count,
 )
+from kivi_sink.decode_policy import DecodePolicyConfig, normalize_policy
+from kivi_sink.dynamic_slots import DynamicSlotTracker
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
+from kivi_sink.metrics import DecodeMetrics
 from kivi_sink.selection import (
     SELECTION_MODES,
     TokenSelection,
@@ -83,6 +86,30 @@ class LayerOptions:
     # M3 long-context prefill: chunk the eager attention over queries to cap
     # the [B, heads, q, T] score tensor (0 disables chunking).
     prefill_chunk: int = 0
+    # M4 decode-time delayed quantization.  ``decode_policy=None`` keeps the
+    # M3 behaviour exactly: no observation buffer, no dynamic slots.
+    decode_policy: Optional[str] = None
+    decode_slots: int = 0
+    decode_obs_window: Optional[int] = None
+    decode_threshold: float = 0.0
+    decode_score_mode: str = "attention"
+    decode_score_decay: float = 1.0
+    decode_reorder_every: int = 0
+
+    def decode_config(self, residual_length: int) -> Optional[DecodePolicyConfig]:
+        """Resolve the M4 config, or ``None`` when the policy is disabled."""
+        policy = normalize_policy(self.decode_policy)
+        if policy is None:
+            return None
+        return DecodePolicyConfig(
+            policy=policy,
+            score_mode=self.decode_score_mode,
+            obs_window=self.decode_obs_window,
+            capacity=self.decode_slots,
+            threshold=self.decode_threshold,
+            score_decay=self.decode_score_decay,
+            reorder_every=self.decode_reorder_every,
+        ).validate(residual_length=residual_length)
 
     def validate(self) -> "LayerOptions":
         if self.budget < 0:
@@ -114,6 +141,27 @@ class LayerOptions:
             raise ValueError(
                 f"query_fraction must be in (0, 1], got {self.query_fraction}"
             )
+        policy = normalize_policy(self.decode_policy)
+        self.decode_policy = policy
+        if policy is None:
+            if self.decode_slots != 0:
+                raise ValueError(
+                    "decode_slots > 0 requires an enabled decode_policy"
+                )
+            if self.decode_obs_window is not None:
+                raise ValueError(
+                    "decode_obs_window requires an enabled decode_policy"
+                )
+        else:
+            DecodePolicyConfig(
+                policy=policy,
+                score_mode=self.decode_score_mode,
+                obs_window=self.decode_obs_window,
+                capacity=self.decode_slots,
+                threshold=self.decode_threshold,
+                score_decay=self.decode_score_decay,
+                reorder_every=self.decode_reorder_every,
+            ).validate()
         return self
 
 
@@ -619,6 +667,51 @@ def _record_stats(
 
 
 # ---------------------------------------------------------------------------
+# M4 tracker lifecycle
+# ---------------------------------------------------------------------------
+
+
+def _archive_m4_metrics(attention) -> None:
+    """Move the previous sequence's counters into the module-level archive."""
+    tracker = getattr(attention, "m4_tracker", None)
+    if tracker is None:
+        return
+    archive = getattr(attention, "m4_metrics_archive", None)
+    if not isinstance(archive, DecodeMetrics):
+        archive = DecodeMetrics()
+    archive.add(tracker.metrics)
+    attention.m4_metrics_archive = archive
+    config = tracker.config
+    attention.m4_config_archive = {
+        "policy": config.policy,
+        "score_mode": config.score_mode,
+        "capacity": config.capacity,
+        "obs_window": tracker.obs_window,
+    }
+    attention.m4_tracker = None
+
+
+def _start_m4_tracker(attention, options, key: torch.Tensor, seq_len: int) -> None:
+    """Archive the old tracker and create a fresh one for this prefill."""
+    _archive_m4_metrics(attention)
+    if options is None or options.decode_policy is None:
+        return
+    config = options.decode_config(int(attention.residual_length))
+    if config is None:
+        return
+    attention.m4_tracker = DynamicSlotTracker(
+        config,
+        residual_length=int(attention.residual_length),
+        batch_size=int(key.shape[0]),
+        num_heads=int(key.shape[1]),
+        head_dim=int(key.shape[3]),
+        device=key.device,
+        dtype=key.dtype,
+        prefill_length=int(seq_len),
+    )
+
+
+# ---------------------------------------------------------------------------
 # attention forward
 # ---------------------------------------------------------------------------
 
@@ -679,6 +772,8 @@ def fake_quant_attention_forward(
         self.m2_last_selection = selection
         # 建立cache
         cache = _prefill_cache(self, key, value, selection)
+        # M4: reset the decode tracker for this sequence.
+        _start_m4_tracker(self, options, key, seq_len=int(key.shape[2]))
     # decode分支
     else:
         (
@@ -692,6 +787,26 @@ def fake_quant_attention_forward(
             protect_mask,
             _,
         ) = past_key_value
+        tracker = getattr(self, "m4_tracker", None)
+        if options is not None and options.decode_policy is not None and tracker is None:
+            raise RuntimeError(
+                "decode policy is enabled but no prefill tracker exists; run a "
+                "prefill (past_key_value=None) first"
+            )
+        if tracker is not None and query_len != 1:
+            raise RuntimeError(
+                "M4 decode supports one new token per step, got "
+                f"query_len={query_len}"
+            )
+        policy_started = time.perf_counter()
+        if tracker is not None:
+            tracker.append(
+                key,
+                value,
+                torch.full(
+                    (batch,), kv_seq_len - 1, dtype=torch.long, device=key.device
+                ),
+            )
         key_full = (
             key if key_full is None else torch.cat([key_full, key], dim=2)
         )
@@ -704,13 +819,20 @@ def fake_quant_attention_forward(
         value_read = _read_cache(
             value_quant, value_full, value_prot, protect_idx, protect_mask
         )
-        output, _ = _attend(
+        if tracker is not None:
+            key_read = tracker.protect(key_read, side="k")
+            value_read = tracker.protect(value_read, side="v")
+        output, probabilities = _attend(
             query,
             repeat_kv(key_read, num_groups),
             repeat_kv(value_read, num_groups),
             attention_mask,
             causal=False,
         )
+        if tracker is not None:
+            tracker.accumulate_attention(probabilities)
+            tracker.finalize_step(observed_len=kv_seq_len)
+            tracker.add_policy_seconds(time.perf_counter() - policy_started)
         # 更新调度
         key_quant, key_full, value_quant, value_full = _update_decode_cache(
             self, key_quant, key_full, value_quant, value_full
@@ -787,6 +909,10 @@ def enable_fake_quant(
         attention = layer.self_attn
         if not hasattr(attention, "_m2_original_forward"):
             attention._m2_original_forward = attention.forward
+        # A new patch starts a new measurement window for M4.
+        attention.m4_tracker = None
+        attention.m4_metrics_archive = DecodeMetrics()
+        attention.m4_config_archive = None
         attention.m2_options = layer_options
         attention.forward = MethodType(fake_quant_attention_forward, attention)
     return model
@@ -801,6 +927,9 @@ def disable_fake_quant(model) -> "object":
             del attention._m2_original_forward
         if hasattr(attention, "m2_options"):
             del attention.m2_options
+        for name in ("m4_tracker", "m4_metrics_archive", "m4_config_archive"):
+            if hasattr(attention, name):
+                delattr(attention, name)
     return model
 
 
