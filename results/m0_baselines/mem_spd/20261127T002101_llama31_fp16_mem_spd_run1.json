@@ -1,0 +1,75 @@
+{
+  "name": "llama31_fp16_mem_spd",
+  "repeat_index": 1,
+  "repeat_total": 1,
+  "command": [
+    "python",
+    "mem_spd_test.py",
+    "--model_name_or_path",
+    "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "--device",
+    "0",
+    "--batch_size",
+    "32",
+    "--k_bits",
+    "16",
+    "--v_bits",
+    "16"
+  ],
+  "cwd": "/home/ubuntu/Coding/KIVI",
+  "started_at": "2026-11-26T16:21:01+00:00",
+  "duration_sec": 20.037,
+  "returncode": 1,
+  "success": false,
+  "spawn_error": null,
+  "peak_mem_gb": null,
+  "used_time_ms": null,
+  "stdout": "[source] using existing local copy of LLM-Research/Meta-Llama-3.1-8B-Instruct: /home/ubuntu/data/modelscope/models/LLM-Research--Meta-Llama-3.1-8B-Instruct/snapshots/master\nbs: 32, seqlen: 256+338, k_bits: 16, v_bits: 16\nmodel:LLM-Research/Meta-Llama-3.1-8B-Instruct\n",
+  "stderr": "The model was loaded with use_flash_attention_2=True, which is deprecated and may be removed in a future release. Please use `attn_implementation=\"flash_attention_2\"` instead.\n\nLoading checkpoint shards:   0%|          | 0/4 [00:00<?, ?it/s]\nLoading checkpoint shards:  25%|██▌       | 1/4 [00:03<00:10,  3.56s/it]\nLoading checkpoint shards:  50%|█████     | 2/4 [00:07<00:07,  3.53s/it]\nLoading checkpoint shards:  75%|███████▌  | 3/4 [00:10<00:03,  3.49s/it]\nLoading checkpoint shards: 100%|██████████| 4/4 [00:11<00:00,  2.40s/it]\nLoading checkpoint shards: 100%|██████████| 4/4 [00:11<00:00,  2.81s/it]\nThe attention mask and the pad token id were not set. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.\nSetting `pad_token_id` to `eos_token_id`:128001 for open-end generation.\nThe attention mask is not set and cannot be inferred from input because pad token is same as eos token.As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.\nTraceback (most recent call last):\n  File \"/home/ubuntu/Coding/KIVI/mem_spd_test.py\", line 106, in <module>\n    outputs = model.generate(input_ids, max_new_tokens=output_length)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/utils/_contextlib.py\", line 116, in decorate_context\n    return func(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/generation/utils.py\", line 1989, in generate\n    result = self._sample(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/generation/utils.py\", line 2932, in _sample\n    outputs = self(**model_inputs, return_dict=True)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1553, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1562, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/models/llama/modeling_llama.py\", line 1159, in forward\n    logits = logits.float()\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 3.91 GiB. GPU 0 has a total capacity of 23.57 GiB of which 754.69 MiB is free. Including non-PyTorch memory, this process has 18.96 GiB memory in use. Of the allocated memory 17.99 GiB is allocated by PyTorch, and 685.10 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)\n",
+  "git": {
+    "commit": "74f99ce5ccf142c14458c9ffc2ad8eae4bd7d702",
+    "branch": "sink_budget",
+    "dirty": true,
+    "dirty_files": [
+      "A  results/m0_baselines/mem_spd/20261127T001329_llama31_kivi2_mem_spd_run1.json",
+      "?? uv.lock"
+    ],
+    "dirty_file_count": 2
+  },
+  "software": {
+    "torch": "2.4.1+cu124",
+    "transformers": "4.43.1",
+    "flash-attn": "2.7.4.post1",
+    "triton": "3.0.0",
+    "accelerate": "1.15.0",
+    "datasets": "2.16.1",
+    "modelscope": "1.40.3",
+    "tokenizers": "0.19.1",
+    "sentencepiece": "0.2.3"
+  },
+  "torch": {
+    "version": "2.4.1+cu124",
+    "cuda_available": true,
+    "cuda_version": "12.4",
+    "cudnn_version": 90100,
+    "device_count": 1,
+    "devices": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 3090",
+        "capability": "8.6",
+        "total_memory_gb": 23.57
+      }
+    ]
+  },
+  "nvidia_smi": [
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB"
+  ]
+}

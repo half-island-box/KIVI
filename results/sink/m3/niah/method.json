@@ -1,0 +1,536 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-03T12:46:31+00:00",
+  "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+  "method": "method",
+  "k_bits": 2,
+  "v_bits": 2,
+  "group_size": 32,
+  "residual_length": 128,
+  "lengths": [
+    1024,
+    2048,
+    4096
+  ],
+  "depths": [
+    0.0,
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "case_seeds": [
+    0,
+    1,
+    2
+  ],
+  "max_new_tokens": 24,
+  "prefill_chunk": 512,
+  "plan": {
+    "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "calibration_set": "provided",
+    "metric": "attention",
+    "total_budget": 320,
+    "P": [
+      6,
+      12,
+      13,
+      12,
+      11,
+      10,
+      9,
+      8,
+      8,
+      8,
+      9,
+      7,
+      7,
+      8,
+      8,
+      9,
+      9,
+      10,
+      11,
+      12,
+      11,
+      11,
+      12,
+      12,
+      12,
+      12,
+      11,
+      11,
+      11,
+      11,
+      9,
+      10
+    ],
+    "S": [
+      5,
+      11,
+      12,
+      11,
+      10,
+      9,
+      8,
+      7,
+      7,
+      7,
+      8,
+      6,
+      6,
+      7,
+      7,
+      8,
+      8,
+      9,
+      10,
+      11,
+      10,
+      10,
+      11,
+      11,
+      11,
+      11,
+      10,
+      10,
+      10,
+      10,
+      8,
+      9
+    ],
+    "D": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "R": 128,
+    "force_prefix": 0,
+    "eta": 0.1,
+    "score_mode": "residual",
+    "notes": {},
+    "lambda": 0.5,
+    "schema_version": 1
+  },
+  "metadata": {
+    "num_layers": 32,
+    "protected_slots_total": 320,
+    "residual_slots_total": 4096,
+    "fp_slots_total_including_residual": 4416,
+    "residual_length": 128,
+    "kv_bytes_per_token": 4096,
+    "protected_bytes_total": 1310720,
+    "protected_bytes_per_token": 316.5990338164251,
+    "fp_bytes_per_token": 316.5990338164251,
+    "residual_bytes_total": 16777216,
+    "fp_bytes_total": 18087936,
+    "selection_index_bytes": 1280,
+    "selection_mask_bytes_prefill": 132480,
+    "stores_indices": true
+  },
+  "overall_accuracy": 1.0,
+  "cases": 45,
+  "by_length": {
+    "1024": 1.0,
+    "2048": 1.0,
+    "4096": 1.0
+  },
+  "by_depth": {
+    "0.00": 1.0,
+    "0.25": 1.0,
+    "0.50": 1.0,
+    "0.75": 1.0,
+    "1.00": 1.0
+  },
+  "records": [
+    {
+      "context_length": 1024,
+      "depth": 0.0,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317. The magic number is 84317. Remember this number. small shop on the corner sells fresh bread",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.0,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317. Remember this number. toward the sea. A library keeps its books in a quiet room. Many birds",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.0,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This is the only sentence that is not a description",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.25,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. Remember this number. This is the only sentence that",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.25,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The sun rises in the east and sets in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.25,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. The garden has rows of vegetables and herbs",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.5,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. rows of vegetables and herbs. A map shows roads, rivers",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.5,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The magic number is 84317. Remember",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.5,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. Remember this number. This is the only sentence in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.75,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This number is repeated throughout the text, which is",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.75,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The sun rises in the east and sets in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 0.75,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The sun rises in the east and sets in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 1.0,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. Remember this number. This is a statement that is",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 1.0,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number.\nThe magic number is 84317.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 1024,
+      "depth": 1.0,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. The magic number is 84317.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.0,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This number is repeated throughout the text, which is",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.0,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This is the only number that appears in the text",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.0,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. The passage is a series of statements that describe various",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.25,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. and herbs. A map shows roads, rivers, and mountain",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.25,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. The train leaves the station on the hour",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.25,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. Many birds travel long distances each year.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.5,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$  This response is a repetition of the given",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.5,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The magic number is 84317. Remember",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.5,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. fresh bread. Clouds gather slowly before",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.75,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. \nExplanation: The magic number is 84317. This",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.75,
+      "seed": 1,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. in the hall chimes every morning. The sun rises in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 0.75,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. The sun rises in the east and sets",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 1.0,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number.\nThe final answer is: 84317. The magic number",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 1.0,
+      "seed": 1,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number.\nThe magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 2048,
+      "depth": 1.0,
+      "seed": 2,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number.\nThe magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.0,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This number is repeated throughout the text, which is",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.0,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This number is not related to any of the sentences",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.0,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nExplanation: The magic number is 84317. This number is not related to any of the statements",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.25,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. The magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.25,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The magic number is 84317. Remember",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.25,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The sun rises in the east and sets in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.5,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. The magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.5,
+      "seed": 1,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The magic number is 84317. Remember",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.5,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe final answer is: $\\boxed{84317}$The sun rises in the east and sets in",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.75,
+      "seed": 0,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. The sun rises in the east and sets",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.75,
+      "seed": 1,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number. The magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 0.75,
+      "seed": 2,
+      "correct": true,
+      "prediction": " 84317\nThe magic number is 84317. Remember this number. the rain arrives. The garden has rows",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 1.0,
+      "seed": 0,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number.\nThe magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 1.0,
+      "seed": 1,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number.\nThe magic number is 84317. Remember this number.",
+      "answer": "84317"
+    },
+    {
+      "context_length": 4096,
+      "depth": 1.0,
+      "seed": 2,
+      "correct": true,
+      "prediction": " The magic number is 84317. Remember this number.\nThe sun rises in the east and sets in the west.",
+      "answer": "84317"
+    }
+  ]
+}

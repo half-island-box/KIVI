@@ -1,0 +1,70 @@
+{
+  "name": "llama31_kivi2_mem_spd",
+  "repeat_index": 1,
+  "repeat_total": 1,
+  "command": [
+    "python",
+    "mem_spd_test.py",
+    "--model_name_or_path",
+    "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "--device",
+    "0",
+    "--batch_size",
+    "32"
+  ],
+  "cwd": "/home/ubuntu/Coding/KIVI",
+  "started_at": "2026-11-26T16:00:04+00:00",
+  "duration_sec": 170.996,
+  "returncode": 1,
+  "success": false,
+  "spawn_error": null,
+  "peak_mem_gb": null,
+  "used_time_ms": null,
+  "stdout": "[source] using existing local copy of LLM-Research/Meta-Llama-3.1-8B-Instruct: /home/ubuntu/data/modelscope/models/LLM-Research--Meta-Llama-3.1-8B-Instruct/snapshots/master\nbs: 32, seqlen: 81+338, k_bits: 2, v_bits: 2\nmodel:LLM-Research/Meta-Llama-3.1-8B-Instruct\n",
+  "stderr": "\nLoading checkpoint shards:   0%|          | 0/4 [00:00<?, ?it/s]\nLoading checkpoint shards:  25%|██▌       | 1/4 [01:21<04:05, 81.85s/it]\nLoading checkpoint shards:  50%|█████     | 2/4 [01:59<01:51, 55.74s/it]\nLoading checkpoint shards:  75%|███████▌  | 3/4 [02:35<00:46, 46.78s/it]\nLoading checkpoint shards: 100%|██████████| 4/4 [02:42<00:00, 31.05s/it]\nLoading checkpoint shards: 100%|██████████| 4/4 [02:42<00:00, 40.59s/it]\nSetting `pad_token_id` to `eos_token_id`:128001 for open-end generation.\nTraceback (most recent call last):\n  File \"/home/ubuntu/Coding/KIVI/mem_spd_test.py\", line 96, in <module>\n    outputs = model.generate(**inputs, max_new_tokens=output_length)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/utils/_contextlib.py\", line 116, in decorate_context\n    return func(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/generation/utils.py\", line 1989, in generate\n    result = self._sample(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/generation/utils.py\", line 2932, in _sample\n    outputs = self(**model_inputs, return_dict=True)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1553, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1562, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/models/llama_kivi.py\", line 862, in forward\n    outputs = self.model(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1553, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1562, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/models/llama_kivi.py\", line 751, in forward\n    layer_outputs = decoder_layer(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1553, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1562, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/models/llama_kivi.py\", line 611, in forward\n    hidden_states, self_attn_weights, present_key_value = self.self_attn(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1553, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1562, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/home/ubuntu/Coding/KIVI/models/llama_kivi.py\", line 380, in forward\n    attn_output = torch.matmul(attn_weights, value_states_full)\nRuntimeError: The size of tensor a (32) must match the size of tensor b (8) at non-singleton dimension 1\n",
+  "git": {
+    "commit": "365f509c89e7011145c260a52be395b0e82dc4c5",
+    "branch": "sink_budget",
+    "dirty": true,
+    "dirty_files": [
+      "?? uv.lock"
+    ],
+    "dirty_file_count": 1
+  },
+  "software": {
+    "torch": "2.4.1+cu124",
+    "transformers": "4.43.1",
+    "flash-attn": "2.7.4.post1",
+    "triton": "3.0.0",
+    "accelerate": "1.15.0",
+    "datasets": "2.16.1",
+    "modelscope": "1.40.3",
+    "tokenizers": "0.19.1",
+    "sentencepiece": "0.2.3"
+  },
+  "torch": {
+    "version": "2.4.1+cu124",
+    "cuda_available": true,
+    "cuda_version": "12.4",
+    "cudnn_version": 90100,
+    "device_count": 1,
+    "devices": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 3090",
+        "capability": "8.6",
+        "total_memory_gb": 23.57
+      }
+    ]
+  },
+  "nvidia_smi": [
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB"
+  ]
+}

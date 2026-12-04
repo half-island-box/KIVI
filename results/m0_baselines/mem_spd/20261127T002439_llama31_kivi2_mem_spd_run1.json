@@ -1,0 +1,70 @@
+{
+  "name": "llama31_kivi2_mem_spd",
+  "repeat_index": 1,
+  "repeat_total": 1,
+  "command": [
+    "python",
+    "mem_spd_test.py",
+    "--model_name_or_path",
+    "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "--device",
+    "0",
+    "--batch_size",
+    "16"
+  ],
+  "cwd": "/home/ubuntu/Coding/KIVI",
+  "started_at": "2026-11-26T16:24:39+00:00",
+  "duration_sec": 8.303,
+  "returncode": 1,
+  "success": false,
+  "spawn_error": null,
+  "peak_mem_gb": null,
+  "used_time_ms": null,
+  "stdout": "[source] using existing local copy of LLM-Research/Meta-Llama-3.1-8B-Instruct: /home/ubuntu/data/modelscope/models/LLM-Research--Meta-Llama-3.1-8B-Instruct/snapshots/master\n",
+  "stderr": "\nLoading checkpoint shards:   0%|          | 0/4 [00:00<?, ?it/s]\nLoading checkpoint shards:  25%|██▌       | 1/4 [00:03<00:10,  3.56s/it]\nLoading checkpoint shards:  25%|██▌       | 1/4 [00:03<00:11,  3.72s/it]\nTraceback (most recent call last):\n  File \"/home/ubuntu/Coding/KIVI/mem_spd_test.py\", line 58, in <module>\n    model = LlamaForCausalLM_KIVI.from_pretrained(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/modeling_utils.py\", line 3903, in from_pretrained\n    ) = cls._load_pretrained_model(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/modeling_utils.py\", line 4377, in _load_pretrained_model\n    new_error_msgs, offload_index, state_dict_index = _load_state_dict_into_meta_model(\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/transformers/modeling_utils.py\", line 933, in _load_state_dict_into_meta_model\n    set_module_tensor_to_device(model, param_name, param_device, **set_module_kwargs)\n  File \"/home/ubuntu/Coding/KIVI/.venv/lib/python3.10/site-packages/accelerate/utils/modeling.py\", line 353, in set_module_tensor_to_device\n    new_value = value.to(device, non_blocking=non_blocking)\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 112.00 MiB. GPU 0 has a total capacity of 23.57 GiB of which 48.69 MiB is free. Including non-PyTorch memory, this process has 5.14 GiB memory in use. Of the allocated memory 4.85 GiB is allocated by PyTorch, and 37.85 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)\n",
+  "git": {
+    "commit": "74f99ce5ccf142c14458c9ffc2ad8eae4bd7d702",
+    "branch": "sink_budget",
+    "dirty": true,
+    "dirty_files": [
+      "?? uv.lock"
+    ],
+    "dirty_file_count": 1
+  },
+  "software": {
+    "torch": "2.4.1+cu124",
+    "transformers": "4.43.1",
+    "flash-attn": "2.7.4.post1",
+    "triton": "3.0.0",
+    "accelerate": "1.15.0",
+    "datasets": "2.16.1",
+    "modelscope": "1.40.3",
+    "tokenizers": "0.19.1",
+    "sentencepiece": "0.2.3"
+  },
+  "torch": {
+    "version": "2.4.1+cu124",
+    "cuda_available": true,
+    "cuda_version": "12.4",
+    "cudnn_version": 90100,
+    "device_count": 1,
+    "devices": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 3090",
+        "capability": "8.6",
+        "total_memory_gb": 23.57
+      }
+    ]
+  },
+  "nvidia_smi": [
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB",
+    "NVIDIA GeForce RTX 3090, 570.153.02, 24576 MiB"
+  ]
+}
