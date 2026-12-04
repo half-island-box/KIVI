@@ -1267,7 +1267,7 @@ tests/test_dual_pool.py
 验证命令（完整说明见 `docs/m5_dual_pool_cache.md`）：
 
 ```bash
-# CPU：静态检查 + 367 项单测（3 skip）+ 合成张量 correctness/账本
+# CPU：静态检查 + 369 项单测（3 skip）+ 合成张量 correctness/账本
 python -m compileall kivi_sink scripts benchmarks tests
 python -m unittest discover -s tests -v
 python scripts/m5_validate.py \
@@ -1302,7 +1302,7 @@ run=$(ls -td pred/*_m5-dual-method_* | head -1)
 python eval_long_bench.py --model "$(basename "$run")"
 ```
 
-当前状态：CPU 正确性、partition、账本全部通过；GPU PPL/LongBench 待执行。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
+当前状态：CPU 正确性、partition、账本全部通过；4k 合成上下文（4096 prefill + 128 步 decode）decode 误差约 `9.7e-8`；GPU PPL/LongBench 待执行。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
 
 ---
 

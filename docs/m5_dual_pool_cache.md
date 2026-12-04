@@ -233,7 +233,9 @@ python eval_long_bench.py --model "$(basename "$run")"
 - prefill + 多步 decode（含保护 token 从 recent 移入 FP 池、M4 动态槽 overlay）
   与 dense fake-quant 输出一致；
 - 逻辑显存账本与真实 tensor 字节数一致；
-- 全仓 `python -m unittest discover -s tests`：367 项通过（3 项 skip）。
+- 4k 合成长上下文（prefill 4096 + 128 步 decode，budget 16）稳定通过，
+  `decode_max_abs_error ≈ 9.7e-8`（`results/sink/m5/validate_4k.json`）；
+- 全仓 `python -m unittest discover -s tests`：369 项通过（3 项 skip）。
 
 待 GPU：
 

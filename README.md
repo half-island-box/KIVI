@@ -613,6 +613,11 @@ python scripts/m5_validate.py \
 
 python scripts/m5_validate.py --seq-len 64 --steps 32 --budget 8 \
     --selection attention --tolerance 1e-3
+
+# 4k synthetic prefill + 128 decode steps (CPU; passes with ~1e-7 error)
+python scripts/m5_validate.py --seq-len 4096 --steps 128 --budget 16 \
+    --selection attention --tolerance 1e-3 \
+    --json-out results/sink/m5/validate_4k.json
 ```
 
 GPU runs on one 24GB card, sequential and detached from ssh (`nohup`):
