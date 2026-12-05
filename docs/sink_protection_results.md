@@ -351,3 +351,39 @@ NIAH（2026-12-04 定稿，主方法）：
 - 按决定不再补 8192 与参考行；结论仅限 ≤4k 单 needle，不推广到完整 RULER。
 
 不重跑 `random` / `reverse` / `quant_error` / `combined` 层间分配；沿用 M2 的层间分配全距 0.0018。`key_norm` 不进入对照组。MultiAlloc 明确**未复现**（预算粒度不同，不混表）。
+
+---
+
+## M4：Decode 延迟量化（GSM8K / LongBench 首批）
+
+来源：`results/sink/m4_v2/gsm8k.json`、`pred/*_m4-*` 的 5 任务子集（每任务 50 条）。注意：M4 的 `combined_static` 仍是旧 M3 计划（fp=2, total 256），不是当前 M3 主方法（fp=0, 320）。
+
+GSM8K 5-shot，200 条，`--stop_at_question`：
+
+| mode | accuracy | correct | mean tokens | seconds | ms/step |
+| --- | --- | --- | --- | --- | --- |
+| KIVI default | 70.5% | 141/200 | 86.9 | 1477 | — |
+| combined_static | 76.0% | 152/200 | 83.7 | 1554 | — |
+| dynamic_immediate | 76.5% | 153/200 | 83.7 | 2776 | 3.17 |
+| dynamic_threshold | 77.0% | 154/200 | 83.2 | 2034 | 1.81 |
+| dynamic_score_rank | 77.0% | 154/200 | 83.3 | 2094 | 1.87 |
+
+配对 McNemar：KIVI vs static p=0.071（+5.5 分，方向正向但 200 条未显著）；static vs dynamic 的 onlyA/onlyB 为 2–5，p=0.69–1.0；threshold 与 score_rank 的 correctness 完全相同。
+
+LongBench 5 任务子集（`samsum/multi_news/qmsum/lcc/repobench-p`，各 50 条）：
+
+| 方法 | 平均 |
+| --- | --- |
+| FP16 | 41.14 |
+| KIVI default | 39.67 |
+| combined_static | 41.02 |
+| dynamic_immediate | 41.39 |
+| dynamic_score_rank | 41.31 |
+| dynamic_threshold | 41.33 |
+
+判读：
+
+- 预填充保护（static）在 GSM8K +5.5 分、LongBench 子集 +1.35 分，方向与 M3 一致；
+- **延迟量化没有显著收益**：dynamic 相对 static 在 GSM8K +0.5–1.0 分（p≥0.69），LongBench +0.29–0.37 分（任务噪声内）；
+- **观察窗在大多数样本上没有触发**：GSM8K 平均输出 ~84 token < `obs_window=128`；threshold/rank 的 `quantized` 约 2 万（32 层合计），immediate 为 51.9 万。LongBench 只有 `multi_news` 稳定超过 128 token，而它上面 dynamic 反而略低于 static；lcc/repobench 只生成 20–25 个词，动态策略几乎不参与。
+- 结论：当前 M4 结果不能证明 delayed quantization 必要；下一步需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务。

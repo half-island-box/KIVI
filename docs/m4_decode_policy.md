@@ -231,15 +231,55 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 **旧的 `results/sink/m4/gsm8k/*.jsonl` 与 `gsm8k.json` 全部作废**，不要引用其 0–1% 数字。
 
+### GPU 结果（2026-12-04/05）
+
+**GSM8K 5-shot，200 条，`--stop_at_question`**：
+
+| mode | accuracy | correct | mean new tokens | seconds | ms/step | kept | quantized | evicted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `kivi_default` | 70.5% | 141/200 | 86.9 | 1477 | — | — | — | — |
+| `combined_static` | 76.0% | 152/200 | 83.7 | 1554 | — | 0 | 0 | 0 |
+| `dynamic_immediate` | 76.5% | 153/200 | 83.7 | 2776 | 3.17 | 31,094 | 519,626 | 24,494 |
+| `dynamic_threshold` | 77.0% | 154/200 | 83.2 | 2034 | 1.81 | 791 | 21,673 | 0 |
+| `dynamic_score_rank` | 77.0% | 154/200 | 83.3 | 2094 | 1.87 | 2,741 | 19,947 | 1,950 |
+
+配对 McNemar（同一 200 条、逐样本）：
+
+- `kivi_default` vs `combined_static`：onlyA=10，onlyB=21，**p=0.071**。预填充保护 +5.5 分，方向正向，但 200 条下未到 0.05 显著；需要 500–1000 条才能定论。
+- `combined_static` vs `dynamic_immediate`：4 vs 5，p=1.000；
+- `combined_static` vs `dynamic_threshold` / `dynamic_score_rank`：2 vs 4，p=0.688；
+- `dynamic_threshold` vs `dynamic_score_rank`：correctness 完全相同（0/0）。
+
+**LongBench 长输出子集（每任务 50 条；samsum / multi_news / qmsum / lcc / repobench-p）**：
+
+| 任务 | FP16 | KIVI | static | immediate | score_rank | threshold |
+| --- | --- | --- | --- | --- | --- | --- |
+| samsum | 46.67 | 45.67 | 44.98 | 46.15 | 45.52 | 45.52 |
+| multi_news | 25.99 | 25.66 | 26.50 | 25.88 | 25.90 | 25.99 |
+| qmsum | 21.32 | 21.08 | 20.53 | 20.58 | 20.65 | 20.64 |
+| lcc | 63.10 | 60.60 | 66.76 | 66.76 | 66.76 | 66.76 |
+| repobench-p | 48.62 | 45.34 | 46.34 | 47.60 | 47.74 | 47.74 |
+| **平均** | **41.14** | **39.67** | **41.02** | **41.39** | **41.31** | **41.33** |
+
+判读：
+
+- **预填充保护有效**：`combined_static` 在 GSM8K +5.5 分（p=0.071）、LongBench 子集 +1.35 分（主要来自 repobench/lcc/samsum）。方向与 M3 一致。
+- **延迟量化没有显著收益**：dynamic 相对 static 在 GSM8K 只高 0.5–1.0 分，配对检验 p=0.69–1.0；LongBench 平均只高 0.29–0.37 分，单任务波动内。
+- **观察窗在大多数样本上没有触发**：GSM8K 平均只生成约 84 个 token，小于 `obs_window=128`，只有少数长回答会触发决策；`dynamic_threshold` / `dynamic_score_rank` 的 `quantized` 只有约 2 万（32 层合计），而 `dynamic_immediate`（obs_window=0）是 51.9 万。LongBench 5 个任务里只有 `multi_news` 稳定超过 128 token，而它上面 dynamic 反而略低于 static（25.88–25.99 vs 26.50）；lcc/repobench 只生成 20–25 个词，动态策略几乎完全不参与。
+- **因此当前结果不能证明“delayed quantization 必要”**。`dynamic_immediate` 是“每个 token 只看自己一步”的极端消融，它也没有优于 static，且耗时约为 static 的 1.8 倍；要检验真正的观察窗，需要把 `obs_window` 调到 16/32/64 或选稳定 >128 token 的任务，而不是沿用 128。
+- 当前 GSM8K/LongBench 的 `combined_static` 计划是 **M4 分支的旧 M3 设置（fp=2, total 256）**，不是 2026-12-03 后的 `fp=0, 320` 主方法；M4 内部公平性成立，但跨 M3 主表比较前需要重跑对齐。
+
 ## 9. 验收状态
 
 - [x] decode 每步额外计算与内存可测量（`DecodeMetrics` / `decode_overhead_bytes` / `ms_per_step`）；
 - [x] 状态迁移满足预算约束与单向转换规则（`dynamic_slots.validate()` + CPU 单测 + 仿真）；
 - [x] `combined_static` 与 full dynamic 同预算、可直接对比（`kivi_sink.m4` + `scripts/m4_matrix.py`）；
 - [x] 观察窗消融 `dynamic_immediate` 已实现；
-- [ ] 长输出任务上观察窗必要性的 GPU 结果（GSM8K / LongBench，待跑）；**2026-12-04 的旧 GSM8K 结果因缺少 stopping criteria 已作废，需按上节用 `--stop_at_question` 重跑**；
-- [ ] PPL / GSM8K / LongBench 的 GPU 数字与波动（待跑）；
-- [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断，待跑）。
+- [x] GSM8K v2（`--stop_at_question`）与 LongBench 子集 GPU 数字已出：static 在 GSM8K +5.5 分（p=0.071）；dynamic 相对 static 无显著收益（p=0.69–1.0）；
+- [ ] **观察窗必要性尚未证明**：当前 `obs_window=128` 在大多数样本上未触发（GSM8K 平均输出 ~84 token），需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务；
+- [ ] PPL 矩阵尚未跑（`results/sink/m4/matrix.json` 不存在）；
+- [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断，待跑）；
+- [ ] GSM8K/LongBench 的 `combined_static` 仍用旧 M3 计划（fp=2, total 256）；与 M3 新主方法（fp=0, 320）对齐需重跑。
 
 ## 10. 已知限制
 
@@ -250,3 +290,5 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - `threshold` 是绝对分数，跨长度/模型需要重扫；`score_rank` 不受分数尺度影响。
 - `key_norm` 只作 proxy 诊断，不进入对照组。
 - **MBPP/HumanEval 未接入**：pass@1 需要执行模型生成的代码，超出本阶段 fake-quant 仿真的安全边界。M4 的长输出验证使用 GSM8K 与 LongBench 长输出子集；代码任务留到有沙箱执行器时再接。
+- **观察窗默认 128 对当前任务太长**：GSM8K 平均输出 ~84 token，LongBench 子集 4/5 任务更短；多数样本在窗口滑出前就结束，dynamic 行实际只得到更少的 prefill 槽。后续实验应显式扫描 `obs_window=16/32/64`，并记录每任务的输出长度分布。
+- **M4 结果基于旧 M3 计划**：`combined_static` 是 fp=2 / total 256，不是当前 M3 主方法 fp=0 / 320；跨阶段表格不能直接混读。

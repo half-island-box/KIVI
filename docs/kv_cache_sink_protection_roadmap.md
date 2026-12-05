@@ -1097,7 +1097,9 @@ tests/
   test_gsm8k.py test_m4_longbench.py
 ```
 
-M4 矩阵（`kivi_sink.m4.M4_MODES`）：`kivi_default`、`combined_static`（`force_prefix + P_l` 静态，M3 主方法）、`dynamic_immediate`（`obs_window=0` 消融）、`dynamic_threshold`、`dynamic_score_rank`、`dynamic_key_norm`。后四个把 `D_l` 从 prefill 静态保护移到 decode 动态槽，`force_prefix + S_l + D_l` 与 `force_prefix + P_l` 严格相等。
+M4 矩阵（`kivi_sink.m4.M4_MODES`）：`kivi_default`、`combined_static`（`force_prefix + P_l` 静态）、`dynamic_immediate`（`obs_window=0` 消融）、`dynamic_threshold`、`dynamic_score_rank`、`dynamic_key_norm`。后四个把 `D_l` 从 prefill 静态保护移到 decode 动态槽，`force_prefix + S_l + D_l` 与 `force_prefix + P_l` 严格相等。
+
+> 口径注意（2026-12-05）：当前 M4 结果里的 `combined_static` 用的是 **旧 M3 计划（fp=2, total 256）**，不是 2026-12-03 后固定下来的 M3 主方法（fp=0, 320）。M4 内部的 S/D 公平性成立，但跨 M3 主表比较前需要重跑对齐。
 
 #### CPU 验证命令（无需 GPU / 模型权重）
 
@@ -1175,13 +1177,17 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 产物：`results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}`、`pred/<run_name>/`（用 `python eval_long_bench.py --model <run_name>` 评分）。设计、状态机、指标与限制见 `docs/m4_decode_policy.md`。
 
-#### M4 GPU 待办
+#### M4 GPU 首批结果（2026-12-05）
 
-- [ ] `combined_static` vs `dynamic_score_rank` / `dynamic_threshold` 的 PPL delta；
-- [ ] GSM8K 准确率与观察窗消融（`dynamic_immediate` vs `dynamic_score_rank`）；
-- [ ] LongBench 长输出任务（samsum / multi_news / qmsum / lcc / repobench-p）；
+- [x] GSM8K 5-shot 200 条（`--stop_at_question`）：KIVI 70.5% → `combined_static` 76.0%（+5.5，配对 p=0.071）；dynamic 76.5–77.0%，相对 static +0.5–1.0（p=0.69–1.0）；
+- [x] LongBench 5 任务子集（各 50 条）：FP16 41.14 / KIVI 39.67 / static 41.02 / dynamic 41.31–41.39；dynamic 相对 static +0.29–0.37，任务噪声内；
+- [x] `ms_per_step` 模拟开销：immediate 3.17 ms/step，threshold 1.81，score_rank 1.87；
+- [ ] `combined_static` vs dynamic 的 PPL delta（`results/sink/m4/matrix.json` 尚未生成）；
+- [ ] **观察窗必要性**：当前 `obs_window=128` 在 GSM8K（平均输出 ~84 token）与 4/5 LongBench 任务上基本不触发；`multi_news` 是唯一稳定长输出任务，dynamic 反而略低。需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务；
 - [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断）；
-- [ ] `ms_per_step` 与 M4-only bytes 的 GPU 实测（当前为模拟开销）。
+- [ ] 与 M3 新主方法（fp=0, 320）对齐重跑。
+
+**阶段性结论**：预填充保护方向稳定为正；**当前数据不能证明 decode 延迟量化必要**。`dynamic_immediate`（每 token 立即决策）也没有优于 static，且耗时约为 static 的 1.8 倍。
 
 ---
 
