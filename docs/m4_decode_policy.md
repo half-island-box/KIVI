@@ -174,6 +174,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --fp16_json results/sink/ppl/llama31_fp16.json \
     --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank,dynamic_key_norm \
+    --decode_obs_window 32 \
     --out_dir results/sink/m4 --resume > logs/m4_ppl.log 2>&1 &
 
 # GSM8K 长输出（先小规模，再放全量）
@@ -184,6 +185,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
     --limit 200 --max_new_tokens 256 --prefill_chunk 512 \
+    --stop_at_question --decode_obs_window 32 \
     --out_dir results/sink/m4 --resume > logs/m4_gsm8k.log 2>&1 &
 
 # LongBench 长输出任务
@@ -195,8 +197,11 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --modes combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
     --tasks samsum,multi_news,qmsum,lcc,repobench-p \
     --max_samples 50 --max_length 4096 --prefill_chunk 512 \
+    --decode_obs_window 32 \
     --out_dir results/sink/m4 --resume > logs/m4_longbench.log 2>&1 &
 ```
+
+`--decode_obs_window` 只覆盖使用默认窗口的 dynamic 模式（threshold / score_rank / key_norm）；`dynamic_immediate` 始终保持 0。**16/32/64 窗口扫描、阈值扫描、500 条 GSM8K 与 multi_news 长输出命令**见 roadmap M4 的“补充实验命令”；当前 128 窗口在 GSM8K 上基本不触发。
 
 LongBench 仍由 M0 评分器打分；每个 mode 的 run 名形如
 `Meta-Llama-3.1-8B-Instruct_m4-dynamic_score_rank_4096_2bits_group32_residual128`：

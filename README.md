@@ -488,7 +488,7 @@ flowchart LR
     SIM["m4_simulate.py<br/>CPU state transitions"] --> PROTO
 ```
 
-Modes: `kivi_default`, `combined_static`, `dynamic_immediate` (`obs_window=0` ablation), `dynamic_threshold`, `dynamic_score_rank` (main M4 method), `dynamic_key_norm` (proxy diagnostic, never a control).
+Modes: `kivi_default`, `combined_static`, `dynamic_immediate` (`obs_window=0` ablation), `dynamic_threshold`, `dynamic_score_rank` (main M4 method), `dynamic_key_norm` (proxy diagnostic, never a control). `--decode_obs_window N` overrides the default window for `dynamic_threshold` / `dynamic_score_rank` / `dynamic_key_norm` (the immediate ablation stays at 0); the roadmap M4 section has the 16/32/64 sweep commands.
 
 **Latest GPU results (2026-12-04/05).** GSM8K 5-shot, 200 samples: KIVI 70.5% → combined_static 76.0% (+5.5, paired p=0.071); dynamic rows 76.5–77.0%, only +0.5–1.0 over static and not significant (p=0.69–1.0). On the 5-task LongBench subset (50/task), static averages 41.02 vs KIVI 39.67; dynamic averages 41.31–41.39, a +0.29–0.37 change within task noise. **The delayed-quantization mechanism is not yet demonstrated**: GSM8K answers average ~84 tokens, below `obs_window=128`, so most samples never trigger a keep/quantize decision; 4/5 LongBench tasks are even shorter, and on the only long task (`multi_news`) dynamic is slightly worse. The current `combined_static` still uses the old M3 plan (fp=2, total 256), not the new fp=0/320 main method. See the [M4 notes](docs/m4_decode_policy.md) for counters and the required `obs_window` sweep.
 

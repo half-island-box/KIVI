@@ -125,6 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--modes", default=",".join(mode.key for mode in M4_MODES))
     parser.add_argument("--decode_threshold", type=float, default=0.0)
+    parser.add_argument("--decode_obs_window", type=int, default=None,
+                        help="override obs window for default-window dynamic modes")
     parser.add_argument("--decode_score_decay", type=float, default=1.0)
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
@@ -226,6 +228,7 @@ def _options_for_mode(mode, plan, args, num_layers):
         decode_threshold=args.decode_threshold,
         decode_score_decay=args.decode_score_decay,
         decode_reorder_every=args.decode_reorder_every,
+        decode_obs_window=args.decode_obs_window,
     )
 
 
@@ -238,6 +241,7 @@ def _metadata_for_mode(mode, plan, args, num_layers, num_kv_heads, head_dim):
         head_dim=head_dim,
         prefill_length=args.prefill_length,
         decode_threshold=args.decode_threshold,
+        decode_obs_window=args.decode_obs_window,
     )
 
 
@@ -255,6 +259,7 @@ _MATCH_FIELDS = (
     "decode_length",
     "windows",
     "decode_threshold",
+    "decode_obs_window",
     "decode_score_decay",
     "decode_reorder_every",
     "plan_fingerprint",
@@ -400,6 +405,8 @@ def main(argv=None) -> int:
         parser.error("--decode_score_decay must be in (0, 1]")
     if args.decode_threshold < 0:
         parser.error("--decode_threshold must be >= 0")
+    if args.decode_obs_window is not None and args.decode_obs_window < 0:
+        parser.error("--decode_obs_window must be >= 0")
     if args.decode_reorder_every < 0:
         parser.error("--decode_reorder_every must be >= 0")
     if args.eta < 0 or args.eta > 1:
@@ -525,7 +532,13 @@ def main(argv=None) -> int:
                     "prefill": mode.prefill,
                     "policy": mode.policy,
                     "score_mode": mode.score_mode,
-                    "obs_window": mode.obs_window,
+                    "obs_window": (
+                        args.decode_obs_window
+                        if args.decode_obs_window is not None
+                        and mode.dynamic
+                        and mode.obs_window is None
+                        else mode.obs_window
+                    ),
                     "k_bits": args.k_bits,
                     "v_bits": args.v_bits,
                     "group_size": args.group_size,
@@ -534,6 +547,7 @@ def main(argv=None) -> int:
                     "decode_length": args.decode_length,
                     "windows": args.windows,
                     "decode_threshold": args.decode_threshold,
+                    "decode_obs_window": args.decode_obs_window,
                     "decode_score_decay": args.decode_score_decay,
                     "decode_reorder_every": args.decode_reorder_every,
                     "plan_fingerprint": fingerprint,

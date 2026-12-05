@@ -1189,6 +1189,129 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 **阶段性结论**：预填充保护方向稳定为正；**当前数据不能证明 decode 延迟量化必要**。`dynamic_immediate`（每 token 立即决策）也没有优于 static，且耗时约为 static 的 1.8 倍。
 
+#### M4 补充实验命令（2026-12-05）
+
+以下命令统一使用 **M3 新主方法口径**（`force_prefix=0, total_budget=320`）和 `--decode_obs_window` 覆盖；`dynamic_immediate` 的 `obs_window=0` 不会被覆盖。所有作业在单卡上**顺序**执行，`nohup` 保活。
+
+#### 1）补 PPL 矩阵（旧口径 + 对齐主方法口径）
+
+```bash
+# 旧口径补全（可直接复用已有 m4 计划）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --out_dir results/sink/m4 --resume > logs/m4_ppl.log 2>&1 &
+
+# 对齐 M3 新主方法（fp=0, 320）并使用 obs_window=32
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --force_prefix 0 --total_budget 320 --decode_obs_window 32 \
+    --out_dir results/sink/m4_v2/ppl_align320 --resume \
+    > logs/m4_ppl_align320.log 2>&1 &
+```
+
+#### 2）观察窗扫描（GSM8K，16/32/64，200 条）
+
+```bash
+nohup bash -c '
+set -e
+for w in 16 32 64; do
+  env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 \
+    --modes combined_static,dynamic_threshold,dynamic_score_rank \
+    --decode_obs_window "$w" --limit 200 --max_new_tokens 256 \
+    --stop_at_question --out_dir "results/sink/m4_v2/gsm8k_obs${w}" --resume
+done
+' > logs/m4_gsm8k_obs_sweep.log 2>&1 &
+```
+
+#### 3）阈值扫描（GSM8K，obs_window=32）
+
+```bash
+nohup bash -c '
+set -e
+for t in 0.05 0.1 0.2; do
+  env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 \
+    --modes combined_static,dynamic_threshold \
+    --decode_obs_window 32 --decode_threshold "$t" \
+    --limit 200 --max_new_tokens 256 --stop_at_question \
+    --out_dir "results/sink/m4_v2/gsm8k_thr${t}" --resume
+done
+' > logs/m4_gsm8k_thr_sweep.log 2>&1 &
+```
+
+#### 4）扩大 GSM8K 样本量（500 条，obs_window=32）
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 \
+    --modes kivi_default,combined_static,dynamic_threshold,dynamic_score_rank \
+    --decode_obs_window 32 --limit 500 --max_new_tokens 256 \
+    --stop_at_question --out_dir results/sink/m4_v2/gsm8k_n500 --resume \
+    > logs/m4_gsm8k_n500.log 2>&1 &
+```
+
+#### 5）长输出任务（multi_news，obs_window 扫描）
+
+```bash
+nohup bash -c '
+set -e
+for w in 16 32 64; do
+  env CUDA_DEVICE_ORDER=PCI_BUS_ID python scripts/m4_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 \
+    --modes combined_static,dynamic_threshold,dynamic_score_rank \
+    --tasks multi_news --max_samples 200 \
+    --decode_obs_window "$w" --run_suffix "m4-obs${w}" \
+    --out_dir "results/sink/m4_v2/lb_obs${w}" --resume
+  for m in combined_static dynamic_threshold dynamic_score_rank; do
+    python eval_long_bench.py --model \
+      "Meta-Llama-3.1-8B-Instruct_m4-obs${w}-${m}_4096_2bits_group32_residual128"
+  done
+done
+' > logs/m4_lb_obs_sweep.log 2>&1 &
+```
+
+#### 6）key_norm proxy 诊断（PPL）
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 --decode_obs_window 32 \
+    --modes combined_static,dynamic_score_rank,dynamic_key_norm \
+    --out_dir results/sink/m4_v2/ppl_keynorm --resume \
+    > logs/m4_ppl_keynorm.log 2>&1 &
+```
+
+说明：
+
+- `--decode_obs_window` 只覆盖使用默认窗口的 `dynamic_threshold` / `dynamic_score_rank` / `dynamic_key_norm`；`dynamic_immediate` 保持 `obs_window=0`；
+- `--run_suffix` 现在会把 mode 追加到目录名（`m4-obs32-dynamic_score_rank`），多 mode 扫描不会互相覆盖；
+- `--force_prefix 0 --total_budget 320` 会按 `force_prefix=0` 读取 full `A_l`，与 M3 新主方法一致；旧结果（fp=2, 256）仍保留在 `results/sink/m4_v2/gsm8k`，不要与新目录混表。
+
 ---
 
 ## M5：Logical dual-pool cache 与分段 attention

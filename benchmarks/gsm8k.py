@@ -202,6 +202,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--modes", default=",".join(DEFAULT_MODES))
     parser.add_argument("--decode_threshold", type=float, default=0.0)
+    parser.add_argument(
+        "--decode_obs_window",
+        type=int,
+        default=None,
+        help=(
+            "override the observation window for modes that use the default "
+            "(dynamic_threshold / dynamic_score_rank); explicit ablations "
+            "such as dynamic_immediate keep obs_window=0"
+        ),
+    )
     parser.add_argument("--decode_score_decay", type=float, default=1.0)
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
@@ -301,6 +311,7 @@ def _options_for_mode(mode, plan, args, num_layers):
         decode_threshold=args.decode_threshold,
         decode_score_decay=args.decode_score_decay,
         decode_reorder_every=args.decode_reorder_every,
+        decode_obs_window=args.decode_obs_window,
     )
 
 
@@ -450,6 +461,8 @@ def main(argv=None) -> int:
         parser.error("--decode_score_decay must be in (0, 1]")
     if args.decode_threshold < 0:
         parser.error("--decode_threshold must be >= 0")
+    if args.decode_obs_window is not None and args.decode_obs_window < 0:
+        parser.error("--decode_obs_window must be >= 0")
     if not (0.0 <= args.eta <= 1.0):
         parser.error("--eta must be in [0, 1]")
 
@@ -495,6 +508,7 @@ def main(argv=None) -> int:
                         num_kv_heads=args.num_kv_heads,
                         head_dim=args.head_dim,
                         decode_threshold=args.decode_threshold,
+                        decode_obs_window=args.decode_obs_window,
                     ),
                     "layers": [
                         {
@@ -562,6 +576,7 @@ def main(argv=None) -> int:
             "max_new_tokens": args.max_new_tokens,
             "stop_at_question": bool(args.stop_at_question),
             "decode_threshold": args.decode_threshold,
+            "decode_obs_window": args.decode_obs_window,
             "decode_score_decay": args.decode_score_decay,
             "decode_reorder_every": args.decode_reorder_every,
         }
@@ -684,6 +699,7 @@ def main(argv=None) -> int:
             "max_new_tokens": args.max_new_tokens,
             "max_prompt_length": args.max_prompt_length,
             "stop_at_question": bool(args.stop_at_question),
+            "decode_obs_window": args.decode_obs_window,
         },
         "rows": rows,
     }

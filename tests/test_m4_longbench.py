@@ -76,6 +76,10 @@ class BuildOnlyTest(unittest.TestCase):
         name = M4_LONGBENCH._run_name(args, "dynamic_score_rank", 2)
         self.assertIn("Model_m4-dynamic_score_rank_4096_2bits", name)
 
+        args.run_suffix = "m4-obs32"
+        name = M4_LONGBENCH._run_name(args, "dynamic_score_rank", 2)
+        self.assertIn("Model_m4-obs32-dynamic_score_rank_4096_2bits", name)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -150,14 +150,25 @@ def build_layer_options(
     decode_threshold: float = 0.0,
     decode_score_decay: float = 1.0,
     decode_reorder_every: int = 0,
+    decode_obs_window: Optional[int] = None,
 ) -> List[LayerOptions]:
     """Build one :class:`LayerOptions` per layer for an M4 mode.
 
     ``static_positions`` is forwarded to the M3 ``static`` selection ablation;
-    M4 evaluation uses online ``attention`` selection.
+    M4 evaluation uses online ``attention`` selection.  ``decode_obs_window``
+    overrides the observation window for modes that use the default
+    (``mode.obs_window is None``); explicit ablations such as
+    ``dynamic_immediate`` (``obs_window=0``) are left untouched.
     """
     if isinstance(mode, str):
         mode = get_mode(mode)
+    if decode_obs_window is not None and int(decode_obs_window) < 0:
+        raise ValueError(
+            f"decode_obs_window must be >= 0, got {decode_obs_window}"
+        )
+    resolved_obs_window = mode.obs_window
+    if decode_obs_window is not None and mode.dynamic and mode.obs_window is None:
+        resolved_obs_window = int(decode_obs_window)
     if plan is None:
         if mode.prefill != "none":
             raise ValueError(f"{mode.key} requires a budget plan")
@@ -202,7 +213,7 @@ def build_layer_options(
             prefill_chunk=prefill_chunk,
             decode_policy=decode_policy,
             decode_slots=decode_slots,
-            decode_obs_window=mode.obs_window,
+            decode_obs_window=resolved_obs_window,
             decode_threshold=decode_threshold,
             decode_score_mode=mode.score_mode,
             decode_score_decay=decode_score_decay,
@@ -248,6 +259,7 @@ def mode_metadata(
     prefill_length: Optional[int] = None,
     batch_size: int = 1,
     decode_threshold: float = 0.0,
+    decode_obs_window: Optional[int] = None,
 ) -> Dict[str, object]:
     """Budget / overhead accounting for one M4 row.
 
@@ -258,6 +270,13 @@ def mode_metadata(
     """
     if isinstance(mode, str):
         mode = get_mode(mode)
+    if decode_obs_window is not None and int(decode_obs_window) < 0:
+        raise ValueError(
+            f"decode_obs_window must be >= 0, got {decode_obs_window}"
+        )
+    resolved_obs_window = mode.obs_window
+    if decode_obs_window is not None and mode.dynamic and mode.obs_window is None:
+        resolved_obs_window = int(decode_obs_window)
     num_layers = _check_plan(plan)
     prefix = int(plan.force_prefix)
     if mode.prefill == "none":
@@ -276,7 +295,7 @@ def mode_metadata(
         "prefill": mode.prefill,
         "policy": mode.policy,
         "score_mode": mode.score_mode,
-        "obs_window": mode.obs_window,
+        "obs_window": resolved_obs_window,
         "prefill_slots": prefill_slots,
         "dynamic_slots": dynamic_slots,
         "total_slots": total_slots,
@@ -286,7 +305,9 @@ def mode_metadata(
     if mode.dynamic:
         average_capacity = sum(int(v) for v in plan.D) / float(num_layers)
         obs_window = (
-            int(residual_length) if mode.obs_window is None else int(mode.obs_window)
+            int(residual_length)
+            if resolved_obs_window is None
+            else int(resolved_obs_window)
         )
         # Per-layer overhead is dominated by the max D_l; report both the
         # per-layer average and the bytes a single layer with D_l capacity

@@ -132,6 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--modes", default=",".join(DEFAULT_MODES))
     parser.add_argument("--decode_threshold", type=float, default=0.0)
+    parser.add_argument("--decode_obs_window", type=int, default=None,
+                        help="override obs window for default-window dynamic modes")
     parser.add_argument("--decode_score_decay", type=float, default=1.0)
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
@@ -163,7 +165,9 @@ def _parse_modes(value: str) -> List:
 
 def _run_name(args, mode_key: str, bits: int) -> str:
     model = args.model_name_or_path.split("/")[-1]
-    suffix = args.run_suffix or f"m4-{mode_key}"
+    suffix = (
+        f"{args.run_suffix}-{mode_key}" if args.run_suffix else f"m4-{mode_key}"
+    )
     return (
         f"{model}_{suffix}_{args.max_length}_{bits}bits_"
         f"group{args.group_size}_residual{args.residual_length}"
@@ -181,6 +185,8 @@ def main(argv=None) -> int:
         parser.error("--decode_score_decay must be in (0, 1]")
     if args.decode_threshold < 0:
         parser.error("--decode_threshold must be >= 0")
+    if args.decode_obs_window is not None and args.decode_obs_window < 0:
+        parser.error("--decode_obs_window must be >= 0")
     if not (0.0 <= args.eta <= 1.0):
         parser.error("--eta must be in [0, 1]")
 
@@ -229,6 +235,7 @@ def main(argv=None) -> int:
                         num_kv_heads=args.num_kv_heads,
                         head_dim=args.head_dim,
                         decode_threshold=args.decode_threshold,
+                        decode_obs_window=args.decode_obs_window,
                     ),
                     "layers": [
                         {
@@ -309,6 +316,7 @@ def main(argv=None) -> int:
             "max_length": args.max_length,
             "prefill_chunk": args.prefill_chunk,
             "decode_threshold": args.decode_threshold,
+            "decode_obs_window": args.decode_obs_window,
             "decode_score_decay": args.decode_score_decay,
             "decode_reorder_every": args.decode_reorder_every,
             "tasks": tasks,
@@ -381,6 +389,7 @@ def main(argv=None) -> int:
                     num_kv_heads=num_kv_heads,
                     head_dim=head_dim,
                     decode_threshold=args.decode_threshold,
+                    decode_obs_window=args.decode_obs_window,
                 ),
                 "decode_metrics": metrics,
             }

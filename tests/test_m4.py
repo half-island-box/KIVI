@@ -96,6 +96,33 @@ class OptionsTest(unittest.TestCase):
         options = build_layer_options(plan, "dynamic_immediate")
         self.assertTrue(all(option.decode_obs_window == 0 for option in options))
 
+    def test_obs_window_override(self):
+        plan = _plan()
+        options = build_layer_options(
+            plan, "dynamic_score_rank", decode_obs_window=32
+        )
+        self.assertTrue(
+            all(option.decode_obs_window == 32 for option in options)
+        )
+        # The explicit immediate ablation keeps obs_window=0.
+        immediate = build_layer_options(
+            plan, "dynamic_immediate", decode_obs_window=32
+        )
+        self.assertTrue(
+            all(option.decode_obs_window == 0 for option in immediate)
+        )
+        with self.assertRaises(ValueError):
+            build_layer_options(
+                plan, "dynamic_score_rank", decode_obs_window=-1
+            )
+        # Static rows have no decode policy and must not inherit the override.
+        combined = build_layer_options(
+            plan, "combined_static", decode_obs_window=32
+        )
+        self.assertTrue(
+            all(option.decode_obs_window is None for option in combined)
+        )
+
     def test_no_plan_options(self):
         options = no_plan_options("kivi_default", 4)
         self.assertEqual(len(options), 4)
@@ -136,6 +163,26 @@ class MetadataTest(unittest.TestCase):
         self.assertGreater(dynamic["dynamic_slots"], 0)
         self.assertGreater(dynamic["decode_overhead_bytes_total"], 0)
         self.assertNotIn("decode_overhead_bytes_total", combined)
+
+    def test_obs_window_override_metadata(self):
+        plan = _plan()
+        payload = mode_metadata(
+            plan,
+            "dynamic_score_rank",
+            residual_length=8,
+            num_kv_heads=2,
+            head_dim=4,
+            decode_obs_window=16,
+        )
+        self.assertEqual(payload["obs_window"], 16)
+        default = mode_metadata(
+            plan,
+            "dynamic_score_rank",
+            residual_length=8,
+            num_kv_heads=2,
+            head_dim=4,
+        )
+        self.assertIsNone(default["obs_window"])
 
     def test_kivi_default_has_no_slots(self):
         plan = _plan()
