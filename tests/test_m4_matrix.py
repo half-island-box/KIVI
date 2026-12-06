@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kivi_sink.m4 import M4_MODES
+from kivi_sink.bench.m4 import M4_MODES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

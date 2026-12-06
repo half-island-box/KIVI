@@ -34,19 +34,19 @@ Examples
 --------
 Synthetic smoke test (no model, no network)::
 
-    python -m kivi_sink.calibration --synthetic \
+    python -m kivi_sink.bench.calibration --synthetic \
         --output results/sink/calibration/synthetic.json
 
 Exact attention + proxy correlation on a short diagnostic window::
 
-    python -m kivi_sink.calibration \
+    python -m kivi_sink.bench.calibration \
         --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode both \
         --max-length 512 --samples 8 \
         --output results/sink/calibration/llama31_both.json
 
 Long-context proxy pass::
 
-    python -m kivi_sink.calibration \
+    python -m kivi_sink.bench.calibration \
         --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode proxy \
         --max-length 4096 --samples 16 \
         --output results/sink/calibration/llama31_proxy.json
@@ -55,7 +55,7 @@ The first tokens usually absorb most of the attention mass.  ``--force-prefix K`
 treats them as an always-protected prefix, reports the prefix share ``c_l`` and
 a *residual* ``A_l`` computed after removing those ``K`` positions::
 
-    python -m kivi_sink.calibration \
+    python -m kivi_sink.bench.calibration \
         --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode both \
         --max-length 512 --samples 8 --force-prefix 2 \
         --output results/sink/calibration/llama31_both_prefix2.json
@@ -86,7 +86,7 @@ from kivi_sink.attention_stats import (
     key_norm_scores,
     key_norm_scores_from_projection,
 )
-from kivi_sink.proxy_metrics import top_m_overlap
+from kivi_sink.bench.proxy_metrics import top_m_overlap
 from kivi_sink.sink_score import (
     aggregate_layer_statistics,
     layer_sink_scores,

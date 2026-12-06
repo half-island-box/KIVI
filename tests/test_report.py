@@ -1,5 +1,5 @@
 # coding=utf-8
-"""Unit tests for kivi_sink.report (M1 metric evaluation)."""
+"""Unit tests for kivi_sink.bench.report (M1 metric evaluation)."""
 
 import contextlib
 import io
@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kivi_sink.report import evaluate_calibration, main
+from kivi_sink.bench.report import evaluate_calibration, main
 
 
 def _layer_entry(index, exact=None, proxy=None):

@@ -21,7 +21,7 @@ M4 回答研究问题 2：**新生成 token 是否需要观察期与动态 keep/
 | `combined_static`（M3 主方法） | `force_prefix + P_l` | 0 | `force_prefix + P_l` |
 | `dynamic_*` | `force_prefix + S_l` | `D_l` | `force_prefix + S_l + D_l` |
 
-`kivi_sink/m4.py:mode_metadata` 输出 `prefill_slots / dynamic_slots / total_slots / fair_budget_slots`，测试与 `--plans_only` 都会校验 `total_slots` 在两种族间相等。`D_l` 来自 `allocation.py:split_slots`（默认 `eta=0.1`）。
+`kivi_sink/bench/m4.py:mode_metadata` 输出 `prefill_slots / dynamic_slots / total_slots / fair_budget_slots`，测试与 `--plans_only` 都会校验 `total_slots` 在两种族间相等。`D_l` 来自 `allocation.py:split_slots`（默认 `eta=0.1`）。
 
 ## 3. 状态机
 
@@ -91,7 +91,7 @@ else  quantize
 | `kivi_sink/dynamic_slots.py` | 观察窗 ring buffer、动态槽状态机、单向/预算/因果断言、read 覆盖 |
 | `kivi_sink/metrics.py` | `DecodeMetrics` 计数器、`decode_overhead_bytes`、跨 prefill 累积读取 |
 | `kivi_sink/prototype.py` | decode 分支接入；关闭时零开销、零数值变化 |
-| `kivi_sink/m4.py` | M4 模式注册表、`S/D` 公平预算、`LayerOptions` 构造、metadata |
+| `kivi_sink/bench/m4.py` | M4 模式注册表、`S/D` 公平预算、`LayerOptions` 构造、metadata |
 | `scripts/m4_simulate.py` | CPU 状态迁移仿真与不变量检查 |
 | `scripts/m4_matrix.py` | PPL 矩阵（512 prefill + 2048 decode，8 windows） |
 | `benchmarks/gsm8k.py` | GSM8K 长输出准确率与运行指标 |
@@ -100,7 +100,7 @@ else  quantize
 
 ## 6. M4 矩阵
 
-`kivi_sink.m4.M4_MODES`：
+`kivi_sink.bench.m4.M4_MODES`：
 
 | mode | prefill | decode policy | score | 说明 |
 | --- | --- | --- | --- | --- |
@@ -278,7 +278,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 - [x] decode 每步额外计算与内存可测量（`DecodeMetrics` / `decode_overhead_bytes` / `ms_per_step`）；
 - [x] 状态迁移满足预算约束与单向转换规则（`dynamic_slots.validate()` + CPU 单测 + 仿真）；
-- [x] `combined_static` 与 full dynamic 同预算、可直接对比（`kivi_sink.m4` + `scripts/m4_matrix.py`）；
+- [x] `combined_static` 与 full dynamic 同预算、可直接对比（`kivi_sink.bench.m4` + `scripts/m4_matrix.py`）；
 - [x] 观察窗消融 `dynamic_immediate` 已实现；
 - [x] GSM8K v2（`--stop_at_question`）与 LongBench 子集 GPU 数字已出：static 在 GSM8K +5.5 分（p=0.071）；dynamic 相对 static 无显著收益（p=0.69–1.0）；
 - [ ] **观察窗必要性尚未证明**：当前 `obs_window=128` 在大多数样本上未触发（GSM8K 平均输出 ~84 token），需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务；

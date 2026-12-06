@@ -425,7 +425,7 @@ flowchart TD
         D2 --> GUARD
     end
 
-    subgraph CAL["独立校准进程：kivi_sink/calibration.py（不加载 KIVI 量化路径）"]
+    subgraph CAL["独立校准进程：kivi_sink/bench/calibration.py（不加载 KIVI 量化路径）"]
         MODEL["HF AutoModelForCausalLM<br/>eager（exact/both）或 SDPA（proxy）"]
         GUARD --> MODEL
 
@@ -476,7 +476,7 @@ flowchart TD
      __init__.py
      attention_stats.py
      sink_score.py
-     calibration.py
+     bench/calibration.py
    ```
 2. 支持两种统计模式：
    - **exact mode**：小模型或单层诊断使用 eager/sdpa attention，导出 attention score；
@@ -515,8 +515,8 @@ flowchart TD
 
 - `kivi_sink/attention_stats.py`
 - `kivi_sink/sink_score.py`
-- `kivi_sink/calibration.py`
-- `kivi_sink/report.py`
+- `kivi_sink/bench/calibration.py`
+- `kivi_sink/bench/report.py`
 - `tests/test_sink_score.py`、`tests/test_report.py`
 - 校准统计 JSON/CSV 示例
 
@@ -531,7 +531,7 @@ flowchart TD
 
 ### M1 指标验证
 
-校准产物由 `kivi_sink/calibration.py` 生成，统一用 `kivi_sink/report.py` 计算 M1 指标并给出 `pass / warn` 告警。M1 验证的不是精度收益，而是“统计量是否可用”。
+校准产物由 `kivi_sink/bench/calibration.py` 生成，统一用 `kivi_sink/bench/report.py` 计算 M1 指标并给出 `pass / warn` 告警。M1 验证的不是精度收益，而是“统计量是否可用”。
 
 #### 指标定义与判读
 
@@ -553,10 +553,10 @@ python -m compileall kivi_sink tests
 python -m unittest discover -s tests -v          # 67 项，含指标 report 的正负例
 
 # 合成数据：验证指标计算与告警链路（随机 Q/K，不是研究信号）
-python -m kivi_sink.calibration --synthetic --mode both \
+python -m kivi_sink.bench.calibration --synthetic --mode both \
     --samples 3 --synthetic-layers 4 --max-length 64 --top-m 2 \
     --output results/sink/calibration/synthetic.json
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/synthetic.json \
     --min-samples 3 \
     --json-out results/sink/calibration/synthetic.report.json
@@ -568,43 +568,43 @@ python -m kivi_sink.report \
 
 ```bash
 # 1) exact 与 proxy 在同一次 eager forward 中采集
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_both.json \
     --save-token-scores results/sink/calibration/llama31_both.npz
 
 # 2) 计算 M1 指标与告警
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_both.json \
     --min-samples 8 \
     --json-out results/sink/calibration/llama31_both.report.json
 
 # 3) 长上下文 proxy 校准（不物化 attention）
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode proxy --max-length 4096 --samples 16 \
     --output results/sink/calibration/llama31_proxy.json
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_proxy.json --min-samples 16
     
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode exact --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_exact.json
 
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_exact.json --min-samples 8
 
 # 4) 前缀感知：固定保护前 K 个 token，拆出 prefix mass c_l 与残差 A_l
 #    Llama-3-Instruct 取 K=2（BOS + start-header）；换模型 / template 需重扫前缀
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 --force-prefix 2 --device 7\
     --output results/sink/calibration/llama31_both_prefix2.json \
     --save-token-scores results/sink/calibration/llama31_both_prefix2.npz \
     > logs/m1_prefix2.log 2>&1 &
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_both_prefix2.json --min-samples 8
 ```
 
@@ -635,7 +635,7 @@ flowchart TD
     subgraph CAL["校准（独立进程，与评测集隔离）"]
         M1["M1 calibration JSON<br/>full / residual A_l"]
         CTX["LongBench narrativeqa<br/>或 --calibration-jsonl held-out 文本"]
-        MEAS["kivi_sink.measure<br/>prototype prefill（全 FP，不走量化 kernel）"]
+        MEAS["kivi_sink.bench.measure<br/>prototype prefill（全 FP，不走量化 kernel）"]
         CTX --> MEAS
         MEAS --> VEC["A_l：top-M attention mass<br/>E_l：K/V fake-quant 重构误差"]
         M1 --> VEC
@@ -749,7 +749,7 @@ tests/test_fake_quant.py
 | `kivi_sink/allocation.py` | 最大余数分配；uniform/random/reverse/attention/quant_error/combined |
 | `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first/fixed_window |
 | `kivi_sink/prototype.py` | fake-quant attention、KIVI prefill/decode 调度、patch 入口 |
-| `kivi_sink/measure.py` | 从 prefill 提取 A_l / E_l |
+| `kivi_sink/bench/measure.py` | 从 prefill 提取 A_l / E_l |
 | `scripts/m2_oracle.py` | plan + PPL oracle runner（`--plans_only` 可无模型运行） |
 
 验证命令：
@@ -875,7 +875,7 @@ bash scripts/m2_force_prefix_ablation.sh <GPU_ID> LLM-Research/Meta-Llama-3.1-8B
 - 同预算、有前缀（fp=2，256 槽）：full attention 7.0577 vs full random 7.1069（Δ+0.2957），差 **+0.0492**；random 相对 prefix-only 只改善 **0.0007** → 随机多保护 token 几乎无效；
 - 因此主叙事收敛为“sink attention 选 token 的保护收益 + 层间统一固定窗口对照”；`key_norm` 属 proxy 模式，只作旧版 proxy 诊断且**永不进入对照组**（proxy 模式后续会优化），层间异质分配保留为方法设定，但只作方向性证据。
 
-> token 选择若用 `key_norm`，先看 `kivi_sink.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。该数字属于**旧版 proxy**：proxy 模式后续会继续优化，但 `key_norm` 无论是否修好都**不进入对照组**。
+> token 选择若用 `key_norm`，先看 `kivi_sink.bench.report` 新增的 `proxy_residual_recall`（残差区 recall@m / Jaccard，与运行时 top-m 口径一致）。当前实测 key_norm 的 recall@4/8 = 0.000（chance≈0.008/0.016），说明该 flash-compatible proxy 在修好（离群通道白化 / head 聚合方式）之前不能用于 M4。该数字属于**旧版 proxy**：proxy 模式后续会继续优化，但 `key_norm` 无论是否修好都**不进入对照组**。
 
 验收状态（2026-12-01 更新）：
 
@@ -946,7 +946,7 @@ results/sink/
 
 - [x] 主矩阵完成（收口口径）：PPL 全矩阵；LongBench 主表为 FP16、KIVI default、`method`、`fixed_window`；NIAH 为主方法 ≤4k 无退化检查；其余机制行由 PPL 回答、不在 LongBench 重复；
 - [x] M3 不重跑 `random` / `reverse` / `quant_error` / `combined` 分配策略；正文引用 M2 的 PPL 诊断（层间分配全距 0.0018）并注明；
-- [x] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动（`kivi_sink/m3.py` 的 `run_seeds` / `aggregate_seed_records`）；
+- [x] 明确声明 deterministic 方法不跑多 seed；`random` 至少 3 seeds 并报均值 / 波动（`kivi_sink/bench/m3.py` 的 `run_seeds` / `aggregate_seed_records`）；
 - [x] 主表格包含精度（LongBench / PPL / NIAH）、理论 FP bytes/token、metadata 估计（**PPL 全矩阵 + LongBench 主表 + 主方法 NIAH 无退化检查已齐；NIAH 结论限定 ≤4k 单 needle**）；
 - [x] LongBench 主表同时给出 Δ 相对 `baseline_v1` 的 FP16（51.32）与 KIVI-default（50.73）两列（**method 与 fixed_window 两列已出；其余机制行按决定不跑**）；
 - [x] 量化三个差值：本方法 vs KIVI default；本方法 vs `fixed_window`；本方法 vs `prefix_attention`（**PPL +0.3392 / +0.2842 / +1.8e-5；LongBench method vs KIVI +0.39、vs fixed +0.29**）；
@@ -1069,7 +1069,7 @@ benchmarks/ruler.py
 
 - [x] decode 每步额外计算与内存可测量（`kivi_sink/metrics.py`，CPU 单测已覆盖；GPU 数字待跑）；
 - [x] 状态迁移满足预算约束与单向转换规则（`dynamic_slots.validate()` + CPU 单测 + 仿真）；
-- [x] Full dynamic method 与 Combined static + recent window 可直接对比（`kivi_sink/m4.py` 同预算校验）；
+- [x] Full dynamic method 与 Combined static + recent window 可直接对比（`kivi_sink/bench/m4.py` 同预算校验）；
 - [ ] 长输出任务显示出观察窗必要性，或得到可解释负结果（runner 已实现，GPU 待跑）。
 
 ### M4 实现与验证（2026-12-02）
@@ -1083,7 +1083,7 @@ kivi_sink/
   decode_policy.py     # threshold / score_rank、attention gather、key_norm proxy
   dynamic_slots.py     # 观察窗 ring、动态槽、单向/预算/因果断言、read 覆盖
   metrics.py           # keep/quantize/evict、score update、ms/step、M4-only bytes
-  m4.py                # 模式注册表、P=S+D 公平预算、LayerOptions 构造
+  bench/m4.py                # 模式注册表、P=S+D 公平预算、LayerOptions 构造
   prototype.py         # decode 分支 opt-in 接入
 scripts/
   m4_simulate.py       # CPU 状态迁移仿真
@@ -1097,7 +1097,7 @@ tests/
   test_gsm8k.py test_m4_longbench.py
 ```
 
-M4 矩阵（`kivi_sink.m4.M4_MODES`）：`kivi_default`、`combined_static`（`force_prefix + P_l` 静态）、`dynamic_immediate`（`obs_window=0` 消融）、`dynamic_threshold`、`dynamic_score_rank`、`dynamic_key_norm`。后四个把 `D_l` 从 prefill 静态保护移到 decode 动态槽，`force_prefix + S_l + D_l` 与 `force_prefix + P_l` 严格相等。
+M4 矩阵（`kivi_sink.bench.m4.M4_MODES`）：`kivi_default`、`combined_static`（`force_prefix + P_l` 静态）、`dynamic_immediate`（`obs_window=0` 消融）、`dynamic_threshold`、`dynamic_score_rank`、`dynamic_key_norm`。后四个把 `D_l` 从 prefill 静态保护移到 decode 动态槽，`force_prefix + S_l + D_l` 与 `force_prefix + P_l` 严格相等。
 
 > 口径注意（2026-12-05）：当前 M4 结果里的 `combined_static` 用的是 **旧 M3 计划（fp=2, total 256）**，不是 2026-12-03 后固定下来的 M3 主方法（fp=0, 320）。M4 内部的 S/D 公平性成立，但跨 M3 主表比较前需要重跑对齐。
 
@@ -1484,7 +1484,7 @@ M5 验收通过后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见
 kivi_sink/
   __init__.py
   config.py               # SinkConfig 与实验配置
-  calibration.py          # 校准流程
+  bench/calibration.py          # 校准流程
   attention_stats.py      # exact/proxy attention 统计
   sink_score.py           # token score / layer score
   fake_quant.py           # KIVI fake-quant 与 protected mask

@@ -20,7 +20,7 @@ M2 回答的是“**保护算法值不值得做**”，不是“能省多少显�
 flowchart TD
     subgraph CAL["校准（独立、与评测集隔离）"]
         M1["M1 calibration JSON<br/>full / residual A_l"] --> SCORES
-        CALTEXT["narrativeqa / --calibration-jsonl"] --> MEAS["kivi_sink.measure<br/>prototype prefill"]
+        CALTEXT["narrativeqa / --calibration-jsonl"] --> MEAS["kivi_sink.bench.measure<br/>prototype prefill"]
         MEAS --> SCORES["A_l（top-M mass）<br/>E_l（K/V 重构误差）"]
     end
 
@@ -49,7 +49,7 @@ flowchart TD
 
 读图要点：
 
-- **A_l/E_l 的来源**：A_l 用 prototype 的 prefill 注意力（全 FP，等价于 exact）；E_l 用同一份 K/V 的 fake-quant 重构误差。两者都在 `kivi_sink.measure` 中一次 prefill 得到。
+- **A_l/E_l 的来源**：A_l 用 prototype 的 prefill 注意力（全 FP，等价于 exact）；E_l 用同一份 K/V 的 fake-quant 重构误差。两者都在 `kivi_sink.bench.measure` 中一次 prefill 得到。
 - **预算**：`P_l` 只含可自由分配的动态槽位；`force_prefix`（Llama-3-Instruct 取 2）每层固定保护，不计入 `P_l`；`R` 是 recent FP window，不占 `P_l` 但计入 FP byte。
 - **在线选择**：prefill 时按当前序列分数选 top-S；`oracle` 用 `attention × per-token quant error`，是保护目标本身的上界；`key_norm` 是 flash-compatible proxy，属于 **proxy 模式**的方法，只作诊断、**永不作为对照组**（proxy 模式后续会优化，现有 key_norm 数据属于旧版 proxy）；`fixed_window` 不读分数，32 层统一保护同一段连续位置，用作“层间统一固定 token”对照。
 - **数值契约**：fake-quant 的 K/V 与 `quant/new_pack.py` 的 pack/unpack 对齐（Triton 环境下的测试直接比较），attention 用普通 matmul，因此与 fused GEMV 只在累加顺序/dtype 上有小偏差。
@@ -63,7 +63,7 @@ flowchart TD
 | `kivi_sink/allocation.py` | 最大余数分配；uniform/random/reverse/attention/quant_error/combined；S/D 拆分 |
 | `kivi_sink/selection.py` | 固定前缀 + 残差 top-S；attention/oracle/key_norm/random/first/fixed_window |
 | `kivi_sink/prototype.py` | fake-quant attention forward、缓存调度、可 patch 的 `enable_fake_quant` |
-| `kivi_sink/measure.py` | 从 prototype prefill 提取 A_l / E_l |
+| `kivi_sink/bench/measure.py` | 从 prototype prefill 提取 A_l / E_l |
 | `scripts/m2_oracle.py` | 组装 plan、patch 模型、跑 PPL、输出 JSON |
 
 ## 4. 量化与保护语义

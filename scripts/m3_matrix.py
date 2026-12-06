@@ -2,14 +2,14 @@
 # coding=utf-8
 """M3 main-matrix PPL runner (fake-quant protection).
 
-Runs the frozen M3 matrix from :mod:`kivi_sink.m3` under one model / one KIVI
+Runs the frozen M3 matrix from :mod:`kivi_sink.bench.m3` under one model / one KIVI
 configuration and one decode-based WikiText-2 measurement contract (512-token
 prefill + 2048 decode steps, 8 windows).  The numbers are therefore directly
 comparable with M0/M2's ``7.4027`` KIVI-2bit baseline.
 
 What it adds over ``scripts/m2_oracle.py``:
 
-- the matrix is a registry (``kivi_sink.m3.M3_MATRIX``), not a hand-written
+- the matrix is a registry (``kivi_sink.bench.m3.M3_MATRIX``), not a hand-written
   ``--configs`` list, so PPL / LongBench / NIAH runners agree on every row;
 - ``full_random`` runs three seeds and reports mean / sample std; deterministic
   rows run once and report ``std=None``;
@@ -55,7 +55,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from kivi_sink.m3 import (  # noqa: E402
+from kivi_sink.bench.m3 import (  # noqa: E402
     M3_MATRIX,
     MethodSpec,
     aggregate_seed_records,
@@ -713,7 +713,7 @@ def main(argv=None) -> int:
             raise SystemExit(
                 "attention allocation needs A_l: pass --a_l_json or enable calibration"
             )
-        from kivi_sink.measure import measure_layer_statistics
+        from kivi_sink.bench.measure import measure_layer_statistics
 
         texts = _calibration_texts(args, tokenizer)
         calibration_meta = measure_layer_statistics(

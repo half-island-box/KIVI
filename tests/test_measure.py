@@ -1,5 +1,5 @@
 # coding=utf-8
-"""CPU test for kivi_sink.measure with a tiny stub KIVI model."""
+"""CPU test for kivi_sink.bench.measure with a tiny stub KIVI model."""
 
 import unittest
 from types import SimpleNamespace
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
-from kivi_sink.measure import measure_layer_statistics
+from kivi_sink.bench.measure import measure_layer_statistics
 from tests.test_prototype import _StubLayer
 
 

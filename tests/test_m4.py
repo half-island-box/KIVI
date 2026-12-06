@@ -4,7 +4,7 @@
 import unittest
 
 from kivi_sink.allocation import build_plan
-from kivi_sink.m4 import (
+from kivi_sink.bench.m4 import (
     M4_MODES,
     M4Mode,
     build_layer_options,

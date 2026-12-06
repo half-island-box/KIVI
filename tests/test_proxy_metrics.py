@@ -1,12 +1,12 @@
 # coding=utf-8
-"""Unit tests for kivi_sink.proxy_metrics (residual top-m overlap)."""
+"""Unit tests for kivi_sink.bench.proxy_metrics (residual top-m overlap)."""
 
 import math
 import unittest
 
 import torch
 
-from kivi_sink.proxy_metrics import top_m_overlap
+from kivi_sink.bench.proxy_metrics import top_m_overlap
 
 
 class TopMOverlapTest(unittest.TestCase):

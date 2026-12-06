@@ -193,7 +193,7 @@ def _parse_configs(spec: str):
 
 
 def _calibration_texts(args, tokenizer):
-    from kivi_sink.calibration import _maybe_chat_template, load_calibration_records
+    from kivi_sink.bench.calibration import _maybe_chat_template, load_calibration_records
 
     cal_args = argparse.Namespace(
         calibration_jsonl=args.calibration_jsonl,
@@ -477,7 +477,7 @@ def main(argv=None) -> int:
                     stacklevel=2,
                 )
             else:
-                from kivi_sink.measure import measure_layer_statistics
+                from kivi_sink.bench.measure import measure_layer_statistics
 
                 texts = _calibration_texts(args, tokenizer)
                 calibration_meta = measure_layer_statistics(

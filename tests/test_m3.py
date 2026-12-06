@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kivi_sink.m3 import (
+from kivi_sink.bench.m3 import (
     M3_MATRIX,
     aggregate_seed_records,
     budget_metadata,

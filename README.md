@@ -251,24 +251,24 @@ flowchart LR
 
 ```bash
 # Pure-function smoke test, no model or dataset needed (random Q/K tensors)
-python -m kivi_sink.calibration --synthetic --mode both \
+python -m kivi_sink.bench.calibration --synthetic --mode both \
     --samples 3 --synthetic-layers 4 --max-length 64 --top-m 2 \
     --output results/sink/calibration/synthetic.json
 
 # Exact attention on a short diagnostic window (eager attention; memory is O(heads * T^2))
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode exact --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_exact.json
 
 # Exact + key-norm proxy in one eager pass, with a Spearman correlation report
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_both.json
 
 # Long-context proxy pass (no attention matrix; read-only k_proj hooks)
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode proxy --max-length 4096 --samples 16 \
     --output results/sink/calibration/llama31_proxy.json \
@@ -279,7 +279,7 @@ python -m kivi_sink.calibration \
 # nohup keeps the GPU run alive after the ssh session ends.
 mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
-    python -m kivi_sink.calibration \
+    python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 --force-prefix 2 \
     --output results/sink/calibration/llama31_both_prefix2.json \
@@ -287,7 +287,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 # Evaluate M1 metrics (A_l heterogeneity, stability, proxy correlation, CI width)
 # and print pass/warn checks; works on any calibration JSON
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_both.json \
     --min-samples 8 \
     --json-out results/sink/calibration/llama31_both.report.json
@@ -296,7 +296,7 @@ python -m kivi_sink.report \
 python -m unittest discover -s tests -v
 ```
 
-Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `--force-prefix K` treats the leading `K` tokens as an always-protected prefix (use `K=2` for Llama-3-Instruct: BOS + start-header; verify per model/template): the artifact then also carries the prefix mass `c_l` and a *residual* `A_l` whose top-M selection excludes those `K` positions and normalises by the residual total. `python -m kivi_sink.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. Proxy validity now also reports a **residual top-m recall / Jaccard** (`proxy_residual_recall`): the overlap between the proxy's top-`m` and the exact attention top-`m` on post-prefix tokens, which is the metric that matches how `select_tokens` ranks tokens. The current key-norm proxy scores recall@4/8 = 0.000 against a chance floor of ~0.008/0.016, so it is not yet usable in the flash path. key-norm is a **proxy-mode** method: it will be optimised further, the numbers above belong to the old proxy, and it is **never used as a control group** (the layer-uniform control is the score-free `fixed_window`). See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
+Calibration defaults to LongBench `narrativeqa`, which is outside both evaluation task lists; `--calibration-jsonl` accepts a separate held-out set, and evaluation tasks are rejected unless `--allow-eval-task` is passed deliberately. Each run writes a JSON summary plus a sibling CSV (per-layer `A_l` statistics and exact-vs-proxy Spearman). `--force-prefix K` treats the leading `K` tokens as an always-protected prefix (use `K=2` for Llama-3-Instruct: BOS + start-header; verify per model/template): the artifact then also carries the prefix mass `c_l` and a *residual* `A_l` whose top-M selection excludes those `K` positions and normalises by the residual total. `python -m kivi_sink.bench.report` turns that JSON into M1 metrics — `A_l` heterogeneity vs the uniform `top_m/T` reference, cross-sample stability, proxy validity, bootstrap CI width — and prints provisional pass/warn checks. Proxy validity now also reports a **residual top-m recall / Jaccard** (`proxy_residual_recall`): the overlap between the proxy's top-`m` and the exact attention top-`m` on post-prefix tokens, which is the metric that matches how `select_tokens` ranks tokens. The current key-norm proxy scores recall@4/8 = 0.000 against a chance floor of ~0.008/0.016, so it is not yet usable in the flash path. key-norm is a **proxy-mode** method: it will be optimised further, the numbers above belong to the old proxy, and it is **never used as a control group** (the layer-uniform control is the score-free `fixed_window`). See the [M1 calibration notes](docs/m1_sink_calibration.md) (Chinese) for the schema, query-fraction semantics, and current GPU TODO list.
 
 ### M2 fake-quant protection (prototype)
 
@@ -372,7 +372,7 @@ Each job re-measures `A_l` at `query_fraction=0.25` with its own `force_prefix` 
 
 ### M3 main matrix and long-context evaluation
 
-M3 freezes the comparison the rest of the project refers to. The matrix lives in `kivi_sink/m3.py` and is shared by three runners, so PPL, LongBench and NIAH cannot drift apart:
+M3 freezes the comparison the rest of the project refers to. The matrix lives in `kivi_sink/bench/m3.py` and is shared by three runners, so PPL, LongBench and NIAH cannot drift apart:
 
 - **`method`** — the main method: layer-wise `A_l` allocation + online attention token selection, **no fixed prefix** (`force_prefix=0`, 320 slots);
 - **`fixed_window`** — the layer-uniform control: every layer protects positions `[2,12)`, 320 slots, no prefix, no scores;
@@ -385,7 +385,7 @@ M3 freezes the comparison the rest of the project refers to. The matrix lives in
 
 ```mermaid
 flowchart LR
-    REG["kivi_sink/m3.py<br/>M3_MATRIX"] --> PLAN["allocation.py<br/>P_l per layer"]
+    REG["kivi_sink/bench/m3.py<br/>M3_MATRIX"] --> PLAN["allocation.py<br/>P_l per layer"]
     A_L["M1 A_l"] --> PLAN
     PLAN --> OPT["LayerOptions<br/>fp + P_l<br/>main: fp=0"]
     OPT --> SEL["selection.py<br/>attention / fixed_window /<br/>random / static"]
@@ -478,7 +478,7 @@ The budget split is strict: `P_l = S_l + D_l`. `combined_static` protects `force
 
 ```mermaid
 flowchart LR
-    PLAN["kivi_sink/m4.py<br/>P_l = S_l + D_l"] --> OPT["LayerOptions<br/>prefill fp+S_l<br/>decode D_l"]
+    PLAN["kivi_sink/bench/m4.py<br/>P_l = S_l + D_l"] --> OPT["LayerOptions<br/>prefill fp+S_l<br/>decode D_l"]
     OPT --> PROTO["prototype.py decode<br/>FP observation window<br/>+ dynamic slots"]
     POL["decode_policy.py<br/>threshold / score_rank<br/>attention / key_norm"] --> PROTO
     PROTO --> MET["metrics.py<br/>keep/quantize/evict<br/>ms/step + M4-only bytes"]
@@ -586,7 +586,10 @@ scripts/       M0-M4 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
                m4_matrix.py, m4_longbench.py, m4_simulate.py,
                m3_gpu_runs.sh, m4_gpu_runs.sh
 benchmarks/    M4 long-output GSM8K benchmark
-kivi_sink/     M1 calibration + M2 prototype + M3 matrix/NIAH + M4 decode policy
+kivi_sink/     mechanism: sink scores, budget allocation, token selection,
+               fake-quant prototype, decode policy + dynamic slots
+kivi_sink/bench/  evaluation layer: calibration + report CLIs, A_l/E_l
+               measurement, proxy metrics, NIAH, M3 matrix, M4 modes
 tests/         unit tests for kivi_sink and the M4 runners (CPU only)
 docs/          research plan, roadmap, M0-M4 notes, code walkthrough
 example.py, long_context_example.py, mem_spd_test.py

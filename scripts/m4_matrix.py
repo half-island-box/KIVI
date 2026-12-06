@@ -46,7 +46,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from kivi_sink.allocation import build_plan  # noqa: E402
 from kivi_sink.config import load_plan, save_plan  # noqa: E402
-from kivi_sink.m4 import (  # noqa: E402
+from kivi_sink.bench.m4 import (  # noqa: E402
     M4_MODES,
     build_layer_options,
     get_mode,

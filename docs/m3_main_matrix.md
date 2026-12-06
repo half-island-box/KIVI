@@ -32,7 +32,7 @@ M3 回答研究问题 1：**相同 FP budget 下，sink attention token 保护�
 
 ---
 
-## 2. 主矩阵（`kivi_sink/m3.py:M3_MATRIX`）
+## 2. 主矩阵（`kivi_sink/bench/m3.py:M3_MATRIX`）
 
 | 行 | 层间分配 | token 选择 | force_prefix | 动态槽位 | 总槽位 | 角色 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ PPL 的 Δ 约定：`improvement_vs_kivi = PPL_kivi − PPL_method`（正值为�
 - 冻结产物的 `prefix_hits`：无强制前缀时，多少层仍自然选中位置 0/1，是上述结论的逐层证据；
 - LongBench 的 `prefix_attention` / `prefix_only` 行走同一评分器与同一 prompt；若差异小于任务评分噪声（M0 观察到 2bit 的任务分差已接近噪声量级），按“不可比/噪声内”处理，不强行解释。
 
-理论开销（`kivi_sink.m3.budget_metadata`，Llama-3.1-8B：`num_kv_heads=8, head_dim=128, fp16`）：
+理论开销（`kivi_sink.bench.m3.budget_metadata`，Llama-3.1-8B：`num_kv_heads=8, head_dim=128, fp16`）：
 
 ```text
 kv_bytes_per_token      = 2 × 8 × 128 × 2 = 4096 B          # K + V，一层一个 token
@@ -116,7 +116,7 @@ selection_mask_bytes    = 32 × prefill_length               # 若用布尔 mask
 ```mermaid
 flowchart TD
     subgraph CFG["矩阵定义（CPU）"]
-        REG["kivi_sink/m3.py<br/>M3_MATRIX + budget_metadata"]
+        REG["kivi_sink/bench/m3.py<br/>M3_MATRIX + budget_metadata"]
     end
     subgraph PLAN["离线预算"]
         AL["M1 residual/full A_l"] --> BP["allocation.build_plan<br/>P_l = S_l + D_l"]
@@ -143,7 +143,7 @@ flowchart TD
 
 | 文件 | 作用 |
 | --- | --- |
-| `kivi_sink/m3.py` | 冻结矩阵（主方法 fp=0/320；`prefix_attention` 前缀观察行）、seed 规则、FP byte / 索引元数据、CSV/markdown 聚合 |
+| `kivi_sink/bench/m3.py` | 冻结矩阵（主方法 fp=0/320；`prefix_attention` 前缀观察行）、seed 规则、FP byte / 索引元数据、CSV/markdown 聚合 |
 | `kivi_sink/selection.py` | 新增 `static` 模式：冻结位置、越界丢弃、按位置回填 |
 | `kivi_sink/prototype.py` | `prefill_chunk` 分块 eager prefill；`LayerOptions.static_positions` |
 | `scripts/m3_matrix.py` | PPL 主矩阵；随机 3 seeds；静态选择冻结 |
@@ -402,7 +402,7 @@ prefix_hits = {
 
 ## 9. 验收状态
 
-- [x] 主矩阵 runner 实现：`kivi_sink/m3.py` + `scripts/m3_matrix.py`；
+- [x] 主矩阵 runner 实现：`kivi_sink/bench/m3.py` + `scripts/m3_matrix.py`；
 - [x] 主方法口径固定为 **A_l 分配 + 在线 attention 选择 + `force_prefix=0`（320 槽）**；
 - [x] 层间分配与 token 选择两条正交轴；`attention` vs `uniform` 层间消融；
 - [x] `fixed_window` 主对照（32 层 × `[2,12)`，320 槽，`force_prefix=0`）；

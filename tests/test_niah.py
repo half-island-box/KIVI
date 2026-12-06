@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import torch
 
-from kivi_sink.niah import (
+from kivi_sink.bench.niah import (
     DEFAULT_QUESTION,
     build_case,
     extract_answer,

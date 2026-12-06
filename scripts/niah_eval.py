@@ -4,7 +4,7 @@
 
 RULER's full suite targets 32k-128k, which does not fit a 24GB card because the
 ``T x vocab`` logits tensor dominates.  M3 uses the controllable single-needle
-subset in :mod:`kivi_sink.niah`: fixed filler, exact token budget, depths
+subset in :mod:`kivi_sink.bench.niah`: fixed filler, exact token budget, depths
 ``0..1``, greedy generation, exact-number match.
 
 The runner accepts the same method rows as ``scripts/m3_longbench.py`` and
@@ -49,8 +49,8 @@ if str(REPO_ROOT) not in sys.path:
 # Reduce allocator fragmentation on 24GB cards; must be set before CUDA init.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
-from kivi_sink.m3 import get_method  # noqa: E402
-from kivi_sink.niah import (  # noqa: E402
+from kivi_sink.bench.m3 import get_method  # noqa: E402
+from kivi_sink.bench.niah import (  # noqa: E402
     DEFAULT_DEPTHS,
     DEFAULT_LENGTHS,
     NiahCase,

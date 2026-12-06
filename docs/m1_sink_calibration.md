@@ -22,8 +22,8 @@ kivi_sink/
   __init__.py          # 包说明；import 无副作用
   attention_stats.py   # exact attention mass / 流式精确计算 / key-norm proxy
   sink_score.py        # top-M、A_l、跨样本聚合、bootstrap CI、Spearman
-  calibration.py       # 校准 runner（exact / proxy / both / synthetic）
-  report.py            # 读取校准 JSON，计算 M1 指标与 pass/warn 告警
+  bench/calibration.py       # 校准 runner（exact / proxy / both / synthetic）
+  bench/report.py            # 读取校准 JSON，计算 M1 指标与 pass/warn 告警
 tests/
   test_attention_stats.py
   test_sink_score.py
@@ -93,19 +93,19 @@ python -m compileall kivi_sink tests
 python -m unittest discover -s tests -v
 
 # 合成 Q/K 全链路 smoke（exact + proxy，生成 JSON + CSV + 可选 token score npz）
-python -m kivi_sink.calibration --synthetic --mode both \
+python -m kivi_sink.bench.calibration --synthetic --mode both \
     --samples 3 --synthetic-layers 4 --max-length 64 --top-m 2 \
     --output results/sink/calibration/synthetic.json \
     --save-token-scores results/sink/calibration/synthetic.npz
 
 # 前缀排除链路 smoke：输出 full A_l、残差 A_l 与 prefix mass c_l
-python -m kivi_sink.calibration --synthetic --mode both \
+python -m kivi_sink.bench.calibration --synthetic --mode both \
     --samples 3 --synthetic-layers 4 --max-length 64 --top-m 2 \
     --force-prefix 2 \
     --output results/sink/calibration/synthetic_prefix2.json
 
 # 计算 M1 指标与告警（合成数据只验证指标链路，不代表研究结论）
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/synthetic_prefix2.json \
     --json-out results/sink/calibration/synthetic_prefix2.report.json
 
@@ -117,42 +117,42 @@ git diff 20aa8dd -- models quant pred_long_bench.py eval_long_bench.py utils
 
 ```bash
 # exact：短窗口诊断（会为每层物化 [H, T, T] attention）
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode exact --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_exact.json
 
 # both：同一次 eager forward 同时得到 exact 与 key-norm proxy，输出相关性
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_both.json
 
 # 计算 M1 指标并输出告警（A_l 异质性 / 稳定性 / proxy 相关性 / CI 宽度）
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_both.json \
     --min-samples 8 \
     --json-out results/sink/calibration/llama31_both.report.json
 
 # proxy：长上下文（4096）校准，不物化 attention
-python -m kivi_sink.calibration \
+python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode proxy --max-length 4096 --samples 16 \
     --output results/sink/calibration/llama31_proxy.json
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_proxy.json --min-samples 16
 
 # 前缀感知：Llama-3-Instruct 固定保护前 2 个 token，输出 c_l 与残差 A_l
 # nohup 保证 ssh 断开后进程继续
 mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
-    python -m kivi_sink.calibration \
+    python -m kivi_sink.bench.calibration \
     --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --mode both --max-length 512 --samples 8 --force-prefix 2 \
     --output results/sink/calibration/llama31_both_prefix2.json \
     --save-token-scores results/sink/calibration/llama31_both_prefix2.npz \
     > logs/llama31_both_prefix2.log 2>&1 &
-python -m kivi_sink.report \
+python -m kivi_sink.bench.report \
     --input results/sink/calibration/llama31_both_prefix2.json --min-samples 8
 ```
 
@@ -176,7 +176,7 @@ JSON 顶层字段：
 
 示例见 `docs/examples/m1_synthetic_calibration.json`（由随机 Q/K 生成，仅示意 schema）与同名 `.csv`。
 
-### 6.1 指标报告（`kivi_sink.report`）
+### 6.1 指标报告（`kivi_sink.bench.report`）
 
 `report.py` 读取上述 JSON，输出 `verdict`（`pass` / `warn`）与逐项 `checks`：
 
@@ -197,7 +197,7 @@ JSON 顶层字段：
 - [x] 可汇总 `A_l` 与跨样本稳定性（mean/median/std/bootstrap CI/样本间 Spearman）；
 - [x] 前缀感知：`--force-prefix K` 输出 full `A_l`、残差 `A_l` 与 prefix mass `c_l`，并分别报告跨样本稳定性（真实模型数值待 GPU）；
 - [x] exact 与 proxy 的 Spearman 报告路径可用（合成数据已跑通；真实模型数值待 GPU）；
-- [x] M1 指标报告可用：`kivi_sink.report` 输出 A_l 异质性、跨样本稳定性、proxy 相关性、CI 宽度与 `pass/warn` 告警（正负例单元测试覆盖）；
+- [x] M1 指标报告可用：`kivi_sink.bench.report` 输出 A_l 异质性、跨样本稳定性、proxy 相关性、CI 宽度与 `pass/warn` 告警（正负例单元测试覆盖）；
 - [x] 校准不改变原模型输出（hook 只读、`torch.no_grad()`、独立进程；单元测试覆盖）；
 - [x] 路径隔离：`kivi_sink/`、`tests/` 之外无执行路径改动；
 - [ ] Llama-3.1-8B / Llama-2-7b 上的 exact-proxy 相关性数值（待 GPU）；

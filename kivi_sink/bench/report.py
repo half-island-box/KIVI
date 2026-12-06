@@ -19,11 +19,11 @@ on synthetic data validates the tooling only.
 
 Usage::
 
-    python -m kivi_sink.report \
+    python -m kivi_sink.bench.report \
         --input results/sink/calibration/llama31_both.json \
         --json-out results/sink/calibration/llama31_both.report.json
 
-    python -m kivi_sink.report --input docs/examples/m1_synthetic_calibration.json
+    python -m kivi_sink.bench.report --input docs/examples/m1_synthetic_calibration.json
 """
 
 from __future__ import annotations

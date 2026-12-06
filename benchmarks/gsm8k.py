@@ -8,7 +8,7 @@ generation contract: Llama-3-Instruct chat-free ``Question/Answer`` prompt,
 5-shot train prefix, greedy generation, and exact match of the final numeric
 answer.
 
-Modes come from :mod:`kivi_sink.m4`::
+Modes come from :mod:`kivi_sink.bench.m4`::
 
     kivi_default         upstream KIVI, no protection, no decode policy
     combined_static      M3 method: prefill P_l, no decode policy
@@ -64,7 +64,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from kivi_sink.allocation import build_plan  # noqa: E402
 from kivi_sink.config import load_plan  # noqa: E402
-from kivi_sink.m4 import (  # noqa: E402
+from kivi_sink.bench.m4 import (  # noqa: E402
     build_layer_options,
     get_mode,
     mode_metadata,

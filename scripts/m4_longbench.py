@@ -55,7 +55,7 @@ from benchmarks.gsm8k import (  # noqa: E402
     _plan_fingerprint,
 )
 from kivi_sink.config import load_plan  # noqa: E402
-from kivi_sink.m4 import get_mode, mode_metadata  # noqa: E402
+from kivi_sink.bench.m4 import get_mode, mode_metadata  # noqa: E402
 from kivi_sink.metrics import collect_decode_metrics  # noqa: E402
 from kivi_sink.prototype import disable_fake_quant, enable_fake_quant  # noqa: E402
 

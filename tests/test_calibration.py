@@ -12,7 +12,7 @@ from pathlib import Path
 
 import torch
 
-from kivi_sink.calibration import (
+from kivi_sink.bench.calibration import (
     EVAL_TASKS,
     KProjCapture,
     build_arg_parser,
@@ -321,7 +321,7 @@ benchmark = torch.backends.cudnn.benchmark
 import kivi_sink
 import kivi_sink.attention_stats
 import kivi_sink.sink_score
-import kivi_sink.calibration
+import kivi_sink.bench.calibration
 assert torch.equal(state, torch.get_rng_state())
 assert torch.get_default_dtype() == dtype
 assert torch.backends.cudnn.deterministic == deterministic

@@ -55,7 +55,7 @@
 | 残差区 `recall@4` | 0.000（chance 0.0078） | 256 个单元全为 0 |
 | 残差区 `recall@8` | 0.000（chance 0.0156） | 256 个单元全为 0 |
 
-（残差区 top-m 命中率来自 `kivi_sink.report` 的 `proxy_residual_recall`。）
+（残差区 top-m 命中率来自 `kivi_sink.bench.report` 的 `proxy_residual_recall`。）
 
 **结论**：token 选择必须用 exact attention 分数；旧版 key_norm proxy 在修复（离群通道白化 / head 聚合）之前不能替代 attention 信号。它是 proxy 模式的方法，后续会优化，但无论优化与否都**不进入对照组**。
 
@@ -305,7 +305,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ## M3：主 baseline 矩阵（PPL 全矩阵 + 主方法 LongBench；NIAH 饱和）
 
-M3 的矩阵与三条评测链路已冻结在 `kivi_sink/m3.py` / `scripts/m3_*.py`，完整口径见 `docs/m3_main_matrix.md`。
+M3 的矩阵与三条评测链路已冻结在 `kivi_sink/bench/m3.py` / `scripts/m3_*.py`，完整口径见 `docs/m3_main_matrix.md`。
 
 **主方法口径（2026-12-03 固定）**：`A_l` 层间异质分配 + 在线 attention 选 token + **不设固定前缀**（`force_prefix=0`，320 槽）。固定前缀不是设计项，而是一个发现结论：层间异质选择会自然选中位置 0、1。旧设置保留为 `prefix_attention`（fp=2，256 动态槽，总 320 槽），用于检验强制前缀是否带来额外收益。
 
