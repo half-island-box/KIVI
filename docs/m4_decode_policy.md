@@ -274,6 +274,100 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - **因此当前结果不能证明“delayed quantization 必要”**。`dynamic_immediate` 是“每个 token 只看自己一步”的极端消融，它也没有优于 static，且耗时约为 static 的 1.8 倍；要检验真正的观察窗，需要把 `obs_window` 调到 16/32/64 或选稳定 >128 token 的任务，而不是沿用 128。
 - 当前 GSM8K/LongBench 的 `combined_static` 计划是 **M4 分支的旧 M3 设置（fp=2, total 256）**，不是 2026-12-03 后的 `fp=0, 320` 主方法；M4 内部公平性成立，但跨 M3 主表比较前需要重跑对齐。
 
+### GPU 结果（2026-12-07 第二批：PPL 矩阵 + 观察窗扫描）
+
+对应产物：
+
+- `results/sink/m4/matrix.json`：PPL 矩阵，旧口径（`force_prefix=2, total_budget=256`）；
+- `results/sink/m4_v2/ppl_align320/`：PPL 矩阵，对齐 M3 新主方法（`force_prefix=0, total_budget=320`），`obs_window=32`；
+- `results/sink/m4_v2/gsm8k_obs{16,32,64}/`：GSM8K 观察窗扫描（`fp=0, B=320`，各 200 条）；
+- `results/sink/m4_v2/lb_obs{16,32,64}/`：LongBench `multi_news` 观察窗扫描（`fp=0, B=320`，各 200 条，**预测已出，评分待补**）。
+
+#### PPL 矩阵（8 窗口 × 512 prefill + 2048 decode，FP16 参考 6.9165）
+
+| mode | PPL (fp=2, B=256) | PPL (fp=0, B=320) | Δ vs static（320 口径） | gap FP16 | kept / quantized / evicted | ms/step |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kivi_default` | 7.4027 | 7.4027 | −0.3392 | 0.4863 | — | — |
+| `combined_static` | 7.0635 | 7.0635 | 0.0000 | 0.1470 | 0 / 0 / 0 | — |
+| `dynamic_immediate` | 7.0582 | 7.0563 | +0.0072 | 0.1399 | 2,160 / 521,872 / 1,904 | 11.21 |
+| `dynamic_threshold` | 7.0606 | 7.0596 | +0.0040 | 0.1431 | 256 / 515,584 / 0 | 10.85 |
+| `dynamic_score_rank` | 7.0526 | 7.0614 | +0.0021 | 0.1450 | 2,150 / 513,690 / 1,894 | 11.21 |
+| `dynamic_key_norm` | 7.0575 | 7.0607 | +0.0028 | 0.1443 | 2,931 / 512,909 / 2,675 | 10.85 |
+
+判读：
+
+- **prefill 保护在 PPL 上稳定有效**：7.4027 → 7.0635（Δ = −0.3392），与 FP16 的差距从 0.4863 缩到 0.1470。
+- **decode 延迟量化对 PPL 没有贡献**：dynamic 相对 static 的差在 −0.002 ~ +0.007 PPL（< 0.1%），而且两种口径下排序会互换（256 口径最好的是 `dynamic_score_rank` 7.0526，320 口径最好的是 `dynamic_immediate` 7.0563），说明这 0.005 量级的差异在噪声内。
+- **两种预算口径的 static 行几乎相同**（7.06349 vs 7.06350），说明"与 M3 主方法对齐"没有改变 prefill 保护的结论，M4 与 M3 的表可以横向读。
+- **代价**：dynamic 相对 static 多 10.4–11.3 ms/step（纯 Python 状态机仿真开销），PPL 矩阵单模式总耗时约为 static 的 2.3 倍。
+
+#### GSM8K 观察窗扫描（`fp=0, B=320`，各 200 条，`--stop_at_question`）
+
+| run | mode | accuracy | correct | mean tokens | ms/step | kept | quantized | evicted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| obs=16 | `combined_static` | 76.5% | 153/200 | 84.5 | — | 0 | 0 | 0 |
+| obs=16 | `dynamic_threshold` | 77.0% | 154/200 | 84.2 | 2.69 | 6,400 | 445,408 | 0 |
+| obs=16 | `dynamic_score_rank` | 76.0% | 152/200 | 84.0 | 2.92 | 32,016 | 418,192 | 25,616 |
+| obs=32 | `combined_static` | 76.5% | 153/200 | 84.5 | — | 0 | 0 | 0 |
+| obs=32 | `dynamic_threshold` | 76.0% | 152/200 | 84.4 | 2.41 | 6,176 | 345,376 | 0 |
+| obs=32 | `dynamic_score_rank` | 77.5% | 155/200 | 84.5 | 2.59 | 27,692 | 324,340 | 21,516 |
+| obs=64 | `combined_static` | 76.5% | 153/200 | 84.5 | — | 0 | 0 | 0 |
+| obs=64 | `dynamic_threshold` | 76.0% | 152/200 | 84.5 | 2.04 | 4,224 | 174,080 | 0 |
+| obs=64 | `dynamic_score_rank` | 76.5% | 153/200 | 84.1 | 2.14 | 16,967 | 158,809 | 12,743 |
+
+配对 McNemar（精确检验，同 200 条逐样本）：
+
+| 对比 | onlyA | onlyB | p |
+| --- | --- | --- | --- |
+| obs=16 static vs threshold | 1 | 2 | 1.000 |
+| obs=16 static vs score_rank | 1 | 0 | 1.000 |
+| obs=16 threshold vs score_rank | 3 | 1 | 0.625 |
+| obs=32 static vs threshold | 1 | 0 | 1.000 |
+| obs=32 static vs score_rank | 0 | 2 | 0.500 |
+| obs=32 threshold vs score_rank | 0 | 3 | 0.250 |
+| obs=64 static vs threshold | 1 | 0 | 1.000 |
+| obs=64 static vs score_rank | 0 | 0 | 1.000 |
+| obs=64 threshold vs score_rank | 0 | 1 | 1.000 |
+| 三个窗口之间（同 mode 互比） | 0–4 | 0–5 | 0.250–1.000 |
+
+与 `kivi_default`（同 200 条，70.5%）的配对检验：obs=16/32/64 的 static 与 dynamic 全部为 +5.5 ~ +7.0 分，p = 0.024 ~ 0.080（`dynamic_score_rank`@obs=32 为 p=0.024，`dynamic_threshold`@obs=16 为 p=0.029）。
+
+判读：
+
+- **static 行在三个窗口下逐样本完全一致**（都是 153/200）——它是 prefill-only 行，与观察窗无关，同时说明同一配置的推理是确定性的（跨目录对比可复现）。
+- **窗口大小对精度无显著影响**：dynamic 行在 16/32/64 之间只差 1–2 题（76.0% ~ 77.5%），所有配对 p ≥ 0.25。
+- **收益全部来自 prefill 保护**：相对 KIVI default 所有保护模式都是 +5.5 分以上且 p < 0.1；dynamic 相对 static 的额外收益在 0 ~ +1.0 分之间且不显著。
+- **窗口越小 → 决策越多 → 代价越高，精度不涨**：kept/quantized 从 obs=16 的 32,016/418,192 降到 obs=64 的 16,967/158,809，ms/step 从 2.92 降到 2.14，精度反而没有单调改善。
+- **观察窗必要性仍未被证明**。GSM8K 平均输出 84 token，即使 `obs=16` 仍有相当比例样本在第一次决策前就结束；剩下能稳定超过 128 token 的任务只有 `multi_news`。
+- **动态槽容量是硬约束**：`eta=0.1`、`P_l ≈ 8–13` → `D_l = 1`。obs=16 时 `dynamic_threshold` 的 kept 恒为 6,400 = 200 样本 × 32 层 × 1 槽，槽满后只能拒绝（`threshold_rejects` 445,408），无法替换；`dynamic_score_rank` 可替换（kept 32,016、evicted 25,616）。若要真正利用动态槽，需要调大 `eta` 或把 `P_l` 分给更多层。
+
+#### LongBench `multi_news` 观察窗扫描（`fp=0, B=320`，各 200 条）
+
+三组预测已生成，manifest 在 `results/sink/m4_v2/lb_obs{16,32,64}/longbench.json`（`combined_static` / `dynamic_threshold` / `dynamic_score_rank`，`max_length=4096`，仅 `multi_news`）。**评分待补**：预测文件在跑实验的 GPU 机器的 `pred/` 下，本机 `pred/` 尚未同步，评分命令见 §8。
+
+decode 侧计数（32 层合计，从 manifest 的 `decode_metrics` 聚合）：
+
+| obs | mode | decisions | kept | quantized | evicted | ms/step | observation bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | `dynamic_threshold` | 2,695,552 | 6,400 | 2,689,152 | 0 | 89.96 | 2,228,224 |
+| 16 | `dynamic_score_rank` | 2,696,704 | 33,409 | 2,663,295 | 27,009 | 104.62 | 2,228,224 |
+| 32 | `dynamic_threshold` | 2,599,744 | 6,400 | 2,593,344 | 0 | 93.56 | 4,325,376 |
+| 32 | `dynamic_score_rank` | 2,590,752 | 30,997 | 2,559,755 | 24,597 | 98.89 | 4,325,376 |
+| 64 | `dynamic_threshold` | 2,383,328 | 6,400 | 2,376,928 | 0 | 93.20 | 8,519,680 |
+| 64 | `dynamic_score_rank` | 2,364,800 | 29,309 | 2,335,491 | 22,909 | 101.67 | 8,519,680 |
+
+判读：
+
+- `threshold` 的 kept 恒为 6,400 = 200 × 32 × 1，与 GSM8K 一致——**`D_l=1` 的容量下 threshold 策略只会占满一次，之后永远拒绝**；`score_rank` 允许替换（kept ≈ 6,400 + evicted）。
+- 仿真开销在 `multi_news` 上是 GSM8K 的 30–50 倍（90–105 ms/step vs 2–3 ms/step），因为 `multi_news` 的 decode 长度在千级，状态机每步都要跑 32 层。
+- **观察窗的字节开销随窗口线性增长**：observation bytes 2.23 MB（obs=16）→ 4.33 MB（32）→ 8.52 MB（64），已经是 320 槽 FP 预算（1.31 MB）的 1.7–6.5 倍。M5 实现真 cache 时必须单独核算这部分，否则 M4 的"省显存"叙事会被它抵消。
+
+#### 第二批之后的待补项
+
+- `multi_news` 的 LongBench 评分（pred/ 同步后执行 §8 的 `eval_long_bench.py`）；
+- 阈值扫描（`results/sink/m4_v2/gsm8k_thr*`）与 500 条 GSM8K 复跑（命令见 roadmap M4 补充实验）；
+- `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断）。
+
 ## 9. 验收状态
 
 - [x] decode 每步额外计算与内存可测量（`DecodeMetrics` / `decode_overhead_bytes` / `ms_per_step`）；
@@ -281,10 +375,13 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - [x] `combined_static` 与 full dynamic 同预算、可直接对比（`kivi_sink.bench.m4` + `scripts/m4_matrix.py`）；
 - [x] 观察窗消融 `dynamic_immediate` 已实现；
 - [x] GSM8K v2（`--stop_at_question`）与 LongBench 子集 GPU 数字已出：static 在 GSM8K +5.5 分（p=0.071）；dynamic 相对 static 无显著收益（p=0.69–1.0）；
-- [ ] **观察窗必要性尚未证明**：当前 `obs_window=128` 在大多数样本上未触发（GSM8K 平均输出 ~84 token），需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务；
-- [ ] PPL 矩阵尚未跑（`results/sink/m4/matrix.json` 不存在）；
+- [x] PPL 矩阵已跑（`results/sink/m4/matrix.json` 与 `results/sink/m4_v2/ppl_align320/matrix.json`）：prefill 保护把 PPL 从 7.4027 降到 7.0635，dynamic 相对 static 差 ≤0.007 PPL；
+- [x] `obs_window=16/32/64` 扫描已跑（GSM8K，`fp=0, B=320`）：三个窗口之间 precision 差异 ≤2 题，配对 p ≥ 0.25；**观察窗必要性仍未被证明**（这次是"窗口大小无关"，不再是"窗口没触发"）；
+- [x] 与 M3 新主方法（fp=0, 320）对齐的 GSM8K / PPL 已跑完；两种口径下 static 的 PPL 一致（7.06349 vs 7.06350）；
+- [ ] LongBench `multi_news` 观察窗扫描的**评分**待补（预测已生成，pred/ 尚未同步到本机）；
 - [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断，待跑）；
-- [ ] GSM8K/LongBench 的 `combined_static` 仍用旧 M3 计划（fp=2, total 256）；与 M3 新主方法（fp=0, 320）对齐需重跑。
+- [ ] 阈值扫描与 GSM8K 500 条复跑（命令见 roadmap M4 补充实验）；
+- [ ] `D_l = 1` 的动态槽容量是否需要调大（`eta` 或预算再分配），否则 threshold 策略只会占满一次。
 
 ## 10. 已知限制
 
@@ -296,4 +393,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - `key_norm` 只作 proxy 诊断，不进入对照组。
 - **MBPP/HumanEval 未接入**：pass@1 需要执行模型生成的代码，超出本阶段 fake-quant 仿真的安全边界。M4 的长输出验证使用 GSM8K 与 LongBench 长输出子集；代码任务留到有沙箱执行器时再接。
 - **观察窗默认 128 对当前任务太长**：GSM8K 平均输出 ~84 token，LongBench 子集 4/5 任务更短；多数样本在窗口滑出前就结束，dynamic 行实际只得到更少的 prefill 槽。后续实验应显式扫描 `obs_window=16/32/64`，并记录每任务的输出长度分布。
+- **窗口扫描后结论更弱而非更强**：`obs_window=16/32/64` 在 GSM8K 上差异 ≤2 题（p ≥ 0.25），说明即使让观察窗频繁触发，延迟量化也没有带来可测收益。当前 M4 只能主张"prefill 保护有效"，不能主张"decode 延迟量化有效"。
+- **动态槽容量 `D_l=1` 是当前实现的硬上限**：`eta=0.1` 下 `P_l≈8–13` 只切出 1 个动态槽，`threshold` 策略因此退化为"只保第一个 token"，`score_rank` 退化为"保一个 + 不断替换"。若要评估动态槽本身，需要先改预算切分（如 `eta=0.3`）再重跑。
+- **观察窗的仿真字节开销不可忽略**：`observation_bytes_total` 在 obs=16/32/64 下分别是 2.23/4.33/8.52 MB，是 320 槽 FP 预算（1.31 MB）的 1.7–6.5 倍；M5 落真 cache 时需要把它和"省下来的量化槽"放在同一个账本里。
 - **M4 结果基于旧 M3 计划**：`combined_static` 是 fp=2 / total 256，不是当前 M3 主方法 fp=0 / 320；跨阶段表格不能直接混读。

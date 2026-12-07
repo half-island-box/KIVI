@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-02):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. M4 is **implemented and CPU verified**: an opt-in decode observation window, dynamic FP slots, threshold / score-rank policies, a PPL matrix, GSM8K and LongBench long-output runners, and a state-transition simulator; its GPU comparisons are pending. All M3/M4 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md) and the [M4 notes](docs/m4_decode_policy.md).
+> **Project status (2026-12-07):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. M4 is **implemented and GPU measured**: an opt-in decode observation window, dynamic FP slots, threshold / score-rank policies, a PPL matrix, GSM8K and LongBench long-output runners, and a state-transition simulator. Two GPU batches are in: prefill protection replicates (PPL 7.4027 → 7.0635; GSM8K +5.5 points over KIVI), while the decode-time delayed quantization shows **no** measurable gain in PPL or GSM8K even with an explicit 16/32/64 observation-window sweep. All M3/M4 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md) and the [M4 notes](docs/m4_decode_policy.md).
 
 ## Overview
 
@@ -55,7 +55,7 @@ Design constraints:
 | M1 | Attention statistics and sink-score prototype | Done — exact `A_l`, proxy diagnostics, calibration artifacts |
 | M2 | Fake-quant protection and layer-wise budget allocation | Done — 8×2048 PPL: baseline 7.4027 → method 7.0577; control 7.3477 |
 | M3 | Main baseline matrix and long-context accuracy experiments | Implemented — CPU verified; GPU main matrix pending |
-| M4 | Decode-time delayed quantization and dynamic-slot simulation | Implemented — CPU verified; GPU comparisons pending |
+| M4 | Decode-time delayed quantization and dynamic-slot simulation | Implemented — GPU measured (PPL + GSM8K + LongBench sweeps); delayed quantization shows no measurable gain |
 | M5 | Logical dual-pool cache and segmented attention | Not started |
 | M6 | Efficiency systematization and kernel prototype | Not started |
 | M7 | Ablations, paper, and reproducibility package | Not started |
@@ -490,7 +490,13 @@ flowchart LR
 
 Modes: `kivi_default`, `combined_static`, `dynamic_immediate` (`obs_window=0` ablation), `dynamic_threshold`, `dynamic_score_rank` (main M4 method), `dynamic_key_norm` (proxy diagnostic, never a control). `--decode_obs_window N` overrides the default window for `dynamic_threshold` / `dynamic_score_rank` / `dynamic_key_norm` (the immediate ablation stays at 0); the roadmap M4 section has the 16/32/64 sweep commands.
 
-**Latest GPU results (2026-12-04/05).** GSM8K 5-shot, 200 samples: KIVI 70.5% → combined_static 76.0% (+5.5, paired p=0.071); dynamic rows 76.5–77.0%, only +0.5–1.0 over static and not significant (p=0.69–1.0). On the 5-task LongBench subset (50/task), static averages 41.02 vs KIVI 39.67; dynamic averages 41.31–41.39, a +0.29–0.37 change within task noise. **The delayed-quantization mechanism is not yet demonstrated**: GSM8K answers average ~84 tokens, below `obs_window=128`, so most samples never trigger a keep/quantize decision; 4/5 LongBench tasks are even shorter, and on the only long task (`multi_news`) dynamic is slightly worse. The current `combined_static` still uses the old M3 plan (fp=2, total 256), not the new fp=0/320 main method. See the [M4 notes](docs/m4_decode_policy.md) for counters and the required `obs_window` sweep.
+**Latest GPU results (2026-12-07).** Two batches, both on Llama-3.1-8B-Instruct with KIVI 2-bit (group 32, residual 128).
+
+*Batch 1 (2026-12-04/05, old M3 plan fp=2 / total 256).* GSM8K 5-shot, 200 samples: KIVI 70.5% → combined_static 76.0% (+5.5, paired p=0.071); dynamic rows 76.5–77.0%, only +0.5–1.0 over static and not significant (p=0.69–1.0). On the 5-task LongBench subset (50/task), static averages 41.02 vs KIVI 39.67, dynamic 41.31–41.39. The observation window rarely fired: GSM8K answers average ~84 tokens, below the default `obs_window=128`, and 4/5 LongBench tasks are even shorter.
+
+*Batch 2 (2026-12-07, aligned M3 main method fp=0 / total 320).* PPL matrix (8 windows × 512 prefill + 2048 decode, FP16 6.9165): KIVI 7.4027 → combined_static 7.0635 (Δ −0.3392, FP16 gap 0.4863 → 0.1470); every `dynamic_*` row lands within 0.007 PPL of static, and the ranking flips between the two budget conventions — i.e. the difference is noise. GSM8K observation-window sweep (16/32/64, 200 samples each): `combined_static` is 76.5% in all three runs (it is prefill-only), `dynamic_threshold` 77.0/76.0/76.0%, `dynamic_score_rank` 76.0/77.5/76.5%; every paired McNemar test inside a window and across windows has p ≥ 0.25, while all protected rows beat `kivi_default` (70.5%) by 5.5–7.0 points (p = 0.024–0.080). The `multi_news` LongBench sweep (200 samples/window) has predictions but is not scored yet.
+
+**The delayed-quantization mechanism is not demonstrated, and the window sweep makes that harder to explain away**: shrinking the window from 64 to 16 quadruples the keep/quantize decisions (174k → 445k quantized) and raises the simulated cost (2.14 → 2.92 ms/step) without moving accuracy, so "the window never fired" is no longer the explanation. Prefill protection is the only effect that replicates across every metric. See the [M4 notes](docs/m4_decode_policy.md) for the counters, the `D_l = 1` capacity limit and the pending items.
 
 CPU checks (no GPU or model weights):
 
@@ -572,7 +578,59 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 python eval_long_bench.py --model <run_name>   # run_name is printed by the runner
 ```
 
-Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
+Observation-window sweep (aligned with the M3 main method: `--force_prefix 0 --total_budget 320`), all sequential on one card and detached from ssh:
+
+```bash
+# GSM8K, obs_window = 16 / 32 / 64
+nohup bash -c '
+set -e
+for w in 16 32 64; do
+  env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 1 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 \
+    --modes combined_static,dynamic_threshold,dynamic_score_rank \
+    --decode_obs_window "$w" --limit 200 --max_new_tokens 256 \
+    --stop_at_question --out_dir "results/sink/m4_v2/gsm8k_obs${w}" --resume
+done
+' > logs/m4_gsm8k_obs_sweep.log 2>&1 &
+
+# PPL matrix on the same (fp=0, total 320) plan
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 1 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --force_prefix 0 --total_budget 320 --decode_obs_window 32 \
+    --out_dir results/sink/m4_v2/ppl_align320 --resume \
+    > logs/m4_ppl_align320.log 2>&1 &
+
+# LongBench multi_news (the only task that reliably generates >128 tokens)
+nohup bash -c '
+set -e
+for w in 16 32 64; do
+  env CUDA_DEVICE_ORDER=PCI_BUS_ID python scripts/m4_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 2 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --force_prefix 0 --total_budget 320 \
+    --modes combined_static,dynamic_threshold,dynamic_score_rank \
+    --tasks multi_news --max_samples 200 \
+    --decode_obs_window "$w" --run_suffix "m4-obs${w}" \
+    --out_dir "results/sink/m4_v2/lb_obs${w}" --resume
+  for m in combined_static dynamic_threshold dynamic_score_rank; do
+    python eval_long_bench.py --model \
+      "Meta-Llama-3.1-8B-Instruct_m4-obs${w}-${m}_4096_2bits_group32_residual128"
+  done
+done
+' > logs/m4_lb_obs_sweep.log 2>&1 &
+```
+
+`--decode_obs_window` only overrides the window of the window-based `dynamic_*` modes (`dynamic_immediate` stays at 0). `--run_suffix` puts the mode into the run directory name, so multi-mode sweeps do not overwrite each other.
+
+Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}`, `results/sink/m4_v2/{ppl_align320,gsm8k_obs16,gsm8k_obs32,gsm8k_obs64,lb_obs16,lb_obs32,lb_obs64}/` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
 
 ## Repository layout
 

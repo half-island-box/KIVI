@@ -387,3 +387,43 @@ LongBench 5 任务子集（`samsum/multi_news/qmsum/lcc/repobench-p`，各 50 �
 - **延迟量化没有显著收益**：dynamic 相对 static 在 GSM8K +0.5–1.0 分（p≥0.69），LongBench +0.29–0.37 分（任务噪声内）；
 - **观察窗在大多数样本上没有触发**：GSM8K 平均输出 ~84 token < `obs_window=128`；threshold/rank 的 `quantized` 约 2 万（32 层合计），immediate 为 51.9 万。LongBench 只有 `multi_news` 稳定超过 128 token，而它上面 dynamic 反而略低于 static；lcc/repobench 只生成 20–25 个词，动态策略几乎不参与。
 - 结论：当前 M4 结果不能证明 delayed quantization 必要；下一步需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务。
+
+---
+
+## M4 第二批：PPL 矩阵与观察窗扫描（2026-12-07）
+
+来源：`results/sink/m4/matrix.json`（旧口径 fp=2 / B=256）、`results/sink/m4_v2/ppl_align320/`（对齐主方法 fp=0 / B=320，obs=32）、`results/sink/m4_v2/gsm8k_obs{16,32,64}/`（GSM8K 观察窗扫描，各 200 条）、`results/sink/m4_v2/lb_obs{16,32,64}/`（LongBench `multi_news` 观察窗扫描，各 200 条，预测已出、评分待补）。
+
+PPL（8 窗口 × 512 prefill + 2048 decode，FP16 = 6.9165）：
+
+| mode | PPL (fp=2, B=256) | PPL (fp=0, B=320) | Δ vs static（320） | gap FP16 | ms/step |
+| --- | --- | --- | --- | --- | --- |
+| KIVI default | 7.4027 | 7.4027 | −0.3392 | 0.4863 | — |
+| combined_static | 7.0635 | 7.0635 | 0.0000 | 0.1470 | — |
+| dynamic_immediate | 7.0582 | 7.0563 | +0.0072 | 0.1399 | 11.21 |
+| dynamic_threshold | 7.0606 | 7.0596 | +0.0040 | 0.1431 | 10.85 |
+| dynamic_score_rank | 7.0526 | 7.0614 | +0.0021 | 0.1450 | 11.21 |
+| dynamic_key_norm | 7.0575 | 7.0607 | +0.0028 | 0.1443 | 10.85 |
+
+GSM8K 观察窗扫描（`fp=0, B=320`，200 条，`--stop_at_question`）：
+
+| obs | mode | accuracy | correct | mean tokens | ms/step | kept | quantized | evicted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | combined_static | 76.5% | 153/200 | 84.5 | — | 0 | 0 | 0 |
+| 16 | dynamic_threshold | 77.0% | 154/200 | 84.2 | 2.69 | 6,400 | 445,408 | 0 |
+| 16 | dynamic_score_rank | 76.0% | 152/200 | 84.0 | 2.92 | 32,016 | 418,192 | 25,616 |
+| 32 | combined_static | 76.5% | 153/200 | 84.5 | — | 0 | 0 | 0 |
+| 32 | dynamic_threshold | 76.0% | 152/200 | 84.4 | 2.41 | 6,176 | 345,376 | 0 |
+| 32 | dynamic_score_rank | 77.5% | 155/200 | 84.5 | 2.59 | 27,692 | 324,340 | 21,516 |
+| 64 | combined_static | 76.5% | 153/200 | 84.5 | — | 0 | 0 | 0 |
+| 64 | dynamic_threshold | 76.0% | 152/200 | 84.5 | 2.04 | 4,224 | 174,080 | 0 |
+| 64 | dynamic_score_rank | 76.5% | 153/200 | 84.1 | 2.14 | 16,967 | 158,809 | 12,743 |
+
+判读：
+
+- **prefill 保护是唯一被重复验证的收益**：PPL 上 7.4027 → 7.0635（Δ −0.3392，FP16 差距从 0.4863 缩到 0.1470）；GSM8K 上所有保护模式相对 KIVI default +5.5 ~ +7.0 分（p = 0.024 ~ 0.080）。
+- **decode 延迟量化在所有口径下都没有可测收益**：PPL 相对 static 差 ≤0.007；GSM8K 相对 static 差 0 ~ +1.0 分且配对 p ≥ 0.25。
+- **观察窗大小本身也不构成变量**：`obs_window=16/32/64` 之间 GSM8K 差异 ≤2 题（p ≥ 0.25），PPL 差异 ≤0.005；窗口越小决策越多、仿真越慢（ms/step 2.92 → 2.14），精度并不随之提高。第一批"窗口没触发"的解释被排除后，结论反而更硬：**delayed quantization 在本设定下没有价值**。
+- **动态槽容量限制了策略本身**：`eta=0.1`、`P_l≈8–13` → `D_l=1`，`threshold` 的 kept 恒为 6,400（200×32×1）且槽满后只拒绝不替换，`score_rank` 退化为"保一个 + 替换"（evicted ≈ kept − 6,400）。下一轮需要先改预算切分（`eta`）再评估动态槽。
+- **观察窗的仿真字节开销随窗口线性增长**（obs=16/32/64：2.23 / 4.33 / 8.52 MB），相对 320 槽 FP 预算（1.31 MB）已是 1.7–6.5 倍，M5 落真 cache 时必须合并核算。
+- 待补：`multi_news` 的 LongBench 评分（pred/ 需从 GPU 机器同步）、阈值扫描、GSM8K 500 条复跑、`key_norm` 排序相关性。

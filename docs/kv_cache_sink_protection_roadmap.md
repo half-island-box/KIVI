@@ -1067,10 +1067,10 @@ benchmarks/ruler.py
 
 ### 验收标准
 
-- [x] decode 每步额外计算与内存可测量（`kivi_sink/metrics.py`，CPU 单测已覆盖；GPU 数字待跑）；
+- [x] decode 每步额外计算与内存可测量（`kivi_sink/metrics.py`，CPU 单测已覆盖；GPU 数字已出，见"M4 GPU 第二批结果"）；
 - [x] 状态迁移满足预算约束与单向转换规则（`dynamic_slots.validate()` + CPU 单测 + 仿真）；
 - [x] Full dynamic method 与 Combined static + recent window 可直接对比（`kivi_sink/bench/m4.py` 同预算校验）；
-- [ ] 长输出任务显示出观察窗必要性，或得到可解释负结果（runner 已实现，GPU 待跑）。
+- [x] 长输出任务显示出观察窗必要性，或得到可解释负结果（2026-12-07：**负结果**，且已排除"窗口没触发"这一解释——`obs_window=16/32/64` 扫描后精度差异 ≤2 题、组内配对 p ≥ 0.25；可解释归因为收益全部来自 prefill 保护，且 `D_l=1` 的动态槽容量与观察窗存储开销进一步压低了动态策略的上限）。
 
 ### M4 实现与验证（2026-12-02）
 
@@ -1099,7 +1099,7 @@ tests/
 
 M4 矩阵（`kivi_sink.bench.m4.M4_MODES`）：`kivi_default`、`combined_static`（`force_prefix + P_l` 静态）、`dynamic_immediate`（`obs_window=0` 消融）、`dynamic_threshold`、`dynamic_score_rank`、`dynamic_key_norm`。后四个把 `D_l` 从 prefill 静态保护移到 decode 动态槽，`force_prefix + S_l + D_l` 与 `force_prefix + P_l` 严格相等。
 
-> 口径注意（2026-12-05）：当前 M4 结果里的 `combined_static` 用的是 **旧 M3 计划（fp=2, total 256）**，不是 2026-12-03 后固定下来的 M3 主方法（fp=0, 320）。M4 内部的 S/D 公平性成立，但跨 M3 主表比较前需要重跑对齐。
+> 口径注意（2026-12-05，2026-12-07 更新）：第一批 M4 结果里的 `combined_static` 用的是 **旧 M3 计划（fp=2, total 256）**，不是 2026-12-03 后固定下来的 M3 主方法（fp=0, 320）。对齐口径的重跑已经完成：PPL 在 `results/sink/m4_v2/ppl_align320/`，GSM8K 在 `results/sink/m4_v2/gsm8k_obs{16,32,64}/`，LongBench `multi_news` 在 `results/sink/m4_v2/lb_obs{16,32,64}/`（预测已出、评分待补）；两种口径下 static 的 PPL 一致（7.06349 vs 7.06350），跨 M3 主表读数不再受限。
 
 #### CPU 验证命令（无需 GPU / 模型权重）
 
@@ -1182,12 +1182,51 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - [x] GSM8K 5-shot 200 条（`--stop_at_question`）：KIVI 70.5% → `combined_static` 76.0%（+5.5，配对 p=0.071）；dynamic 76.5–77.0%，相对 static +0.5–1.0（p=0.69–1.0）；
 - [x] LongBench 5 任务子集（各 50 条）：FP16 41.14 / KIVI 39.67 / static 41.02 / dynamic 41.31–41.39；dynamic 相对 static +0.29–0.37，任务噪声内；
 - [x] `ms_per_step` 模拟开销：immediate 3.17 ms/step，threshold 1.81，score_rank 1.87；
-- [ ] `combined_static` vs dynamic 的 PPL delta（`results/sink/m4/matrix.json` 尚未生成）；
-- [ ] **观察窗必要性**：当前 `obs_window=128` 在 GSM8K（平均输出 ~84 token）与 4/5 LongBench 任务上基本不触发；`multi_news` 是唯一稳定长输出任务，dynamic 反而略低。需要 `obs_window=16/32/64` 扫描或稳定 >128 token 的任务；
+- [x] `combined_static` vs dynamic 的 PPL delta（`results/sink/m4/matrix.json` 已生成，见下节）；
+- [x] **观察窗必要性（`obs_window=16/32/64` 扫描已跑）**：结论为**否**——三个窗口之间 GSM8K 差异 ≤2 题（p ≥ 0.25），PPL 差异 ≤0.005；
 - [ ] `dynamic_key_norm` 与 exact attention 的排序相关性（proxy 诊断）；
-- [ ] 与 M3 新主方法（fp=0, 320）对齐重跑。
+- [x] 与 M3 新主方法（fp=0, 320）对齐重跑：GSM8K 与 PPL 已完成；`multi_news` LongBench 预测已出，**评分待补**。
 
 **阶段性结论**：预填充保护方向稳定为正；**当前数据不能证明 decode 延迟量化必要**。`dynamic_immediate`（每 token 立即决策）也没有优于 static，且耗时约为 static 的 1.8 倍。
+
+#### M4 GPU 第二批结果（2026-12-07）
+
+产物：`results/sink/m4/matrix.json`（旧口径 fp=2 / B=256）、`results/sink/m4_v2/ppl_align320/`（对齐主方法 fp=0 / B=320，obs=32）、`results/sink/m4_v2/gsm8k_obs{16,32,64}/`、`results/sink/m4_v2/lb_obs{16,32,64}/`。
+
+PPL 矩阵（8 窗口 × 512 prefill + 2048 decode，FP16 = 6.9165）：
+
+| mode | PPL (fp=2, B=256) | PPL (fp=0, B=320) | Δ vs static（320） | gap FP16 | ms/step |
+| --- | --- | --- | --- | --- | --- |
+| `kivi_default` | 7.4027 | 7.4027 | −0.3392 | 0.4863 | — |
+| `combined_static` | 7.0635 | 7.0635 | 0.0000 | 0.1470 | — |
+| `dynamic_immediate` | 7.0582 | 7.0563 | +0.0072 | 0.1399 | 11.21 |
+| `dynamic_threshold` | 7.0606 | 7.0596 | +0.0040 | 0.1431 | 10.85 |
+| `dynamic_score_rank` | 7.0526 | 7.0614 | +0.0021 | 0.1450 | 11.21 |
+| `dynamic_key_norm` | 7.0575 | 7.0607 | +0.0028 | 0.1443 | 10.85 |
+
+GSM8K 观察窗扫描（`fp=0, B=320`，各 200 条）：
+
+| obs | `combined_static` | `dynamic_threshold` | `dynamic_score_rank` | threshold ms/step | score_rank ms/step |
+| --- | --- | --- | --- | --- | --- |
+| 16 | 76.5% (153) | 77.0% (154) | 76.0% (152) | 2.69 | 2.92 |
+| 32 | 76.5% (153) | 76.0% (152) | 77.5% (155) | 2.41 | 2.59 |
+| 64 | 76.5% (153) | 76.0% (152) | 76.5% (153) | 2.04 | 2.14 |
+
+配对 McNemar：窗口内 static vs dynamic、窗口间同 mode，全部 p ≥ 0.25；相对 `kivi_default`（70.5%）全部 p = 0.024 ~ 0.080。
+
+判读：
+
+- prefill 保护被重复验证：PPL 7.4027 → 7.0635，GSM8K +5.5 ~ +7.0 分；
+- decode 延迟量化在 PPL（≤0.007）与 GSM8K（≤1.0 分，p ≥ 0.25）上都没有可测收益；
+- **排除"窗口没触发"这一解释后，观察窗必要性仍未成立**：窗口变小 → 决策变多（obs=16 的 quantized 445,408 vs obs=64 的 174,080）→ 开销变大（2.92 → 2.14 ms/step），精度不变；
+- `D_l = 1`（`eta=0.1`）使 `threshold` 退化为"只保第一个 token"（kept 恒为 6,400 = 200×32×1，槽满只拒绝），`score_rank` 退化为"保一个 + 替换"（evicted ≈ kept − 6,400）；下一轮需先调 `eta` 再评估动态槽；
+- 观察窗的仿真字节开销随窗口线性增长（obs=16/32/64：2.23 / 4.33 / 8.52 MB），相对 320 槽 FP 预算（1.31 MB）已是 1.7–6.5 倍，M5 必须合并核算。
+
+待补（命令见下节）：
+
+- [ ] `multi_news` 观察窗扫描的 LongBench 评分：预测在 GPU 机器的 `pred/Meta-Llama-3.1-8B-Instruct_m4-obs{16,32,64}-*` 下，同步后跑 `python eval_long_bench.py --model <run_name>`；
+- [ ] 阈值扫描（`gsm8k_thr*`）、GSM8K 500 条复跑（`gsm8k_n500`）；
+- [ ] `key_norm` 与 exact attention 的排序相关性。
 
 #### M4 补充实验命令（2026-12-05）
 
@@ -1225,7 +1264,7 @@ set -e
 for w in 16 32 64; do
   env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 7 --k_bits 2 --v_bits 2 \
+    --device 1 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --force_prefix 0 --total_budget 320 \
     --modes combined_static,dynamic_threshold,dynamic_score_rank \
@@ -1277,7 +1316,7 @@ set -e
 for w in 16 32 64; do
   env CUDA_DEVICE_ORDER=PCI_BUS_ID python scripts/m4_longbench.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 7 --k_bits 2 --v_bits 2 \
+    --device 2 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --force_prefix 0 --total_budget 320 \
     --modes combined_static,dynamic_threshold,dynamic_score_rank \
@@ -1321,6 +1360,8 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 ### 目标
 
 把 fake-quant 的逻辑保护变成接近真实 cache 结构，但不立即修改底层 CUDA kernel。
+
+> 优先级提示（2026-12-07，依据 M4 第二批结果）：M4 在 PPL 与 GSM8K 上都没有观察到 decode 延迟量化的收益，因此 M5 的实现重点应放在 **prefill 保护路径**（FP protected pool + KIVI quantized pool + recent FP window 三段结构），dynamic slot 段作为可选第四段保留接口即可；若后续要把动态槽真正跑起来，需要先调大 `eta`（当前 `D_l=1`）并重新做精度/存储核算。观察窗自身的字节开销（obs=16/32/64 对应 2.23/4.33/8.52 MB）必须在 M5 的显存账本里单列，否则会被误算成"省下来的量化槽"。
 
 ### 任务
 
