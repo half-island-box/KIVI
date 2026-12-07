@@ -1,0 +1,17 @@
+{
+  "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+  "mode": "dynamic_threshold",
+  "plan_fingerprint": "819c63cad5724fa4",
+  "k_bits": 2,
+  "v_bits": 2,
+  "group_size": 32,
+  "residual_length": 128,
+  "limit": 200,
+  "shots": 5,
+  "max_new_tokens": 256,
+  "stop_at_question": true,
+  "decode_threshold": 0.0,
+  "decode_obs_window": 64,
+  "decode_score_decay": 1.0,
+  "decode_reorder_every": 0
+}

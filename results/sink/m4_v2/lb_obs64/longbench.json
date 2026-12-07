@@ -1,0 +1,3420 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-06T11:49:58+00:00",
+  "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+  "plan": {
+    "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "calibration_set": "results/sink/calibration/llama31_both_prefix2.json",
+    "metric": "attention",
+    "total_budget": 320,
+    "P": [
+      6,
+      12,
+      13,
+      12,
+      11,
+      10,
+      9,
+      8,
+      8,
+      8,
+      9,
+      7,
+      7,
+      8,
+      8,
+      9,
+      9,
+      10,
+      11,
+      12,
+      11,
+      11,
+      12,
+      12,
+      12,
+      12,
+      11,
+      11,
+      11,
+      11,
+      9,
+      10
+    ],
+    "S": [
+      5,
+      11,
+      12,
+      11,
+      10,
+      9,
+      8,
+      7,
+      7,
+      7,
+      8,
+      6,
+      6,
+      7,
+      7,
+      8,
+      8,
+      9,
+      10,
+      11,
+      10,
+      10,
+      11,
+      11,
+      11,
+      11,
+      10,
+      10,
+      10,
+      10,
+      8,
+      9
+    ],
+    "D": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "R": 128,
+    "force_prefix": 0,
+    "eta": 0.1,
+    "score_mode": "residual",
+    "notes": {},
+    "lambda": 0.5,
+    "schema_version": 1
+  },
+  "plan_fingerprint": "819c63cad5724fa4",
+  "contract": {
+    "k_bits": 2,
+    "v_bits": 2,
+    "group_size": 32,
+    "residual_length": 128,
+    "max_length": 4096,
+    "max_gen": null,
+    "tasks": [
+      "multi_news"
+    ],
+    "max_samples": 200
+  },
+  "rows": [
+    {
+      "mode": "combined_static",
+      "run_name": "Meta-Llama-3.1-8B-Instruct_m4-obs64-combined_static_4096_2bits_group32_residual128",
+      "patched": true,
+      "tasks": {
+        "multi_news": {
+          "samples": 200,
+          "skipped": false
+        }
+      },
+      "eval_command": "python eval_long_bench.py --model Meta-Llama-3.1-8B-Instruct_m4-obs64-combined_static_4096_2bits_group32_residual128",
+      "metadata": {
+        "mode": "combined_static",
+        "prefill": "P",
+        "policy": null,
+        "score_mode": "attention",
+        "obs_window": null,
+        "prefill_slots": 320,
+        "dynamic_slots": 0,
+        "total_slots": 320,
+        "protected_bytes_total": 1310720,
+        "fair_budget_slots": 320
+      },
+      "decode_metrics": {
+        "layers": [
+          {
+            "layer": 0,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 1,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 2,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 3,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 4,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 5,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 6,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 7,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 8,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 9,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 10,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 11,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 12,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 13,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 14,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 15,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 16,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 17,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 18,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 19,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 20,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 21,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 22,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 23,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 24,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 25,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 26,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 27,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 28,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 29,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 30,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          },
+          {
+            "layer": 31,
+            "metrics": {
+              "steps": 0,
+              "score_updates": 0,
+              "decisions": 0,
+              "kept": 0,
+              "quantized": 0,
+              "evicted": 0,
+              "admitted_to_free_slot": 0,
+              "threshold_rejects": 0,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 0,
+              "peak_used_slots": 0,
+              "peak_observation_tokens": 0,
+              "policy_seconds": 0.0,
+              "ms_per_step": null
+            }
+          }
+        ],
+        "num_layers_with_m4": 32,
+        "totals": {
+          "steps": 0,
+          "score_updates": 0,
+          "decisions": 0,
+          "kept": 0,
+          "quantized": 0,
+          "evicted": 0,
+          "admitted_to_free_slot": 0,
+          "threshold_rejects": 0,
+          "rank_rejects": 0,
+          "reorders": 0,
+          "observations": 0,
+          "peak_used_slots": 0,
+          "peak_observation_tokens": 0,
+          "policy_seconds": 0.0,
+          "ms_per_step": null
+        },
+        "overhead": null,
+        "metrics": {
+          "steps": 0,
+          "score_updates": 0,
+          "decisions": 0,
+          "kept": 0,
+          "quantized": 0,
+          "evicted": 0,
+          "admitted_to_free_slot": 0,
+          "threshold_rejects": 0,
+          "rank_rejects": 0,
+          "reorders": 0,
+          "observations": 0,
+          "peak_used_slots": 0,
+          "peak_observation_tokens": 0,
+          "policy_seconds": 0.0,
+          "ms_per_step": null
+        },
+        "overhead_per_layer_bytes": 0
+      }
+    },
+    {
+      "mode": "dynamic_threshold",
+      "run_name": "Meta-Llama-3.1-8B-Instruct_m4-obs64-dynamic_threshold_4096_2bits_group32_residual128",
+      "patched": true,
+      "tasks": {
+        "multi_news": {
+          "samples": 200,
+          "skipped": false
+        }
+      },
+      "eval_command": "python eval_long_bench.py --model Meta-Llama-3.1-8B-Instruct_m4-obs64-dynamic_threshold_4096_2bits_group32_residual128",
+      "metadata": {
+        "mode": "dynamic_threshold",
+        "prefill": "S",
+        "policy": "threshold",
+        "score_mode": "attention",
+        "obs_window": 64,
+        "prefill_slots": 288,
+        "dynamic_slots": 32,
+        "total_slots": 320,
+        "protected_bytes_total": 1310720,
+        "fair_budget_slots": 320,
+        "average_dynamic_capacity": 1.0,
+        "observation_bytes_total": 8519680,
+        "dynamic_slot_bytes_total": 131072,
+        "decode_overhead_bytes_total": 8678208,
+        "decode_overhead_bytes_per_layer_max": 271194,
+        "decode_threshold": 0.0
+      },
+      "decode_metrics": {
+        "layers": [
+          {
+            "layer": 0,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 269.06568885128945,
+              "ms_per_step": 3.0828227735341773
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 1,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 255.77915825974196,
+              "ms_per_step": 2.930592218743821
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 2,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 254.6722466731444,
+              "ms_per_step": 2.9179097683651785
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 3,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 254.50942565407604,
+              "ms_per_step": 2.916044244939516
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 4,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 254.43915704637766,
+              "ms_per_step": 2.915239141676436
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 5,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 254.1750605404377,
+              "ms_per_step": 2.91221325336493
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 6,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.8226975025609,
+              "ms_per_step": 2.908176050396555
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 7,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.82076749298722,
+              "ms_per_step": 2.9081539372929024
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 8,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.90131888352334,
+              "ms_per_step": 2.9090768556413726
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 9,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.83833930455148,
+              "ms_per_step": 2.9083552664965397
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 10,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.6852235905826,
+              "ms_per_step": 2.906600941699408
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 11,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.68091996293515,
+              "ms_per_step": 2.9065516328433545
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 12,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.57718275301158,
+              "ms_per_step": 2.9053630627414564
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 13,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.54819552320987,
+              "ms_per_step": 2.9050309412712094
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 14,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.62453362252563,
+              "ms_per_step": 2.905905585794127
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 15,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.51021789386868,
+              "ms_per_step": 2.9045958122099096
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 16,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.5787974363193,
+              "ms_per_step": 2.9053815629913187
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 17,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.62408313993365,
+              "ms_per_step": 2.9059004243854036
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 18,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.52322430256754,
+              "ms_per_step": 2.904744833265362
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 19,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.51761682052165,
+              "ms_per_step": 2.904680585484729
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 20,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.80615568067878,
+              "ms_per_step": 2.90798652230982
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 21,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.4142050454393,
+              "ms_per_step": 2.9034957440557214
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 22,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.47135616466403,
+              "ms_per_step": 2.9041505535657377
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 23,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.31016083993018,
+              "ms_per_step": 2.9023036565488853
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 24,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.3036779379472,
+              "ms_per_step": 2.9022293786357225
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 25,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 254.11674429196864,
+              "ms_per_step": 2.9115450943751493
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 26,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.1945601850748,
+              "ms_per_step": 2.900979160910125
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 27,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.2221626555547,
+              "ms_per_step": 2.9012954164868376
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 28,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.23054768238217,
+              "ms_per_step": 2.9013914880140947
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 29,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.0923777660355,
+              "ms_per_step": 2.899808404840059
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 30,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 252.99627015553415,
+              "ms_per_step": 2.8987072509485
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 31,
+            "metrics": {
+              "steps": 87279,
+              "score_updates": 87279,
+              "decisions": 74479,
+              "kept": 200,
+              "quantized": 74279,
+              "evicted": 0,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 74279,
+              "rank_rejects": 0,
+              "reorders": 0,
+              "observations": 5257135,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 253.0465356046334,
+              "ms_per_step": 2.8992831678254034
+            },
+            "config": {
+              "policy": "threshold",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          }
+        ],
+        "num_layers_with_m4": 32,
+        "totals": {
+          "steps": 2792928,
+          "score_updates": 2792928,
+          "decisions": 2383328,
+          "kept": 6400,
+          "quantized": 2376928,
+          "evicted": 0,
+          "admitted_to_free_slot": 6400,
+          "threshold_rejects": 2376928,
+          "rank_rejects": 0,
+          "reorders": 0,
+          "observations": 168228320,
+          "peak_used_slots": 1,
+          "peak_observation_tokens": 65,
+          "policy_seconds": 8134.098609264009,
+          "ms_per_step": 2.91239108536418
+        },
+        "overhead": {
+          "per_layer_bytes": 8678208,
+          "total_bytes": 8678208
+        },
+        "metrics": {
+          "steps": 2792928,
+          "score_updates": 2792928,
+          "decisions": 2383328,
+          "kept": 6400,
+          "quantized": 2376928,
+          "evicted": 0,
+          "admitted_to_free_slot": 6400,
+          "threshold_rejects": 2376928,
+          "rank_rejects": 0,
+          "reorders": 0,
+          "observations": 168228320,
+          "peak_used_slots": 1,
+          "peak_observation_tokens": 65,
+          "policy_seconds": 8134.098609264009,
+          "ms_per_step": 2.91239108536418
+        },
+        "overhead_per_layer_bytes": 8678208
+      }
+    },
+    {
+      "mode": "dynamic_score_rank",
+      "run_name": "Meta-Llama-3.1-8B-Instruct_m4-obs64-dynamic_score_rank_4096_2bits_group32_residual128",
+      "patched": true,
+      "tasks": {
+        "multi_news": {
+          "samples": 200,
+          "skipped": false
+        }
+      },
+      "eval_command": "python eval_long_bench.py --model Meta-Llama-3.1-8B-Instruct_m4-obs64-dynamic_score_rank_4096_2bits_group32_residual128",
+      "metadata": {
+        "mode": "dynamic_score_rank",
+        "prefill": "S",
+        "policy": "score_rank",
+        "score_mode": "attention",
+        "obs_window": 64,
+        "prefill_slots": 288,
+        "dynamic_slots": 32,
+        "total_slots": 320,
+        "protected_bytes_total": 1310720,
+        "fair_budget_slots": 320,
+        "average_dynamic_capacity": 1.0,
+        "observation_bytes_total": 8519680,
+        "dynamic_slot_bytes_total": 131072,
+        "decode_overhead_bytes_total": 8678208,
+        "decode_overhead_bytes_per_layer_max": 271194,
+        "decode_threshold": 0.0
+      },
+      "decode_metrics": {
+        "layers": [
+          {
+            "layer": 0,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1612,
+              "quantized": 72288,
+              "evicted": 1412,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72288,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 293.4001456890255,
+              "ms_per_step": 3.3840847253636164
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 1,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 890,
+              "quantized": 73010,
+              "evicted": 690,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73010,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 277.51430614385754,
+              "ms_per_step": 3.2008570489487607
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 2,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1067,
+              "quantized": 72833,
+              "evicted": 867,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72833,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 276.45834095031023,
+              "ms_per_step": 3.188677519611421
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 3,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 935,
+              "quantized": 72965,
+              "evicted": 735,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72965,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 275.9933651406318,
+              "ms_per_step": 3.183314476823896
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 4,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 924,
+              "quantized": 72976,
+              "evicted": 724,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72976,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 275.68454339075834,
+              "ms_per_step": 3.1797525189245484
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 5,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 911,
+              "quantized": 72989,
+              "evicted": 711,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72989,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 275.35865384712815,
+              "ms_per_step": 3.1759937006589176
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 6,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 744,
+              "quantized": 73156,
+              "evicted": 544,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73156,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 275.0846154158935,
+              "ms_per_step": 3.1728329344393713
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 7,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 992,
+              "quantized": 72908,
+              "evicted": 792,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72908,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 275.1070789946243,
+              "ms_per_step": 3.1730920299264627
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 8,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1133,
+              "quantized": 72767,
+              "evicted": 933,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72767,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 275.02673271577805,
+              "ms_per_step": 3.172165313907475
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 9,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1086,
+              "quantized": 72814,
+              "evicted": 886,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72814,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.79292634129524,
+              "ms_per_step": 3.169468585251387
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 10,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1043,
+              "quantized": 72857,
+              "evicted": 843,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72857,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.7517344718799,
+              "ms_per_step": 3.1689934771843125
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 11,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 895,
+              "quantized": 73005,
+              "evicted": 695,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73005,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.6498874388635,
+              "ms_per_step": 3.167818770921148
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 12,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 992,
+              "quantized": 72908,
+              "evicted": 792,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72908,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.5235613575205,
+              "ms_per_step": 3.1663617226934315
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 13,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 785,
+              "quantized": 73115,
+              "evicted": 585,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73115,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.4107020320371,
+              "ms_per_step": 3.1650600003695164
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 14,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1105,
+              "quantized": 72795,
+              "evicted": 905,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72795,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.53512658085674,
+              "ms_per_step": 3.1664951162728574
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 15,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 960,
+              "quantized": 72940,
+              "evicted": 760,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72940,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.3136053532362,
+              "ms_per_step": 3.163940084812413
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 16,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 694,
+              "quantized": 73206,
+              "evicted": 494,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73206,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.3228303315118,
+              "ms_per_step": 3.164046485945926
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 17,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 725,
+              "quantized": 73175,
+              "evicted": 525,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73175,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.3322397051379,
+              "ms_per_step": 3.1641550139000914
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 18,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1073,
+              "quantized": 72827,
+              "evicted": 873,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72827,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.3455731412396,
+              "ms_per_step": 3.1643088020904218
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 19,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 805,
+              "quantized": 73095,
+              "evicted": 605,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73095,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.3354576919228,
+              "ms_per_step": 3.164192130241324
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 20,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 918,
+              "quantized": 72982,
+              "evicted": 718,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72982,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.48114576470107,
+              "ms_per_step": 3.1658725001695625
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 21,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 717,
+              "quantized": 73183,
+              "evicted": 517,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73183,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.1337900031358,
+              "ms_per_step": 3.1618660900015665
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 22,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 862,
+              "quantized": 73038,
+              "evicted": 662,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73038,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.27693880163133,
+              "ms_per_step": 3.1635171718757937
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 23,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1206,
+              "quantized": 72694,
+              "evicted": 1006,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72694,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.1824820060283,
+              "ms_per_step": 3.162427704798481
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 24,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 647,
+              "quantized": 73253,
+              "evicted": 447,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73253,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.1092897951603,
+              "ms_per_step": 3.161583503981088
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 25,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 793,
+              "quantized": 73107,
+              "evicted": 593,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73107,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.9613740257919,
+              "ms_per_step": 3.1714114651187066
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 26,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 683,
+              "quantized": 73217,
+              "evicted": 483,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73217,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.1897298162803,
+              "ms_per_step": 3.1625113012258397
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 27,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 844,
+              "quantized": 73056,
+              "evicted": 644,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73056,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.065874193795,
+              "ms_per_step": 3.161082747333276
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 28,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 1075,
+              "quantized": 72825,
+              "evicted": 875,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 72825,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.15383479278535,
+              "ms_per_step": 3.162097287114018
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 29,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 732,
+              "quantized": 73168,
+              "evicted": 532,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73168,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 279.2693774783984,
+              "ms_per_step": 3.221100086256037
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 30,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 602,
+              "quantized": 73298,
+              "evicted": 402,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73298,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 273.8533180207014,
+              "ms_per_step": 3.158631119039232
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          },
+          {
+            "layer": 31,
+            "metrics": {
+              "steps": 86700,
+              "score_updates": 86700,
+              "decisions": 73900,
+              "kept": 859,
+              "quantized": 73041,
+              "evicted": 659,
+              "admitted_to_free_slot": 200,
+              "threshold_rejects": 0,
+              "rank_rejects": 73041,
+              "reorders": 0,
+              "observations": 5219500,
+              "peak_used_slots": 1,
+              "peak_observation_tokens": 65,
+              "policy_seconds": 274.0716115264222,
+              "ms_per_step": 3.161148921873382
+            },
+            "config": {
+              "policy": "score_rank",
+              "score_mode": "attention",
+              "capacity": 1,
+              "obs_window": 64
+            },
+            "overhead": {
+              "capacity": 1,
+              "obs_window": 64,
+              "batch_size": 1,
+              "observation_tokens": 65,
+              "kv_bytes_per_token": 4096,
+              "observation_bytes": 266240,
+              "dynamic_slot_bytes": 4096,
+              "bookkeeping_bytes": 858,
+              "per_layer_bytes": 271194,
+              "total_bytes": 271194
+            }
+          }
+        ],
+        "num_layers_with_m4": 32,
+        "totals": {
+          "steps": 2774400,
+          "score_updates": 2774400,
+          "decisions": 2364800,
+          "kept": 29309,
+          "quantized": 2335491,
+          "evicted": 22909,
+          "admitted_to_free_slot": 6400,
+          "threshold_rejects": 0,
+          "rank_rejects": 2335491,
+          "reorders": 0,
+          "observations": 167024000,
+          "peak_used_slots": 1,
+          "peak_observation_tokens": 65,
+          "policy_seconds": 8814.69019295834,
+          "ms_per_step": 3.1771518861585712
+        },
+        "overhead": {
+          "per_layer_bytes": 8678208,
+          "total_bytes": 8678208
+        },
+        "metrics": {
+          "steps": 2774400,
+          "score_updates": 2774400,
+          "decisions": 2364800,
+          "kept": 29309,
+          "quantized": 2335491,
+          "evicted": 22909,
+          "admitted_to_free_slot": 6400,
+          "threshold_rejects": 0,
+          "rank_rejects": 2335491,
+          "reorders": 0,
+          "observations": 167024000,
+          "peak_used_slots": 1,
+          "peak_observation_tokens": 65,
+          "policy_seconds": 8814.69019295834,
+          "ms_per_step": 3.1771518861585712
+        },
+        "overhead_per_layer_bytes": 8678208
+      }
+    }
+  ]
+}
