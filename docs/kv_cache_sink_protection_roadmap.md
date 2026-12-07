@@ -1406,12 +1406,73 @@ tests/test_dual_pool.py
 
 ### 验收标准
 
-- [ ] 三段 cache 无重复、无遗漏；
-- [ ] 多步 decode 后 attention 输出与 dense fake-quant 参考一致；
-- [ ] 理论显存与实际 tensor 元素数一致；
-- [ ] 能稳定完成长上下文生成。
+- [x] 三段 cache 无重复、无遗漏（`SegmentLayout.validate()` + `tests/test_cache_state.py`，2026-12-04）；
+- [x] 多步 decode 后 attention 输出与 dense fake-quant 参考一致（CPU 合成张量，`tests/test_dual_pool.py` + `scripts/m5_validate.py`，decode 误差约 `3e-8`）；
+- [x] 理论显存与实际 tensor 元素数一致（`kivi_sink/memory_accounting.py` + `MemoryAccountingTest`）；
+- [ ] 能稳定完成长上下文生成（GPU 命令已给出，待 8B 实机执行）。
 
-M5 验收通过后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
+### M5 实现与验证（2026-12-04）
+
+实现落在 `kivi_sink/`，**`models/`、`quant/`、CUDA kernel 与 `use_flash=True` 断言均未修改**。M5 默认关闭（`LayerOptions.dual_pool=False`），关闭时 M3/M4 数值不变；开启时 prototype 在 decode 读取阶段改用 `DualPoolCache.segments()` + `segmented_attention`，9 元组 cache 仍照常维护以兼容外层契约。
+
+| 模块 | 对应任务 |
+|---|---|
+| `kivi_sink/cache_state.py` | 三段互斥/覆盖的 `SegmentLayout`；protected-in-recent 归入 recent |
+| `kivi_sink/fake_quant.py` | 新增 `quantize_*_codes` / `dequantize_*_codes`，原 `fake_quantize_*` 数值不变 |
+| `kivi_sink/dual_pool_cache.py` | 压缩 codes + scale/min、散落 FP 池、recent window、K/V 联合 attention 分区、M4 动态槽 overlay、`validate()` |
+| `kivi_sink/segmented_attention.py` | FP / quant 分段 + online softmax 合并、GQA、2D/4D mask、dense 概率输出 |
+| `kivi_sink/memory_accounting.py` | 逐 tensor 字节、scale/min/metadata、effective bits/token、理论打包 payload |
+| `kivi_sink/prototype.py` | `append → 读 → finalize` 时序接入；dense/dual 逐 token 对齐 |
+| `scripts/m5_validate.py` | 合成张量 dense vs dual 正确性 + 显存报告 |
+| `scripts/m5_gpu_runs.sh` | 单卡 validate → PPL → LongBench，`nohup` 保活 |
+
+关键设计点：
+
+- K/V 的 `quant_len` 不同（K 按 `residual_length` 分块，V 每步滑 1 token），因此**每侧独立三段布局**；attention 另用“任一侧 FP 即 FP”的联合分区（`attention_layouts`）保证 K/V 按绝对位置配对。联合 FP 段中另一侧的 value 可能来自反量化；这是计算分组，不代表两侧共享精度边界。
+- decode 必须先 `append` 到 recent、读取、再 `finalize_step`；窗口刚满 `residual_length` 的那一步仍以 FP 读取，与 dense 路径一致。
+- 保护 token 在 recent 时归入 recent，不额外占槽；滑出 recent 时才拷贝进 FP 池并跳过 low-bit code。
+- M4 动态槽以 overlay 方式并入读取：命中时从 quant 段移到 FP 段；被替换后自动回落到原 low-bit code。
+- `memory_accounting` 只统计 dual-pool cache 的 tensor；同时保留的 9 元组 dense cache 不计入，因此**不能据此声称显存节省**。
+
+验证命令（完整说明见 `docs/m5_dual_pool_cache.md`）：
+
+```bash
+# CPU：静态检查 + 371 项单测（3 skip）+ 合成张量 correctness/账本
+python -m compileall kivi_sink scripts benchmarks tests
+python -m unittest discover -s tests -v
+python scripts/m5_validate.py \
+    --seq-len 32 --steps 16 --budget 5 --selection fixed_window \
+    --json-out results/sink/m5/validate.json
+
+# GPU：一键 validate → PPL(combined_static, --dual_pool) → LongBench smoke
+mkdir -p logs
+nohup bash scripts/m5_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m5_all.log 2>&1 &
+tail -f logs/m5_all.log
+
+# 或直接复用现有 runner
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --prefill_length 512 --decode_length 512 --windows 2 \
+    --total_budget 320 --force_prefix 0 \
+    --modes combined_static --dual_pool \
+    --out_dir results/sink/m5/ppl --resume > logs/m5_ppl.log 2>&1 &
+
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method --dual_pool \
+    --run_suffix m5-dual-method --max_samples 5 --max_length 4096 \
+    --prefill_chunk 512 > logs/m5_longbench.log 2>&1 &
+run=$(ls -td pred/*_m5-dual-method_* | head -1)
+python eval_long_bench.py --model "$(basename "$run")"
+```
+
+当前状态：CPU 正确性、partition、账本全部通过；4k 合成上下文（4096 prefill + 128 步 decode）float32 decode 误差约 `9.7e-8`、float16 约 `6.1e-5`；GPU PPL/LongBench 待执行。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
 
 ---
 

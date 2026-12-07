@@ -35,10 +35,14 @@ import torch
 __all__ = [
     "apply_k_protection",
     "apply_v_protection",
+    "dequantize_k_codes",
+    "dequantize_v_codes",
     "fake_quantize_k",
     "fake_quantize_kv",
     "fake_quantize_v",
     "kivi_reconstruction_error",
+    "quantize_k_codes",
+    "quantize_v_codes",
 ]
 
 
@@ -52,6 +56,97 @@ def _check_common(name: str, tensor: torch.Tensor, group_size: int, bits: int) -
         raise ValueError(f"bits must be 2, 4 or 8, got {bits}")
     if not isinstance(group_size, int) or isinstance(group_size, bool) or group_size < 1:
         raise ValueError(f"group_size must be a positive int, got {group_size}")
+
+
+def _quantize_groups(data: torch.Tensor, bits: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Asymmetric min/max quantiser over the last axis.
+
+    Returns ``(codes uint8, scale, mn)`` where ``scale``/``mn`` have one fewer
+    dimension than ``data`` (the group axis is the squeezed one).
+    """
+    mn = data.amin(dim=-1, keepdim=True)
+    mx = data.amax(dim=-1, keepdim=True)
+    max_int = 2 ** bits - 1
+    scale = (mx - mn) / max_int
+    # A constant group has scale 0.  The limit is 0 * 0 + mn = mn; return that
+    # instead of propagating 0/0 = NaN.  (KIVI never hits this for post-RoPE K
+    # groups, but repeated identical tokens can make it degenerate.)
+    safe_scale = torch.where(scale == 0, torch.ones_like(scale), scale)
+    codes = ((data - mn) / safe_scale).clamp(0, max_int).round()
+    codes = torch.where(scale == 0, torch.zeros_like(codes), codes)
+    # All KIVI bit widths (2/4/8) fit in uint8, so codes survive compaction
+    # and can be packed later without changing the numerical grid.
+    return codes.to(torch.uint8), scale.squeeze(-1), mn.squeeze(-1)
+
+
+def quantize_k_codes(
+    key: torch.Tensor,
+    group_size: int,
+    bits: int,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Quantise K into per-channel integer codes (M5 compressed pool).
+
+    Args:
+        key: post-RoPE keys ``[B, nh, T, head_dim]``; ``T`` must be a multiple
+            of ``group_size``.
+        group_size: tokens per group (groups run along the token axis).
+        bits: 2, 4 or 8.
+
+    Returns:
+        ``(codes [B, nh, head_dim, T] uint8,
+           scale [B, nh, head_dim, T/group_size],
+           mn [B, nh, head_dim, T/group_size])``.
+
+    The quantisation grid is exactly the one :func:`fake_quantize_k` uses, so
+    dequantising the codes reproduces the reference values bit for bit.
+    """
+    _check_common("key", key, group_size, bits)
+    batch, heads, seq_len, head_dim = key.shape
+    if seq_len % group_size != 0:
+        raise ValueError(
+            f"key sequence length {seq_len} must be a multiple of group_size "
+            f"{group_size}"
+        )
+    num_groups = seq_len // group_size
+    data = key.transpose(2, 3).reshape(
+        batch, heads, head_dim, num_groups, group_size
+    )
+    codes, scale, mn = _quantize_groups(data, bits)
+    codes = codes.reshape(batch, heads, head_dim, seq_len)
+    return codes, scale, mn
+
+
+def dequantize_k_codes(
+    codes: torch.Tensor,
+    scale: torch.Tensor,
+    mn: torch.Tensor,
+    group_size: int,
+) -> torch.Tensor:
+    """Dequantise dense K codes ``[B, nh, D, T]`` to ``[B, nh, T, D]``."""
+    if codes.dim() != 4:
+        raise ValueError(
+            f"codes must be [batch, heads, head_dim, T], got {tuple(codes.shape)}"
+        )
+    batch, heads, head_dim, seq_len = codes.shape
+    if group_size < 1 or seq_len % group_size != 0:
+        raise ValueError(
+            f"T={seq_len} must be a positive multiple of group_size={group_size}"
+        )
+    num_groups = seq_len // group_size
+    if tuple(scale.shape) != (batch, heads, head_dim, num_groups):
+        raise ValueError(
+            f"scale shape {tuple(scale.shape)} does not match codes "
+            f"{tuple(codes.shape)} with group_size={group_size}"
+        )
+    if scale.shape != mn.shape:
+        raise ValueError(
+            f"scale {tuple(scale.shape)} and mn {tuple(mn.shape)} must match"
+        )
+    data = codes.reshape(batch, heads, head_dim, num_groups, group_size)
+    # ``unpack_and_dequant_kcache`` casts the integer code to float16 before
+    # applying scale/mn; mirror that dtype promotion exactly.
+    dequantized = data.to(torch.float16) * scale.unsqueeze(-1) + mn.unsqueeze(-1)
+    return dequantized.reshape(batch, heads, head_dim, seq_len).transpose(2, 3)
 
 
 def fake_quantize_k(
@@ -71,32 +166,70 @@ def fake_quantize_k(
         ``[B, nh, T, head_dim]`` dequantised keys with the same dtype as the
         input (``float16`` produces the fused-kernel-like values).
     """
-    _check_common("key", key, group_size, bits)
-    batch, heads, seq_len, head_dim = key.shape
-    if seq_len % group_size != 0:
+    codes, scale, mn = quantize_k_codes(key, group_size, bits)
+    return dequantize_k_codes(codes, scale, mn, group_size)
+
+
+def quantize_v_codes(
+    value: torch.Tensor,
+    group_size: int,
+    bits: int,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Quantise V into per-token integer codes (M5 compressed pool).
+
+    Args:
+        value: values ``[B, nh, T, head_dim]``; ``head_dim`` must be a multiple
+            of ``group_size``.
+        group_size: channels per group (groups run along ``head_dim``).
+        bits: 2, 4 or 8.
+
+    Returns:
+        ``(codes [B, nh, T, D] uint8, scale [B, nh, T, D/group_size],
+           mn [B, nh, T, D/group_size])``.
+    """
+    _check_common("value", value, group_size, bits)
+    head_dim = value.shape[-1]
+    if head_dim % group_size != 0:
         raise ValueError(
-            f"key sequence length {seq_len} must be a multiple of group_size "
-            f"{group_size}"
+            f"head_dim {head_dim} must be a multiple of group_size {group_size}"
         )
-    num_groups = seq_len // group_size
-    # [B, nh, D, T] -> [B, nh, D, G, group_size]
-    data = key.transpose(2, 3).reshape(
-        batch, heads, head_dim, num_groups, group_size
-    )
-    mn = data.amin(dim=-1, keepdim=True)
-    mx = data.amax(dim=-1, keepdim=True)
-    max_int = 2 ** bits - 1
-    scale = (mx - mn) / max_int
-    # A constant group has scale 0.  The limit is 0 * 0 + mn = mn; return that
-    # instead of propagating 0/0 = NaN.  (KIVI never hits this for post-RoPE K
-    # groups, but repeated identical tokens can make it degenerate.)
-    safe_scale = torch.where(scale == 0, torch.ones_like(scale), scale)
-    quantized = ((data - mn) / safe_scale).clamp(0, max_int).round()
-    quantized = torch.where(scale == 0, torch.zeros_like(quantized), quantized)
-    # ``unpack_and_dequant_kcache`` casts the integer code to float16 before
-    # applying scale/mn; mirror that dtype promotion exactly.
-    dequantized = quantized.to(torch.float16) * scale + mn
-    return dequantized.reshape(batch, heads, head_dim, seq_len).transpose(2, 3)
+    num_groups = head_dim // group_size
+    data = value.reshape(*value.shape[:-1], num_groups, group_size)
+    codes, scale, mn = _quantize_groups(data, bits)
+    return codes.reshape(*value.shape), scale, mn
+
+
+def dequantize_v_codes(
+    codes: torch.Tensor,
+    scale: torch.Tensor,
+    mn: torch.Tensor,
+    group_size: int,
+) -> torch.Tensor:
+    """Dequantise dense V codes ``[B, nh, T, D]`` back to values."""
+    if codes.dim() != 4:
+        raise ValueError(
+            f"codes must be [batch, heads, T, head_dim], got {tuple(codes.shape)}"
+        )
+    batch, heads, seq_len, head_dim = codes.shape
+    if group_size < 1 or head_dim % group_size != 0:
+        raise ValueError(
+            f"head_dim={head_dim} must be a positive multiple of "
+            f"group_size={group_size}"
+        )
+    num_groups = head_dim // group_size
+    expected = (batch, heads, seq_len, num_groups)
+    if tuple(scale.shape) != expected:
+        raise ValueError(
+            f"scale shape {tuple(scale.shape)} does not match codes "
+            f"{tuple(codes.shape)} with group_size={group_size}"
+        )
+    if scale.shape != mn.shape:
+        raise ValueError(
+            f"scale {tuple(scale.shape)} and mn {tuple(mn.shape)} must match"
+        )
+    data = codes.reshape(batch, heads, seq_len, num_groups, group_size)
+    dequantized = data.to(torch.float16) * scale.unsqueeze(-1) + mn.unsqueeze(-1)
+    return dequantized.reshape(batch, heads, seq_len, head_dim)
 
 
 def fake_quantize_v(
@@ -115,23 +248,8 @@ def fake_quantize_v(
     Returns:
         ``[B, nh, T, head_dim]`` dequantised values.
     """
-    _check_common("value", value, group_size, bits)
-    head_dim = value.shape[-1]
-    if head_dim % group_size != 0:
-        raise ValueError(
-            f"head_dim {head_dim} must be a multiple of group_size {group_size}"
-        )
-    num_groups = head_dim // group_size
-    data = value.reshape(*value.shape[:-1], num_groups, group_size)
-    mn = data.amin(dim=-1, keepdim=True)
-    mx = data.amax(dim=-1, keepdim=True)
-    max_int = 2 ** bits - 1
-    scale = (mx - mn) / max_int
-    safe_scale = torch.where(scale == 0, torch.ones_like(scale), scale)
-    quantized = ((data - mn) / safe_scale).clamp(0, max_int).round()
-    quantized = torch.where(scale == 0, torch.zeros_like(quantized), quantized)
-    dequantized = quantized.to(torch.float16) * scale + mn
-    return dequantized.reshape(*value.shape)
+    codes, scale, mn = quantize_v_codes(value, group_size, bits)
+    return dequantize_v_codes(codes, scale, mn, group_size)
 
 
 def fake_quantize_kv(

@@ -130,6 +130,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefill_chunk", type=int, default=0,
                         help="chunk the eager prefill over queries (0 = off; \n"
                              "use 256-512 for 4k LongBench/NIAH runs)")
+    parser.add_argument("--dual_pool", action="store_true",
+                        help="use the M5 logical dual-pool cache + segmented attention")
 
     parser.add_argument("--calibration_jsonl", default=None)
     parser.add_argument("--longbench_task", default="narrativeqa")
@@ -242,8 +244,11 @@ def _options_for_spec(
 ):
     from kivi_sink.prototype import LayerOptions
 
+    dual_pool = bool(getattr(args, "dual_pool", False))
     if spec.special == "kivi_default":
-        return [LayerOptions(budget=0) for _ in range(num_layers)]
+        return [
+            LayerOptions(budget=0, dual_pool=dual_pool) for _ in range(num_layers)
+        ]
     if spec.special == "all_prefill":
         return [
             LayerOptions(
@@ -253,6 +258,7 @@ def _options_for_spec(
                 query_fraction=args.query_fraction,
                 seed=seed + layer,
                 prefill_chunk=args.prefill_chunk,
+                dual_pool=dual_pool,
             )
             for layer in range(num_layers)
         ]
@@ -270,6 +276,7 @@ def _options_for_spec(
                 query_fraction=args.query_fraction,
                 seed=seed + layer,
                 prefill_chunk=args.prefill_chunk,
+                dual_pool=dual_pool,
             )
             for layer in range(num_layers)
         ]
@@ -294,6 +301,7 @@ def _options_for_spec(
             offset=spec.selection_offset,
             static_positions=positions,
             prefill_chunk=args.prefill_chunk,
+            dual_pool=dual_pool,
         )
         option.validate()
         if budget > args.prefill_length:
@@ -573,6 +581,7 @@ _MATCH_FIELDS = (
     "query_fraction",
     "score_mode",
     "prefill_chunk",
+    "dual_pool",
     "a_l_json",
     "static_selection_json",
     "a_l_fingerprint",
@@ -615,6 +624,11 @@ def _record_matches(record: Dict[str, object], args) -> bool:
     if record.get("selection_offset", spec.selection_offset) != spec.selection_offset:
         return False
     for field in _MATCH_FIELDS:
+        if field == "dual_pool":
+            # Records written before M5 have no field; treat them as dense.
+            if bool(record.get(field, False)) != bool(getattr(args, field, False)):
+                return False
+            continue
         if record.get(field) != getattr(args, field, None):
             return False
     model = record.get("model")
@@ -864,6 +878,7 @@ def main(argv=None) -> int:
                         "query_fraction": args.query_fraction,
                         "score_mode": args.score_mode,
                         "prefill_chunk": args.prefill_chunk,
+                        "dual_pool": bool(getattr(args, "dual_pool", False)),
                         "a_l_json": args.a_l_json,
                         "static_selection_json": args.static_selection_json,
                         "a_l_fingerprint": args.a_l_fingerprint,

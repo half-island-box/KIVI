@@ -54,9 +54,9 @@ Design constraints:
 | M0 | Run the original KIVI project end to end; agree on the new test model; freeze baselines | `baseline_v1` frozen (FP16 51.32 / KIVI-2bit 50.73 / KIVI-4bit 51.18); repeats pending |
 | M1 | Attention statistics and sink-score prototype | Done — exact `A_l`, proxy diagnostics, calibration artifacts |
 | M2 | Fake-quant protection and layer-wise budget allocation | Done — 8×2048 PPL: baseline 7.4027 → method 7.0577; control 7.3477 |
-| M3 | Main baseline matrix and long-context accuracy experiments | Implemented — CPU verified; GPU main matrix pending |
-| M4 | Decode-time delayed quantization and dynamic-slot simulation | Implemented — GPU measured (PPL + GSM8K + LongBench sweeps); delayed quantization shows no measurable gain |
-| M5 | Logical dual-pool cache and segmented attention | Not started |
+| M3 | Main baseline matrix and long-context accuracy experiments | Done — PPL matrix + LongBench main rows + ≤4k NIAH closed (see M3 notes) |
+| M4 | Decode-time delayed quantization and dynamic-slot simulation | Implemented — CPU verified; PPL/GSM8K/LongBench GPU comparisons pending |
+| M5 | Logical dual-pool cache and segmented attention | Implemented — CPU correctness, partition and accounting verified; GPU PPL/LongBench pending |
 | M6 | Efficiency systematization and kernel prototype | Not started |
 | M7 | Ablations, paper, and reproducibility package | Not started |
 
@@ -578,59 +578,98 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 python eval_long_bench.py --model <run_name>   # run_name is printed by the runner
 ```
 
-Observation-window sweep (aligned with the M3 main method: `--force_prefix 0 --total_budget 320`), all sequential on one card and detached from ssh:
+Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
+
+### M5 logical dual-pool cache and segmented attention (prototype)
+
+M5 turns the fake-quant protection into an explicit three-segment cache:
+
+```text
+FP protected pool    scattered sink-selected tokens (FP K/V)
+KIVI quantized pool  compact uint8 codes + per-group scale/min
+recent FP window     contiguous latest residual_length tokens
+```
+
+It is **opt-in** (`LayerOptions.dual_pool=True`, or `--dual_pool` on the runners) and off by default, so M3/M4 numerics are untouched. `models/`, `quant/`, the CUDA kernel and the `use_flash=True` assertion are not modified; the 9-tuple cache is still maintained for the outer contract. The cache keeps compact low-bit codes, but this is a logical PyTorch prototype, not a deployment memory or latency claim.
+
+```mermaid
+flowchart LR
+    KV["prefill K/V"] --> DPC["dual_pool_cache.py<br/>quant codes + FP pool<br/>+ recent window"]
+    TRK["M4 dynamic slots<br/>(optional overlay)"] --> DPC
+    DPC --> LAY["cache_state.py<br/>three-segment partition"]
+    LAY --> SEG["segmented_attention.py<br/>FP + quant segments<br/>online softmax merge"]
+    SEG --> OUT["attention output<br/>+ dense probs for M4"]
+    DPC --> MEM["memory_accounting.py<br/>FP/quant/scale/metadata<br/>effective bits/token"]
+    SEG --> PPL["m4_matrix.py --dual_pool"]
+    SEG --> LB["m3_longbench.py --dual_pool<br/>pred/ -> eval_long_bench.py"]
+    VAL["m5_validate.py<br/>dense vs dual"] --> SEG
+```
+
+K and V quantise on different schedules (K in `residual_length` blocks, V one token at a time), so each side gets its own three-segment layout. Segmented attention uses the joint partition “FP on either side” so K/V tokens stay paired by absolute position. The decode order matches the dense prototype: `append → read → finalize_step`.
+
+CPU checks (no GPU or model weights):
 
 ```bash
-# GSM8K, obs_window = 16 / 32 / 64
-nohup bash -c '
-set -e
-for w in 16 32 64; do
-  env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py \
-    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 1 --k_bits 2 --v_bits 2 \
-    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-    --force_prefix 0 --total_budget 320 \
-    --modes combined_static,dynamic_threshold,dynamic_score_rank \
-    --decode_obs_window "$w" --limit 200 --max_new_tokens 256 \
-    --stop_at_question --out_dir "results/sink/m4_v2/gsm8k_obs${w}" --resume
-done
-' > logs/m4_gsm8k_obs_sweep.log 2>&1 &
+python -m compileall kivi_sink scripts benchmarks tests
+python -m unittest discover -s tests -v
 
-# PPL matrix on the same (fp=0, total 320) plan
+# Synthetic dense-vs-dual correctness, partition validation, memory report.
+python scripts/m5_validate.py \
+    --seq-len 32 --steps 16 --budget 5 --selection fixed_window \
+    --json-out results/sink/m5/validate.json
+# passed=true; float32 decode max abs error is typically ~3e-8.
+
+python scripts/m5_validate.py --seq-len 64 --steps 32 --budget 8 \
+    --selection attention --tolerance 1e-3
+
+# 4k synthetic prefill + 128 decode steps (CPU; passes with ~1e-7 error)
+python scripts/m5_validate.py --seq-len 4096 --steps 128 --budget 16 \
+    --selection attention --tolerance 1e-3 \
+    --json-out results/sink/m5/validate_4k.json
+```
+
+GPU runs on one 24GB card, sequential and detached from ssh (`nohup`):
+
+```bash
+mkdir -p logs
+nohup bash scripts/m5_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m5_all.log 2>&1 &
+tail -f logs/m5_all.log
+
+# Separate stages: validate | ppl | longbench
+bash scripts/m5_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct ppl
+bash scripts/m5_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct longbench
+```
+
+The same runners work directly. PPL reuses the M4 decode contract and adds `--dual_pool`:
+
+```bash
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m4_matrix.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 1 --k_bits 2 --v_bits 2 \
+    --device 4 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --fp16_json results/sink/ppl/llama31_fp16.json \
-    --force_prefix 0 --total_budget 320 --decode_obs_window 32 \
-    --out_dir results/sink/m4_v2/ppl_align320 --resume \
-    > logs/m4_ppl_align320.log 2>&1 &
-
-# LongBench multi_news (the only task that reliably generates >128 tokens)
-nohup bash -c '
-set -e
-for w in 16 32 64; do
-  env CUDA_DEVICE_ORDER=PCI_BUS_ID python scripts/m4_longbench.py \
-    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 2 --k_bits 2 --v_bits 2 \
-    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-    --force_prefix 0 --total_budget 320 \
-    --modes combined_static,dynamic_threshold,dynamic_score_rank \
-    --tasks multi_news --max_samples 200 \
-    --decode_obs_window "$w" --run_suffix "m4-obs${w}" \
-    --out_dir "results/sink/m4_v2/lb_obs${w}" --resume
-  for m in combined_static dynamic_threshold dynamic_score_rank; do
-    python eval_long_bench.py --model \
-      "Meta-Llama-3.1-8B-Instruct_m4-obs${w}-${m}_4096_2bits_group32_residual128"
-  done
-done
-' > logs/m4_lb_obs_sweep.log 2>&1 &
+    --prefill_length 512 --decode_length 512 --windows 2 \
+    --total_budget 320 --force_prefix 0 \
+    --modes combined_static --dual_pool \
+    --out_dir results/sink/m5/ppl --resume > logs/m5_ppl.log 2>&1 &
 ```
 
-`--decode_obs_window` only overrides the window of the window-based `dynamic_*` modes (`dynamic_immediate` stays at 0). `--run_suffix` puts the mode into the run directory name, so multi-mode sweeps do not overwrite each other.
+LongBench predictions with the dual-pool cache (then score with the unchanged M0 evaluator):
 
-Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}`, `results/sink/m4_v2/{ppl_align320,gsm8k_obs16,gsm8k_obs32,gsm8k_obs64,lb_obs16,lb_obs32,lb_obs64}/` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method --dual_pool \
+    --run_suffix m5-dual-method --max_samples 5 --max_length 4096 \
+    --prefill_chunk 512 > logs/m5_longbench.log 2>&1 &
+run=$(ls -td pred/*_m5-dual-method_* | head -1)
+python eval_long_bench.py --model "$(basename "$run")"
+```
+
+Outputs: `results/sink/m5/validate.json`, `results/sink/m5/ppl/{matrix.json,plans/,runs/}` (the PPL record also stores `dual_pool_memory`), `pred/<run_name>/` and `results/sink/m5/longbench_*.json`. See the [M5 notes](docs/m5_dual_pool_cache.md) (Chinese) for the partition contract, schedule, joint layout, memory fields and limitations.
 
 ## Repository layout
 
@@ -639,17 +678,15 @@ models/        KIVI implementations for Llama and Mistral (*_kivi.py)
 quant/         Triton quantization/packing + CUDA extension (kivi_gemv)
 utils/         argument parsing and data helpers
 config/        model paths, max lengths, and LongBench prompts
-scripts/       M0-M4 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
+scripts/       M0-M5 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
                m3_longbench.py, niah_eval.py, m3_summary.py,
                m4_matrix.py, m4_longbench.py, m4_simulate.py,
-               m3_gpu_runs.sh, m4_gpu_runs.sh
+               m5_validate.py, m3_gpu_runs.sh, m4_gpu_runs.sh, m5_gpu_runs.sh
 benchmarks/    M4 long-output GSM8K benchmark
-kivi_sink/     mechanism: sink scores, budget allocation, token selection,
-               fake-quant prototype, decode policy + dynamic slots
-kivi_sink/bench/  evaluation layer: calibration + report CLIs, A_l/E_l
-               measurement, proxy metrics, NIAH, M3 matrix, M4 modes
-tests/         unit tests for kivi_sink and the M4 runners (CPU only)
-docs/          research plan, roadmap, M0-M4 notes, code walkthrough
+kivi_sink/     M1 calibration + M2 prototype + M3 matrix/NIAH + M4 decode
+               policy + M5 dual-pool cache/segmented attention/memory accounting
+tests/         unit tests for kivi_sink and the M3-M5 runners (CPU only)
+docs/          research plan, roadmap, M0-M5 notes, code walkthrough
 example.py, long_context_example.py, mem_spd_test.py
 pred_long_bench.py, eval_long_bench.py, metrics.py
 ```

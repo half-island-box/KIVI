@@ -53,6 +53,7 @@ from kivi_sink.bench.m4 import (  # noqa: E402
     mode_metadata,
     no_plan_options,
 )
+from kivi_sink.memory_accounting import collect_dual_pool_memory  # noqa: E402
 from kivi_sink.metrics import collect_decode_metrics  # noqa: E402
 from kivi_sink.prototype import disable_fake_quant, enable_fake_quant  # noqa: E402
 
@@ -131,6 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
     parser.add_argument("--prefill_chunk", type=int, default=512)
+    parser.add_argument("--dual_pool", action="store_true",
+                        help="use the M5 logical dual-pool cache + segmented attention")
     parser.add_argument("--seed", type=int, default=0)
 
     parser.add_argument("--fp16_json", default=None,
@@ -217,6 +220,7 @@ def _options_for_mode(mode, plan, args, num_layers):
             query_fraction=args.query_fraction,
             prefill_chunk=args.prefill_chunk,
             seed=args.seed,
+            dual_pool=getattr(args, "dual_pool", False),
         )
     return build_layer_options(
         plan,
@@ -228,7 +232,7 @@ def _options_for_mode(mode, plan, args, num_layers):
         decode_threshold=args.decode_threshold,
         decode_score_decay=args.decode_score_decay,
         decode_reorder_every=args.decode_reorder_every,
-        decode_obs_window=args.decode_obs_window,
+        dual_pool=getattr(args, "dual_pool", False),
     )
 
 
@@ -263,11 +267,17 @@ _MATCH_FIELDS = (
     "decode_score_decay",
     "decode_reorder_every",
     "plan_fingerprint",
+    "dual_pool",
 )
 
 
 def _record_matches(record, args, fingerprint: str) -> bool:
     for field in _MATCH_FIELDS:
+        if field == "dual_pool":
+            # Records written before M5 have no field; treat them as dense.
+            if bool(record.get(field, False)) != bool(getattr(args, field, False)):
+                return False
+            continue
         expected = fingerprint if field == "plan_fingerprint" else getattr(args, field, None)
         if record.get(field) != expected:
             return False
@@ -518,6 +528,11 @@ def main(argv=None) -> int:
             _log(f"running {mode.key} ...")
             record = m2._run_ppl(model, segments, args, device)
             decode_metrics = collect_decode_metrics(model) if patched else None
+            dual_pool_memory = (
+                collect_dual_pool_memory(model)
+                if patched and getattr(args, "dual_pool", False)
+                else None
+            )
             if patched:
                 disable_fake_quant(model)
             record.update(
@@ -550,11 +565,13 @@ def main(argv=None) -> int:
                     "decode_obs_window": args.decode_obs_window,
                     "decode_score_decay": args.decode_score_decay,
                     "decode_reorder_every": args.decode_reorder_every,
+                    "dual_pool": bool(getattr(args, "dual_pool", False)),
                     "plan_fingerprint": fingerprint,
                     "metadata": _metadata_for_mode(
                         mode, plan, args, num_layers, num_kv_heads, head_dim
                     ),
                     "decode_metrics": decode_metrics,
+                    "dual_pool_memory": dual_pool_memory,
                 }
             )
             runs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -586,6 +603,7 @@ def main(argv=None) -> int:
                 "prefill_length": args.prefill_length,
                 "decode_length": args.decode_length,
                 "windows": args.windows,
+                "dual_pool": bool(getattr(args, "dual_pool", False)),
             },
             "plan": plan.to_dict(),
             "plan_fingerprint": fingerprint,

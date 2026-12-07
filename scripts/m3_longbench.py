@@ -136,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefill_chunk", type=int, default=512,
                         help="chunked eager prefill (0 = monolithic; 512 fits 4k on 24GB)")
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument("--dual_pool", action="store_true",
+                        help="use the M5 logical dual-pool cache + segmented attention")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--data_source", default=None, choices=(None, "modelscope", "hf"))
     parser.add_argument("--data_dir", default=None)
@@ -198,6 +200,7 @@ def _options_for_method(method: str, plan, args, num_layers: int, static_positio
         query_fraction=args.query_fraction,
         prefill_chunk=args.prefill_chunk,
         selection_offset=spec.selection_offset,
+        dual_pool=getattr(args, "dual_pool", False),
     )
     return matrix._options_for_spec(
         spec, plan, helper_args, num_layers, seed=args.seed,
@@ -355,6 +358,7 @@ def main(argv=None) -> int:
         "max_length": args.max_length,
         "prefill_chunk": args.prefill_chunk,
         "query_fraction": args.query_fraction,
+        "dual_pool": getattr(args, "dual_pool", False),
         "seed": args.seed,
         "plan": plan.to_dict() if plan is not None else None,
         "metadata": metadata,

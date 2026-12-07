@@ -45,9 +45,11 @@ from kivi_sink.attention_stats import (
     select_query_count,
 )
 from kivi_sink.decode_policy import DecodePolicyConfig, normalize_policy
+from kivi_sink.dual_pool_cache import DualPoolCache, dynamic_overlay_from_tracker
 from kivi_sink.dynamic_slots import DynamicSlotTracker
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
 from kivi_sink.metrics import DecodeMetrics
+from kivi_sink.segmented_attention import segmented_attention
 from kivi_sink.selection import (
     SELECTION_MODES,
     TokenSelection,
@@ -86,6 +88,10 @@ class LayerOptions:
     # M3 long-context prefill: chunk the eager attention over queries to cap
     # the [B, heads, q, T] score tensor (0 disables chunking).
     prefill_chunk: int = 0
+    # M5 logical dual-pool cache: keep the FP protected pool, quantised codes and
+    # recent window as separate segments and merge them with segmented
+    # attention.  Off by default so M3/M4 numerics are untouched.
+    dual_pool: bool = False
     # M4 decode-time delayed quantization.  ``decode_policy=None`` keeps the
     # M3 behaviour exactly: no observation buffer, no dynamic slots.
     decode_policy: Optional[str] = None
@@ -112,6 +118,8 @@ class LayerOptions:
         ).validate(residual_length=residual_length)
 
     def validate(self) -> "LayerOptions":
+        if not isinstance(self.dual_pool, bool):
+            raise ValueError(f"dual_pool must be a bool, got {self.dual_pool!r}")
         if self.budget < 0:
             raise ValueError(f"budget must be >= 0, got {self.budget}")
         if self.force_prefix < 0:
@@ -772,6 +780,18 @@ def fake_quant_attention_forward(
         self.m2_last_selection = selection
         # 建立cache
         cache = _prefill_cache(self, key, value, selection)
+        # M5: build the logical dual-pool cache from the same prefill tensors.
+        self.m5_cache = None
+        if options is not None and options.dual_pool:
+            self.m5_cache = DualPoolCache.from_prefill(
+                key,
+                value,
+                selection,
+                group_size=int(self.group_size),
+                k_bits=int(self.k_bits),
+                v_bits=int(self.v_bits),
+                residual_length=int(self.residual_length),
+            )
         # M4: reset the decode tracker for this sequence.
         _start_m4_tracker(self, options, key, seq_len=int(key.shape[2]))
     # decode分支
@@ -807,28 +827,53 @@ def fake_quant_attention_forward(
                     (batch,), kv_seq_len - 1, dtype=torch.long, device=key.device
                 ),
             )
+        dual_cache = getattr(self, "m5_cache", None)
+        if dual_cache is not None:
+            # Append before reading: the dense KIVI path also lets the new token
+            # attend as FP before finalize_step() quantises it.
+            dual_cache.append(key, value)
+            if int(dual_cache.length) != int(kv_seq_len):
+                raise RuntimeError(
+                    f"M5 dual-pool cache length {dual_cache.length} does not "
+                    f"match kv_seq_len {kv_seq_len}; the cache is out of sync"
+                )
         key_full = (
             key if key_full is None else torch.cat([key_full, key], dim=2)
         )
         value_full = (
             value if value_full is None else torch.cat([value_full, value], dim=2)
         )
-        key_read = _read_cache(
-            key_quant, key_full, key_prot, protect_idx, protect_mask
-        )
-        value_read = _read_cache(
-            value_quant, value_full, value_prot, protect_idx, protect_mask
-        )
-        if tracker is not None:
-            key_read = tracker.protect(key_read, side="k")
-            value_read = tracker.protect(value_read, side="v")
-        output, probabilities = _attend(
-            query,
-            repeat_kv(key_read, num_groups),
-            repeat_kv(value_read, num_groups),
-            attention_mask,
-            causal=False,
-        )
+        if dual_cache is not None:
+            overlay = dynamic_overlay_from_tracker(tracker)
+            segments = dual_cache.segments(overlay)
+            output, probabilities = segmented_attention(
+                query,
+                segments.k_fp,
+                segments.v_fp,
+                segments.k_quant,
+                segments.v_quant,
+                causal=False,
+                attention_mask=attention_mask,
+                return_probabilities=tracker is not None,
+                key_length=int(kv_seq_len),
+            )
+        else:
+            key_read = _read_cache(
+                key_quant, key_full, key_prot, protect_idx, protect_mask
+            )
+            value_read = _read_cache(
+                value_quant, value_full, value_prot, protect_idx, protect_mask
+            )
+            if tracker is not None:
+                key_read = tracker.protect(key_read, side="k")
+                value_read = tracker.protect(value_read, side="v")
+            output, probabilities = _attend(
+                query,
+                repeat_kv(key_read, num_groups),
+                repeat_kv(value_read, num_groups),
+                attention_mask,
+                causal=False,
+            )
         if tracker is not None:
             tracker.accumulate_attention(probabilities)
             tracker.finalize_step(observed_len=kv_seq_len)
@@ -837,6 +882,8 @@ def fake_quant_attention_forward(
         key_quant, key_full, value_quant, value_full = _update_decode_cache(
             self, key_quant, key_full, value_quant, value_full
         )
+        if dual_cache is not None:
+            dual_cache.finalize_step()
         cache = (
             key_quant,
             key_full,
@@ -913,6 +960,7 @@ def enable_fake_quant(
         attention.m4_tracker = None
         attention.m4_metrics_archive = DecodeMetrics()
         attention.m4_config_archive = None
+        attention.m5_cache = None
         attention.m2_options = layer_options
         attention.forward = MethodType(fake_quant_attention_forward, attention)
     return model
@@ -927,7 +975,12 @@ def disable_fake_quant(model) -> "object":
             del attention._m2_original_forward
         if hasattr(attention, "m2_options"):
             del attention.m2_options
-        for name in ("m4_tracker", "m4_metrics_archive", "m4_config_archive"):
+        for name in (
+            "m4_tracker",
+            "m4_metrics_archive",
+            "m4_config_archive",
+            "m5_cache",
+        ):
             if hasattr(attention, name):
                 delattr(attention, name)
     return model

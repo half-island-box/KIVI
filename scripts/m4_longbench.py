@@ -138,6 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
     parser.add_argument("--prefill_chunk", type=int, default=512)
+    parser.add_argument("--dual_pool", action="store_true",
+                        help="use the M5 logical dual-pool cache + segmented attention")
 
     parser.add_argument("--tasks", default=",".join(DEFAULT_TASKS))
     parser.add_argument("--max_samples", type=int, default=None)
@@ -315,6 +317,7 @@ def main(argv=None) -> int:
             "residual_length": args.residual_length,
             "max_length": args.max_length,
             "prefill_chunk": args.prefill_chunk,
+            "dual_pool": bool(getattr(args, "dual_pool", False)),
             "decode_threshold": args.decode_threshold,
             "decode_obs_window": args.decode_obs_window,
             "decode_score_decay": args.decode_score_decay,
