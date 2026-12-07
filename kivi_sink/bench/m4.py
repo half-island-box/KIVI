@@ -150,6 +150,7 @@ def build_layer_options(
     decode_threshold: float = 0.0,
     decode_score_decay: float = 1.0,
     decode_reorder_every: int = 0,
+    decode_obs_window: Optional[int] = None,
     dual_pool: bool = False,
 ) -> List[LayerOptions]:
     """Build one :class:`LayerOptions` per layer for an M4 mode.
