@@ -773,15 +773,26 @@ Important protocol consequence: PPL corpora are tokenized without BOS (`ppl_eval
 GSM8K equivalence check (GPU): the `no_template` entry is BOS-only, so every 5-shot prompt should match. Run the manual and registry variants with the same plan; accuracy must be identical when `matched_sequences == 200`, and the record's `prefix.degraded_sequences` should be 0.
 
 ```bash
+mkdir -p logs
+GPU=7
+# Serial: both jobs load the full 8B model, so one card runs them one by one.
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU="$GPU" bash -c '
+set -e
 COMMON="--model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 7 --k_bits 2 --v_bits 2 --a_l_json results/sink/m45/e1/no_template.json \
+    --device $GPU --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/m45/e1/no_template.json \
     --force_prefix 1 --total_budget 320 --modes kivi_default,combined_static \
     --limit 200 --max_new_tokens 256 --prefill_chunk 512 --stop_at_question --resume"
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py $COMMON \
-    --out_dir results/sink/m45/e1/gsm8k_manual > logs/m45_e1_gsm8k_manual.log 2>&1 &
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python benchmarks/gsm8k.py $COMMON \
+echo "[gsm8k-e1] manual fp=1 $(date -Is)"
+python benchmarks/gsm8k.py $COMMON \
+    --out_dir results/sink/m45/e1/gsm8k_manual > logs/m45_e1_gsm8k_manual.log 2>&1
+echo "[gsm8k-e1] registry $(date -Is)"
+python benchmarks/gsm8k.py $COMMON \
     --prefix_registry results/sink/m45/e1/registry_no_template.json \
-    --out_dir results/sink/m45/e1/gsm8k_registry > logs/m45_e1_gsm8k_registry.log 2>&1 &
+    --out_dir results/sink/m45/e1/gsm8k_registry > logs/m45_e1_gsm8k_registry.log 2>&1
+echo "[gsm8k-e1] done $(date -Is)"
+' > logs/m45_e1_gsm8k_all.log 2>&1 &
+echo "GSM8K equivalence started; progress: tail -f logs/m45_e1_gsm8k_all.log"
 ```
 
 ### M5 logical dual-pool cache and segmented attention (prototype)
