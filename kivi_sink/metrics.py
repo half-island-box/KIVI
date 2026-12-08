@@ -157,9 +157,9 @@ def merge_metric_totals(totals: Iterable[Mapping[str, object]]) -> Dict[str, obj
 def collect_decode_metrics(model) -> Dict[str, object]:
     """Read cumulative M4 counters from every patched attention layer.
 
-    ``kivi_sink.prototype`` archives the previous tracker when a new prefill
-    resets it, so the returned totals cover *all* prefill/decode windows seen by
-    the model, not only the last one.
+    **M4.5 note:** the prototype no longer creates an M4 tracker, so this
+    returns empty metrics for current runs.  It is retained so archived M4
+    records and the standalone ``m4_simulate.py`` keep their reader.
     """
     layers = []
     totals = DecodeMetrics()

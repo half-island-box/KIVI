@@ -63,30 +63,20 @@ class PlannerTest(unittest.TestCase):
         payload = json.loads((self.out / "matrix.json").read_text())
         self.assertEqual(payload["num_layers"], 4)
         modes = payload["modes"]
-        self.assertEqual(
-            set(modes), {mode.key for mode in M4_MODES}
-        )
+        self.assertEqual(set(modes), {mode.key for mode in M4_MODES})
         combined = modes["combined_static"]["metadata"]
-        dynamic = modes["dynamic_score_rank"]["metadata"]
-        self.assertEqual(combined["total_slots"], dynamic["total_slots"])
-        self.assertEqual(dynamic["total_slots"], dynamic["fair_budget_slots"])
+        self.assertEqual(combined["total_slots"], combined["fair_budget_slots"])
+        self.assertEqual(combined["dynamic_slots"], 0)
         self.assertEqual(modes["kivi_default"]["metadata"]["total_slots"], 0)
-        for mode in ("dynamic_score_rank", "dynamic_threshold", "dynamic_key_norm"):
-            self.assertEqual(modes[mode]["metadata"]["dynamic_slots"], 8)
         plan = payload["plan"]
         prefix = plan["force_prefix"]
-        for layer, total in zip(
-            modes["dynamic_score_rank"]["layers"], plan["P"]
-        ):
-            self.assertEqual(
-                layer["budget"] + layer["decode_slots"], prefix + total
-            )
         for layer, total in zip(modes["combined_static"]["layers"], plan["P"]):
             self.assertEqual(layer["budget"], prefix + total)
-        self.assertTrue(
-            all(layer["decode_policy"] is None
-                for layer in modes["combined_static"]["layers"])
+        self.assertEqual(
+            combined["prefill_slots"],
+            payload["num_layers"] * prefix + sum(plan["P"]),
         )
+        self.assertEqual(combined["B_total"], sum(plan["B"]))
 
     def test_plan_file_is_written(self):
         self._run()

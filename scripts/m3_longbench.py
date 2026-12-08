@@ -136,6 +136,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefill_chunk", type=int, default=512,
                         help="chunked eager prefill (0 = monolithic; 512 fits 4k on 24GB)")
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument(
+        "--residual_side",
+        choices=("v", "k", "none"),
+        default="v",
+        help="M4.5 residual-aware selection bound",
+    )
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
     parser.add_argument("--seed", type=int, default=42)
@@ -177,7 +183,6 @@ def _plan_for_method(method: str, args, num_layers: int, a_l):
         calibration_jsonl=None,
         longbench_task=None,
         lambda_=0.5,
-        eta=0.1,
         score_mode="residual",
         residual_length=args.residual_length,
         prefill_length=args.max_length,
@@ -201,6 +206,7 @@ def _options_for_method(method: str, plan, args, num_layers: int, static_positio
         prefill_chunk=args.prefill_chunk,
         selection_offset=spec.selection_offset,
         dual_pool=getattr(args, "dual_pool", False),
+        residual_side=getattr(args, "residual_side", "v"),
     )
     return matrix._options_for_spec(
         spec, plan, helper_args, num_layers, seed=args.seed,

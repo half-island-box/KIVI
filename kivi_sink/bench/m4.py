@@ -1,21 +1,20 @@
 # coding=utf-8
-"""M4 mode registry and LayerOptions builder.
+"""Static-only M4 registry and LayerOptions builder (M4.5 cleanup).
 
-M4 compares the M3 static protection ("Combined static") with decode-time
-delayed quantization.  Both families share the same per-layer budget
-``P_l = S_l + D_l`` and therefore the same FP-slot count:
+M4's decode-time delayed quantization is closed as an interpretable negative
+result (``docs/project_pivot.md`` §1): KIVI's residual window is already a
+128-step delayed quantization, and the observation window plus the single
+dynamic slot per layer produced no measurable gain.  The mode table therefore
+shrinks to the static family that M4.5/M5 actually use:
 
+``kivi_default``
+    no protection, no decode policy (reference row).
 ``combined_static``
-    protect ``force_prefix + P_l`` prefill tokens, no decode policy (this is
-    numerically the M3 main method).
-``dynamic_*``
-    protect ``force_prefix + S_l`` prefill tokens statically and spend the
-    ``D_l`` remaining slots on decode tokens through the M4 observation
-    window.  ``S_l`` prefill tokens plus ``D_l`` dynamic slots still equal
-    ``P_l``.
+    protect ``force_prefix + P_l`` prefill tokens, no decode policy.  This is
+    the M3 main method and the prefill-only baseline kept by M4.5.
 
-The registry does not load a model or touch the KIVI cache, so the
-``--plans_only`` / CPU paths can build and inspect every mode without a GPU.
+``decode_policy.py`` / ``dynamic_slots.py`` are no longer imported here; the
+``D_l`` split is gone from :class:`~kivi_sink.config.BudgetPlan`.
 """
 
 from __future__ import annotations
@@ -24,95 +23,82 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
 from kivi_sink.config import BudgetPlan
-from kivi_sink.metrics import decode_overhead_bytes
 from kivi_sink.prototype import LayerOptions
 
 __all__ = [
     "M4_MODES",
     "M4Mode",
     "build_layer_options",
+    "ensure_decode_retired",
     "get_mode",
     "mode_metadata",
 ]
 
 
+def ensure_decode_retired(args, parser=None) -> None:
+    """Reject leftover M4 decode-policy CLI flags (M4.5 offlining).
+
+    The runners keep the flags for command-line compatibility, but any
+    non-default value now fails loudly instead of silently running static.
+    """
+    requested = (
+        float(getattr(args, "decode_threshold", 0.0) or 0.0) != 0.0
+        or getattr(args, "decode_obs_window", None) is not None
+        or float(getattr(args, "decode_score_decay", 1.0) or 1.0) != 1.0
+        or int(getattr(args, "decode_reorder_every", 0) or 0) != 0
+    )
+    if not requested:
+        return
+    message = (
+        "M4 decode-time delayed quantization is retired (M4.5); the static "
+        "family (kivi_default, combined_static) is the only supported mode"
+    )
+    if parser is not None:
+        parser.error(message)
+    raise SystemExit(message)
+
+STATIC_PREFILL = ("none", "P")
+
+
 @dataclass(frozen=True)
 class M4Mode:
-    """One row of the M4 comparison."""
+    """One row of the static protection comparison."""
 
     key: str
     label: str
-    prefill: str  # "none" | "P" | "S"
-    policy: Optional[str] = None
-    score_mode: str = "attention"
-    obs_window: Optional[int] = None
+    prefill: str  # "none" | "P"
     note: str = ""
     main: bool = True
 
     def __post_init__(self) -> None:
-        if self.prefill not in ("none", "P", "S"):
+        if self.prefill not in STATIC_PREFILL:
             raise ValueError(
-                f"prefill must be 'none', 'P' or 'S', got {self.prefill!r}"
+                f"prefill must be one of {STATIC_PREFILL}, got {self.prefill!r}"
             )
-        if self.prefill == "S" and self.policy is None:
-            raise ValueError("a dynamic ('S') mode needs a decode policy")
-        if self.prefill != "S" and self.policy is not None:
-            raise ValueError("only dynamic ('S') modes may set a decode policy")
 
     @property
     def dynamic(self) -> bool:
-        return self.prefill == "S"
+        """Retained for callers that still branch on the retired flag."""
+        return False
 
     def uses_dynamic_slots(self, plan: Optional[BudgetPlan]) -> bool:
-        return self.dynamic and plan is not None and sum(plan.D) > 0
+        return False
 
 
 M4_MODES: tuple = (
     M4Mode(
         key="kivi_default",
-        label="KIVI default (no protection, no decode policy)",
+        label="KIVI default (no protection)",
         prefill="none",
-        note="Reference row.",
+        note="Reference row; zero-budget path.",
     ),
     M4Mode(
         key="combined_static",
-        label="Combined static: prefill P_l, no decode policy",
+        label="Combined static: prefill fp + P_l, no decode policy",
         prefill="P",
-        note="M3 main method; the direct baseline for the dynamic rows.",
-    ),
-    M4Mode(
-        key="dynamic_immediate",
-        label="Dynamic, decide in the generation step (no observation window)",
-        prefill="S",
-        policy="score_rank",
-        obs_window=0,
-        note="Observation-window ablation; same S/D budget as dynamic_score_rank.",
-    ),
-    M4Mode(
-        key="dynamic_score_rank",
-        label="Dynamic, residual observation window + score-rank replacement",
-        prefill="S",
-        policy="score_rank",
-        note="Main M4 method: full observation window, rank replacement.",
-    ),
-    M4Mode(
-        key="dynamic_threshold",
-        label="Dynamic, threshold-only keep policy",
-        prefill="S",
-        policy="threshold",
-        note="First-version threshold policy; no slot replacement.",
-    ),
-    M4Mode(
-        key="dynamic_key_norm",
-        label="Dynamic, key-norm proxy score",
-        prefill="S",
-        policy="score_rank",
-        score_mode="key_norm",
-        note="Flash-compatible proxy diagnostic, not a control group.",
+        note="M3 main method; the static family kept by M4.5.",
     ),
 )
-
-_DYNAMIC_KEYS = tuple(mode.key for mode in M4_MODES if mode.dynamic)
 
 
 def get_mode(key: str) -> M4Mode:
@@ -129,11 +115,6 @@ def _check_plan(plan: BudgetPlan, num_layers: Optional[int] = None) -> int:
         raise ValueError(
             f"plan has {len(plan.P)} layers, expected {num_layers}"
         )
-    for index, (total, static, dynamic) in enumerate(zip(plan.P, plan.S, plan.D)):
-        if static + dynamic != total:
-            raise ValueError(
-                f"layer {index}: S+D={static + dynamic} != P={total}"
-            )
     return len(plan.P)
 
 
@@ -147,32 +128,17 @@ def build_layer_options(
     selection: str = "attention",
     seed: int = 0,
     static_positions: Optional[Sequence[Sequence[int]]] = None,
-    decode_threshold: float = 0.0,
-    decode_score_decay: float = 1.0,
-    decode_reorder_every: int = 0,
-    decode_obs_window: Optional[int] = None,
     dual_pool: bool = False,
+    residual_side: str = "v",
 ) -> List[LayerOptions]:
-    """Build one :class:`LayerOptions` per layer for an M4 mode.
+    """Build one :class:`LayerOptions` per layer for a static M4 row.
 
     ``static_positions`` is forwarded to the M3 ``static`` selection ablation;
-    M4 evaluation uses online ``attention`` selection.  ``decode_obs_window``
-    overrides the observation window for modes that use the default
-    (``mode.obs_window is None``); explicit ablations such as
-    ``dynamic_immediate`` (``obs_window=0``) are left untouched.
+    the main row uses online ``attention`` selection.
     """
     if isinstance(mode, str):
         mode = get_mode(mode)
-    if decode_obs_window is not None and int(decode_obs_window) < 0:
-        raise ValueError(
-            f"decode_obs_window must be >= 0, got {decode_obs_window}"
-        )
-    resolved_obs_window = mode.obs_window
-    if decode_obs_window is not None and mode.dynamic and mode.obs_window is None:
-        resolved_obs_window = int(decode_obs_window)
     if plan is None:
-        if mode.prefill != "none":
-            raise ValueError(f"{mode.key} requires a budget plan")
         raise ValueError(
             "build_layer_options needs a plan; use no_plan_options for "
             "kivi_default"
@@ -192,18 +158,9 @@ def build_layer_options(
         if mode.prefill == "P":
             budget = prefix + int(plan.P[layer])
             option_prefix = prefix
-            decode_slots = 0
-            decode_policy = None
-        elif mode.prefill == "S":
-            budget = prefix + int(plan.S[layer])
-            option_prefix = prefix
-            decode_slots = int(plan.D[layer])
-            decode_policy = mode.policy
         else:  # none
             budget = 0
             option_prefix = 0
-            decode_slots = 0
-            decode_policy = None
         option = LayerOptions(
             budget=budget,
             force_prefix=option_prefix,
@@ -213,13 +170,7 @@ def build_layer_options(
             static_positions=positions,
             prefill_chunk=prefill_chunk,
             dual_pool=dual_pool,
-            decode_policy=decode_policy,
-            decode_slots=decode_slots,
-            decode_obs_window=resolved_obs_window,
-            decode_threshold=decode_threshold,
-            decode_score_mode=mode.score_mode,
-            decode_score_decay=decode_score_decay,
-            decode_reorder_every=decode_reorder_every,
+            residual_side=residual_side,
         )
         option.validate()
         options.append(option)
@@ -262,85 +213,36 @@ def mode_metadata(
     dtype_bytes: int = 2,
     prefill_length: Optional[int] = None,
     batch_size: int = 1,
-    decode_threshold: float = 0.0,
-    decode_obs_window: Optional[int] = None,
 ) -> Dict[str, object]:
-    """Budget / overhead accounting for one M4 row.
+    """Budget / overhead accounting for one static M4 row.
 
-    ``prefill_slots`` and ``dynamic_slots`` are per-model counts (all layers).
-    ``total_slots`` is the same quantity for every mode, which is the fairness
-    check M4 needs: dynamic rows move ``sum(D_l)`` slots from prefill to
-    decode, they do not add budget.
+    ``prefill_slots`` is the model-level protected prefill count
+    ``L * fp + sum(P_l)``.  ``R`` is reported separately because it is now the
+    third term of ``B_l`` rather than part of ``P_l``.
     """
     if isinstance(mode, str):
         mode = get_mode(mode)
-    if decode_obs_window is not None and int(decode_obs_window) < 0:
-        raise ValueError(
-            f"decode_obs_window must be >= 0, got {decode_obs_window}"
-        )
-    resolved_obs_window = mode.obs_window
-    if decode_obs_window is not None and mode.dynamic and mode.obs_window is None:
-        resolved_obs_window = int(decode_obs_window)
     num_layers = _check_plan(plan)
     prefix = int(plan.force_prefix)
     if mode.prefill == "none":
         prefill_slots = 0
-        dynamic_slots = 0
-    elif mode.prefill == "P":
-        prefill_slots = num_layers * prefix + sum(int(v) for v in plan.P)
-        dynamic_slots = 0
     else:
-        prefill_slots = num_layers * prefix + sum(int(v) for v in plan.S)
-        dynamic_slots = sum(int(v) for v in plan.D)
-    total_slots = prefill_slots + dynamic_slots
+        prefill_slots = num_layers * prefix + sum(int(v) for v in plan.P)
+    total_slots = prefill_slots
     kv_bytes = 2 * int(num_kv_heads) * int(head_dim) * int(dtype_bytes)
     payload: Dict[str, object] = {
         "mode": mode.key,
         "prefill": mode.prefill,
-        "policy": mode.policy,
-        "score_mode": mode.score_mode,
-        "obs_window": resolved_obs_window,
         "prefill_slots": prefill_slots,
-        "dynamic_slots": dynamic_slots,
+        "dynamic_slots": 0,
         "total_slots": total_slots,
         "protected_bytes_total": total_slots * kv_bytes * batch_size,
         "fair_budget_slots": num_layers * prefix + sum(int(v) for v in plan.P),
+        "force_prefix": prefix,
+        "residual_length": int(residual_length),
+        "P_total": sum(int(v) for v in plan.P),
+        "B_total": plan.B_total,
     }
-    if mode.dynamic:
-        average_capacity = sum(int(v) for v in plan.D) / float(num_layers)
-        obs_window = (
-            int(residual_length)
-            if resolved_obs_window is None
-            else int(resolved_obs_window)
-        )
-        # Per-layer overhead is dominated by the max D_l; report both the
-        # per-layer average and the bytes a single layer with D_l capacity
-        # would need.  The runner sums the exact per-layer values.
-        per_layer = [
-            decode_overhead_bytes(
-                capacity=int(dynamic),
-                obs_window=obs_window,
-                num_heads=num_kv_heads,
-                head_dim=head_dim,
-                dtype_bytes=dtype_bytes,
-                batch_size=batch_size,
-            )
-            for dynamic in plan.D
-        ]
-        payload["average_dynamic_capacity"] = average_capacity
-        payload["observation_bytes_total"] = num_layers * int(
-            per_layer[0]["observation_bytes"]
-        )
-        payload["dynamic_slot_bytes_total"] = sum(
-            int(item["dynamic_slot_bytes"]) for item in per_layer
-        )
-        payload["decode_overhead_bytes_total"] = sum(
-            int(item["per_layer_bytes"]) for item in per_layer
-        )
-        payload["decode_overhead_bytes_per_layer_max"] = max(
-            int(item["per_layer_bytes"]) for item in per_layer
-        )
-        payload["decode_threshold"] = float(decode_threshold)
     if prefill_length is not None and int(prefill_length) > 0:
         length = int(prefill_length)
         payload["prefill_slots_per_token"] = prefill_slots / float(length)

@@ -95,10 +95,11 @@ class BuildOnlyTest(unittest.TestCase):
         self.assertEqual(code, 0)
         payload = json.loads((out / "gsm8k_plan.json").read_text())
         self.assertEqual(payload["num_layers"], 4)
+        combined = payload["modes"]["combined_static"]["metadata"]
         self.assertEqual(
-            payload["modes"]["combined_static"]["metadata"]["total_slots"],
-            payload["modes"]["dynamic_score_rank"]["metadata"]["total_slots"],
+            combined["total_slots"], combined["fair_budget_slots"]
         )
+        self.assertEqual(combined["dynamic_slots"], 0)
 
 
 if __name__ == "__main__":

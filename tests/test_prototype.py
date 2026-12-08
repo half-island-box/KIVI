@@ -115,6 +115,26 @@ class PrefillCacheTest(unittest.TestCase):
             budget=5, force_prefix=2, mode="attention"
         )
 
+    def test_residual_aware_selection_excludes_v_tail(self):
+        # residual_length=8, seq_len=16 -> V bound 8; no protected slot may
+        # land inside KIVI's own FP residual window [8, 16).
+        _, cache = _run_prefill(self.attention, seq_len=16, batch=2)
+        indices = cache[6]
+        mask = cache[7]
+        protected = indices[mask].tolist()
+        self.assertTrue(protected)
+        self.assertTrue(all(position < 8 for position in protected))
+
+    def test_residual_side_none_restores_old_interval(self):
+        self.attention.m2_options = LayerOptions(
+            budget=10, force_prefix=2, mode="attention", residual_side="none"
+        )
+        _, cache = _run_prefill(self.attention, seq_len=16, batch=2)
+        indices = cache[6]
+        mask = cache[7]
+        protected = indices[mask].tolist()
+        self.assertTrue(any(position >= 8 for position in protected))
+
     def test_shapes_and_cache_layout(self):
         output, cache = _run_prefill(self.attention, seq_len=16, batch=2)
         self.assertEqual(tuple(output.shape), (2, 16, 32))
@@ -149,7 +169,11 @@ class PrefillCacheTest(unittest.TestCase):
 
     def test_fixed_window_selection_is_positional(self):
         self.attention.m2_options = LayerOptions(
-            budget=10, force_prefix=0, mode="fixed_window", offset=2
+            budget=10,
+            force_prefix=0,
+            mode="fixed_window",
+            offset=2,
+            residual_side="none",
         )
         _, cache = _run_prefill(self.attention, seq_len=16, batch=2)
         self.assertEqual(
@@ -231,8 +255,8 @@ class PatchTest(unittest.TestCase):
         model = _StubModel(num_layers=2)
         original = model.model.layers[0].self_attn.forward
         options = [
-            LayerOptions(budget=4, force_prefix=2),
-            LayerOptions(budget=3, force_prefix=0),
+            LayerOptions(budget=4, force_prefix=2, residual_side="none"),
+            LayerOptions(budget=3, force_prefix=0, residual_side="none"),
         ]
         enable_fake_quant(model, options)
         hidden = torch.randn(1, 8, 32)
@@ -363,7 +387,7 @@ class ChunkedPrefillTest(unittest.TestCase):
     def test_short_prefill_caps_attention_budget(self):
         attention = _StubAttention(residual_length=8)
         attention.m2_options = LayerOptions(
-            budget=32, force_prefix=2, mode="attention"
+            budget=32, force_prefix=2, mode="attention", residual_side="none"
         )
         hidden = torch.randn(1, 4, 32)
         position_ids = torch.arange(4).unsqueeze(0)
@@ -377,7 +401,11 @@ class ChunkedPrefillTest(unittest.TestCase):
     def test_short_prefill_truncates_fixed_window(self):
         attention = _StubAttention(residual_length=8)
         attention.m2_options = LayerOptions(
-            budget=32, force_prefix=0, mode="fixed_window", offset=2
+            budget=32,
+            force_prefix=0,
+            mode="fixed_window",
+            offset=2,
+            residual_side="none",
         )
         hidden = torch.randn(1, 4, 32)
         position_ids = torch.arange(4).unsqueeze(0)
@@ -391,7 +419,11 @@ class ChunkedPrefillTest(unittest.TestCase):
     def test_prefill_uses_static_positions(self):
         attention = _StubAttention(residual_length=8)
         attention.m2_options = LayerOptions(
-            budget=3, mode="static", static_positions=(3, 5, 6), prefill_chunk=4
+            budget=3,
+            mode="static",
+            static_positions=(3, 5, 6),
+            prefill_chunk=4,
+            residual_side="none",
         )
         hidden = torch.randn(1, 8, 32)
         position_ids = torch.arange(8).unsqueeze(0)

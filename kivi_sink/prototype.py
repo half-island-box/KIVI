@@ -30,7 +30,6 @@ The cache tuple is prototype-local (not the 9/11-tuple KIVI cache)::
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from types import MethodType
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -44,13 +43,11 @@ from kivi_sink.attention_stats import (
     repeat_kv,
     select_query_count,
 )
-from kivi_sink.decode_policy import DecodePolicyConfig, normalize_policy
-from kivi_sink.dual_pool_cache import DualPoolCache, dynamic_overlay_from_tracker
-from kivi_sink.dynamic_slots import DynamicSlotTracker
+from kivi_sink.dual_pool_cache import DualPoolCache
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
-from kivi_sink.metrics import DecodeMetrics
 from kivi_sink.segmented_attention import segmented_attention
 from kivi_sink.selection import (
+    residual_upper_bound,
     SELECTION_MODES,
     TokenSelection,
     oracle_token_scores,
@@ -81,6 +78,12 @@ class LayerOptions:
     query_fraction: float = 0.25 # 用最后多少比例 query 算分数
     seed: int = 0
     offset: int = 0 # fixed_window 模式的绝对起始位置
+    # M4.5 residual-aware selection: protected positions are chosen from
+    # [force_prefix, T - tail_side), where tail_side is KIVI's own FP residual
+    # window (E0: 46.56% of the slots would otherwise be wasted at R=128).
+    # "v" also covers K's (smaller) residual window, so the shared K/V
+    # protected set is safe; "none" restores the pre-M4.5 interval.
+    residual_side: str = "v"
     collect_scores: bool = False
     collect_error: bool = False
     # M3 static top-k ablation: residual positions frozen on calibration.
@@ -92,30 +95,6 @@ class LayerOptions:
     # recent window as separate segments and merge them with segmented
     # attention.  Off by default so M3/M4 numerics are untouched.
     dual_pool: bool = False
-    # M4 decode-time delayed quantization.  ``decode_policy=None`` keeps the
-    # M3 behaviour exactly: no observation buffer, no dynamic slots.
-    decode_policy: Optional[str] = None
-    decode_slots: int = 0
-    decode_obs_window: Optional[int] = None
-    decode_threshold: float = 0.0
-    decode_score_mode: str = "attention"
-    decode_score_decay: float = 1.0
-    decode_reorder_every: int = 0
-
-    def decode_config(self, residual_length: int) -> Optional[DecodePolicyConfig]:
-        """Resolve the M4 config, or ``None`` when the policy is disabled."""
-        policy = normalize_policy(self.decode_policy)
-        if policy is None:
-            return None
-        return DecodePolicyConfig(
-            policy=policy,
-            score_mode=self.decode_score_mode,
-            obs_window=self.decode_obs_window,
-            capacity=self.decode_slots,
-            threshold=self.decode_threshold,
-            score_decay=self.decode_score_decay,
-            reorder_every=self.decode_reorder_every,
-        ).validate(residual_length=residual_length)
 
     def validate(self) -> "LayerOptions":
         if not isinstance(self.dual_pool, bool):
@@ -134,6 +113,11 @@ class LayerOptions:
             )
         if self.offset < 0:
             raise ValueError(f"offset must be >= 0, got {self.offset}")
+        if self.residual_side not in ("v", "k", "none"):
+            raise ValueError(
+                "residual_side must be 'v', 'k' or 'none', got "
+                f"{self.residual_side!r}"
+            )
         if self.mode == "fixed_window" and self.offset < self.force_prefix:
             raise ValueError(
                 f"fixed_window offset={self.offset} overlaps the forced "
@@ -149,27 +133,6 @@ class LayerOptions:
             raise ValueError(
                 f"query_fraction must be in (0, 1], got {self.query_fraction}"
             )
-        policy = normalize_policy(self.decode_policy)
-        self.decode_policy = policy
-        if policy is None:
-            if self.decode_slots != 0:
-                raise ValueError(
-                    "decode_slots > 0 requires an enabled decode_policy"
-                )
-            if self.decode_obs_window is not None:
-                raise ValueError(
-                    "decode_obs_window requires an enabled decode_policy"
-                )
-        else:
-            DecodePolicyConfig(
-                policy=policy,
-                score_mode=self.decode_score_mode,
-                obs_window=self.decode_obs_window,
-                capacity=self.decode_slots,
-                threshold=self.decode_threshold,
-                score_decay=self.decode_score_decay,
-                reorder_every=self.decode_reorder_every,
-            ).validate()
         return self
 
 
@@ -610,13 +573,20 @@ def _select_for_layer(
         selection_mode = "attention"
 
     # LongBench prompts can be shorter than the planned budget.  Protect what
-    # fits instead of failing the whole run: cap the slot count to the current
-    # prefill length and truncate the fixed window when it would run past it.
+    # fits instead of failing the whole run: cap the slot count to the usable
+    # prefix and truncate the fixed window when it would run past it.
     seq_len = int(key.shape[2])
-    slots = min(options.budget, seq_len)
+    max_position = None
+    if options.residual_side != "none" and options.budget > 0:
+        # M4.5: never spend a protected slot inside KIVI's FP residual window.
+        max_position = residual_upper_bound(
+            seq_len, int(self.residual_length), options.residual_side
+        )
+    usable_end = seq_len if max_position is None else max_position
+    slots = min(options.budget, usable_end)
     prefix = min(options.force_prefix, slots)
     if selection_mode == "fixed_window" and slots > prefix:
-        window_room = max(0, seq_len - options.offset)
+        window_room = max(0, usable_end - options.offset)
         slots = prefix + min(slots - prefix, window_room)
     return select_tokens(
         scores,
@@ -626,6 +596,7 @@ def _select_for_layer(
         seed=options.seed,
         offset=options.offset,
         frozen=options.static_positions,
+        max_position=max_position,
     )
 
 
@@ -673,51 +644,6 @@ def _record_stats(
             "e_v": error_v,
             "tokens": int(key.shape[0] * seq_len),
         }
-
-
-# ---------------------------------------------------------------------------
-# M4 tracker lifecycle
-# ---------------------------------------------------------------------------
-
-
-def _archive_m4_metrics(attention) -> None:
-    """Move the previous sequence's counters into the module-level archive."""
-    tracker = getattr(attention, "m4_tracker", None)
-    if tracker is None:
-        return
-    archive = getattr(attention, "m4_metrics_archive", None)
-    if not isinstance(archive, DecodeMetrics):
-        archive = DecodeMetrics()
-    archive.add(tracker.metrics)
-    attention.m4_metrics_archive = archive
-    config = tracker.config
-    attention.m4_config_archive = {
-        "policy": config.policy,
-        "score_mode": config.score_mode,
-        "capacity": config.capacity,
-        "obs_window": tracker.obs_window,
-    }
-    attention.m4_tracker = None
-
-
-def _start_m4_tracker(attention, options, key: torch.Tensor, seq_len: int) -> None:
-    """Archive the old tracker and create a fresh one for this prefill."""
-    _archive_m4_metrics(attention)
-    if options is None or options.decode_policy is None:
-        return
-    config = options.decode_config(int(attention.residual_length))
-    if config is None:
-        return
-    attention.m4_tracker = DynamicSlotTracker(
-        config,
-        residual_length=int(attention.residual_length),
-        batch_size=int(key.shape[0]),
-        num_heads=int(key.shape[1]),
-        head_dim=int(key.shape[3]),
-        device=key.device,
-        dtype=key.dtype,
-        prefill_length=int(seq_len),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -795,8 +721,6 @@ def fake_quant_attention_forward(
                 v_bits=int(self.v_bits),
                 residual_length=int(self.residual_length),
             )
-        # M4: reset the decode tracker for this sequence.
-        _start_m4_tracker(self, options, key, seq_len=int(key.shape[2]))
     # decode分支
     else:
         (
@@ -810,26 +734,6 @@ def fake_quant_attention_forward(
             protect_mask,
             _,
         ) = past_key_value
-        tracker = getattr(self, "m4_tracker", None)
-        if options is not None and options.decode_policy is not None and tracker is None:
-            raise RuntimeError(
-                "decode policy is enabled but no prefill tracker exists; run a "
-                "prefill (past_key_value=None) first"
-            )
-        if tracker is not None and query_len != 1:
-            raise RuntimeError(
-                "M4 decode supports one new token per step, got "
-                f"query_len={query_len}"
-            )
-        policy_started = time.perf_counter()
-        if tracker is not None:
-            tracker.append(
-                key,
-                value,
-                torch.full(
-                    (batch,), kv_seq_len - 1, dtype=torch.long, device=key.device
-                ),
-            )
         dual_cache = getattr(self, "m5_cache", None)
         if dual_cache is not None:
             # Append before reading: the dense KIVI path also lets the new token
@@ -847,9 +751,8 @@ def fake_quant_attention_forward(
             value if value_full is None else torch.cat([value_full, value], dim=2)
         )
         if dual_cache is not None:
-            overlay = dynamic_overlay_from_tracker(tracker)
-            segments = dual_cache.segments(overlay)
-            output, probabilities = segmented_attention(
+            segments = dual_cache.segments()
+            output, _ = segmented_attention(
                 query,
                 segments.k_fp,
                 segments.v_fp,
@@ -857,7 +760,7 @@ def fake_quant_attention_forward(
                 segments.v_quant,
                 causal=False,
                 attention_mask=attention_mask,
-                return_probabilities=tracker is not None,
+                return_probabilities=False,
                 key_length=int(kv_seq_len),
             )
         else:
@@ -867,20 +770,13 @@ def fake_quant_attention_forward(
             value_read = _read_cache(
                 value_quant, value_full, value_prot, protect_idx, protect_mask
             )
-            if tracker is not None:
-                key_read = tracker.protect(key_read, side="k")
-                value_read = tracker.protect(value_read, side="v")
-            output, probabilities = _attend(
+            output, _ = _attend(
                 query,
                 repeat_kv(key_read, num_groups),
                 repeat_kv(value_read, num_groups),
                 attention_mask,
                 causal=False,
             )
-        if tracker is not None:
-            tracker.accumulate_attention(probabilities) # 窗口内token叠加上最近的query分数
-            tracker.finalize_step(observed_len=kv_seq_len) # 超出窗口的token进行决策
-            tracker.add_policy_seconds(time.perf_counter() - policy_started)
         # 更新调度
         key_quant, key_full, value_quant, value_full = _update_decode_cache(
             self, key_quant, key_full, value_quant, value_full
@@ -959,10 +855,6 @@ def enable_fake_quant(
         attention = layer.self_attn
         if not hasattr(attention, "_m2_original_forward"):
             attention._m2_original_forward = attention.forward
-        # A new patch starts a new measurement window for M4.
-        attention.m4_tracker = None
-        attention.m4_metrics_archive = DecodeMetrics()
-        attention.m4_config_archive = None
         attention.m5_cache = None
         attention.m2_options = layer_options
         attention.forward = MethodType(fake_quant_attention_forward, attention)
@@ -978,12 +870,7 @@ def disable_fake_quant(model) -> "object":
             del attention._m2_original_forward
         if hasattr(attention, "m2_options"):
             del attention.m2_options
-        for name in (
-            "m4_tracker",
-            "m4_metrics_archive",
-            "m4_config_archive",
-            "m5_cache",
-        ):
+        for name in ("m5_cache",):
             if hasattr(attention, name):
                 delattr(attention, name)
     return model

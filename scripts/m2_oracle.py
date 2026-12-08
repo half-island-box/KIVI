@@ -114,6 +114,10 @@ def build_parser() -> argparse.ArgumentParser:
     ), default="attention")
     parser.add_argument("--selection_offset", type=int, default=2,
                         help="absolute start position for --selection fixed_window")
+    parser.add_argument("--residual_side", choices=("v", "k", "none"),
+                        default="v",
+                        help="M4.5 residual-aware selection bound; 'none' "
+                        "restores the pre-M4.5 [fp, T) interval")
     parser.add_argument("--no_normalize_components", action="store_true",
                         help="use raw A_l/E_l in the combined score")
 
@@ -244,7 +248,6 @@ def _build_plans(args, num_layers, a_l, e_l, names):
             a_l=a_l,
             e_l=e_l,
             lambda_=args.lambda_,
-            eta=args.eta,
             force_prefix=args.force_prefix,
             R=args.residual_length,
             score_mode=args.score_mode,
@@ -356,6 +359,7 @@ def _options_for(plan, args, num_layers):
                 query_fraction=args.query_fraction,
                 seed=args.seed + layer,
                 offset=args.selection_offset,
+                residual_side=getattr(args, "residual_side", "v"),
             )
         )
         if options[-1].budget > args.prefill_length:
@@ -385,6 +389,7 @@ def _all_prefill_options(args, num_layers):
             mode="first",
             query_fraction=args.query_fraction,
             seed=args.seed + layer,
+            residual_side=getattr(args, "residual_side", "v"),
         )
         for layer in range(num_layers)
     ]

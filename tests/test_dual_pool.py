@@ -9,7 +9,6 @@ import torch
 from kivi_sink.dual_pool_cache import (
     DualPoolCache,
     DynamicOverlay,
-    dynamic_overlay_from_tracker,
 )
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
 from kivi_sink.memory_accounting import actual_tensor_bytes, dual_pool_memory
@@ -401,23 +400,6 @@ class PrototypeEquivalenceTest(unittest.TestCase):
             dict(budget=5, force_prefix=0, mode="fixed_window", offset=12)
         )
         self._run(dense, dual, steps=16)
-
-    def test_dynamic_slots_match_dense(self):
-        dense, dual = self._attentions(
-            dict(
-                budget=0,
-                force_prefix=0,
-                mode="attention",
-                decode_policy="threshold",
-                decode_slots=2,
-                decode_obs_window=2,
-                decode_threshold=0.0,
-            )
-        )
-        dense, dual = self._run(dense, dual, steps=8)
-        overlay = dynamic_overlay_from_tracker(dual.m4_tracker)
-        if overlay is not None:
-            dual.m5_cache.validate(overlay)
 
     def test_decode_values_reconstruct_the_dense_read_exactly(self):
         dense, dual = self._attentions(

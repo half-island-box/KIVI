@@ -55,16 +55,18 @@ from benchmarks.gsm8k import (  # noqa: E402
     _plan_fingerprint,
 )
 from kivi_sink.config import load_plan  # noqa: E402
-from kivi_sink.bench.m4 import get_mode, mode_metadata  # noqa: E402
+from kivi_sink.bench.m4 import (  # noqa: E402
+    ensure_decode_retired,
+    get_mode,
+    mode_metadata,
+)
 from kivi_sink.metrics import collect_decode_metrics  # noqa: E402
 from kivi_sink.prototype import disable_fake_quant, enable_fake_quant  # noqa: E402
 
 DEFAULT_TASKS = ("samsum", "multi_news", "qmsum", "lcc", "repobench-p")
 DEFAULT_MODES = (
+    "kivi_default",
     "combined_static",
-    "dynamic_immediate",
-    "dynamic_threshold",
-    "dynamic_score_rank",
 )
 
 
@@ -137,6 +139,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decode_score_decay", type=float, default=1.0)
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument(
+        "--residual_side",
+        choices=("v", "k", "none"),
+        default="v",
+        help="M4.5 residual-aware selection bound; 'v' also covers K's tail",
+    )
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
@@ -179,6 +187,7 @@ def _run_name(args, mode_key: str, bits: int) -> str:
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    ensure_decode_retired(args, parser)
     if args.prefill_chunk < 0:
         parser.error("--prefill_chunk must be >= 0")
     if not (0.0 < args.query_fraction <= 1.0):
@@ -236,15 +245,9 @@ def main(argv=None) -> int:
                         residual_length=args.residual_length,
                         num_kv_heads=args.num_kv_heads,
                         head_dim=args.head_dim,
-                        decode_threshold=args.decode_threshold,
-                        decode_obs_window=args.decode_obs_window,
                     ),
                     "layers": [
-                        {
-                            "budget": option.budget,
-                            "decode_slots": option.decode_slots,
-                            "decode_policy": option.decode_policy,
-                        }
+                        {"budget": option.budget}
                         for option in _options_for_mode(
                             mode, plan, args, len(plan.P)
                         )
@@ -391,8 +394,6 @@ def main(argv=None) -> int:
                     residual_length=args.residual_length,
                     num_kv_heads=num_kv_heads,
                     head_dim=head_dim,
-                    decode_threshold=args.decode_threshold,
-                    decode_obs_window=args.decode_obs_window,
                 ),
                 "decode_metrics": metrics,
             }

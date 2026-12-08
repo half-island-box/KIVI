@@ -49,6 +49,7 @@ from kivi_sink.config import load_plan, save_plan  # noqa: E402
 from kivi_sink.bench.m4 import (  # noqa: E402
     M4_MODES,
     build_layer_options,
+    ensure_decode_retired,
     get_mode,
     mode_metadata,
     no_plan_options,
@@ -131,6 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decode_score_decay", type=float, default=1.0)
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument(
+        "--residual_side",
+        choices=("v", "k", "none"),
+        default="v",
+        help="M4.5 residual-aware selection bound; 'v' also covers K's tail",
+    )
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
@@ -163,9 +170,8 @@ def _parse_modes(value: str) -> List:
 
 
 def _plan_fingerprint(plan) -> str:
-    text = ",".join(
-        f"{int(p)}:{int(s)}:{int(d)}"
-        for p, s, d in zip(plan.P, plan.S, plan.D)
+    text = f"fp={int(plan.force_prefix)};R={int(plan.R)};P=" + ",".join(
+        str(int(p)) for p in plan.P
     )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -204,7 +210,6 @@ def _build_or_load_plan(args, num_layers: int):
         num_layers=num_layers,
         a_l=a_l,
         lambda_=args.lambda_,
-        eta=args.eta,
         force_prefix=args.force_prefix,
         R=args.residual_length,
         score_mode=args.score_mode,
@@ -229,10 +234,8 @@ def _options_for_mode(mode, plan, args, num_layers):
         prefill_chunk=args.prefill_chunk,
         selection="attention",
         seed=args.seed,
-        decode_threshold=args.decode_threshold,
-        decode_score_decay=args.decode_score_decay,
-        decode_reorder_every=args.decode_reorder_every,
         dual_pool=getattr(args, "dual_pool", False),
+        residual_side=getattr(args, "residual_side", "v"),
     )
 
 
@@ -244,8 +247,6 @@ def _metadata_for_mode(mode, plan, args, num_layers, num_kv_heads, head_dim):
         num_kv_heads=num_kv_heads,
         head_dim=head_dim,
         prefill_length=args.prefill_length,
-        decode_threshold=args.decode_threshold,
-        decode_obs_window=args.decode_obs_window,
     )
 
 
@@ -407,6 +408,7 @@ def _write_summary(rows, out_dir: Path) -> None:
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    ensure_decode_retired(args, parser)
     if args.prefill_chunk < 0:
         parser.error("--prefill_chunk must be >= 0")
     if not (0.0 < args.query_fraction <= 1.0):
@@ -466,15 +468,7 @@ def main(argv=None) -> int:
                 "metadata": _metadata_for_mode(
                     mode, plan, args, num_layers, num_kv_heads, head_dim
                 ),
-                "layers": [
-                    {
-                        "budget": option.budget,
-                        "decode_slots": option.decode_slots,
-                        "decode_policy": option.decode_policy,
-                        "decode_obs_window": option.decode_obs_window,
-                    }
-                    for option in options
-                ],
+                "layers": [{"budget": option.budget} for option in options],
             }
         _write_json(
             {

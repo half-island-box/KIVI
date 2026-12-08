@@ -66,6 +66,7 @@ from kivi_sink.allocation import build_plan  # noqa: E402
 from kivi_sink.config import load_plan  # noqa: E402
 from kivi_sink.bench.m4 import (  # noqa: E402
     build_layer_options,
+    ensure_decode_retired,
     get_mode,
     mode_metadata,
     no_plan_options,
@@ -76,9 +77,6 @@ from kivi_sink.prototype import disable_fake_quant, enable_fake_quant  # noqa: E
 DEFAULT_MODES = (
     "kivi_default",
     "combined_static",
-    "dynamic_immediate",
-    "dynamic_threshold",
-    "dynamic_score_rank",
 )
 
 _NUMBER = re.compile(r"-?\d+(?:,\d{3})*(?:\.\d+)?")
@@ -215,6 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decode_score_decay", type=float, default=1.0)
     parser.add_argument("--decode_reorder_every", type=int, default=0)
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument(
+        "--residual_side",
+        choices=("v", "k", "none"),
+        default="v",
+        help="M4.5 residual-aware selection bound; 'v' also covers K's tail",
+    )
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
@@ -258,9 +262,8 @@ def _parse_modes(value: str) -> List:
 
 
 def _plan_fingerprint(plan) -> str:
-    text = ",".join(
-        f"{int(p)}:{int(s)}:{int(d)}"
-        for p, s, d in zip(plan.P, plan.S, plan.D)
+    text = f"fp={int(plan.force_prefix)};R={int(plan.R)};P=" + ",".join(
+        str(int(p)) for p in plan.P
     )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -286,7 +289,6 @@ def _build_plan(args, num_layers: int):
         num_layers=num_layers,
         a_l=a_l,
         lambda_=args.lambda_,
-        eta=args.eta,
         force_prefix=args.force_prefix,
         R=args.residual_length,
         score_mode=args.score_mode,
@@ -311,10 +313,8 @@ def _options_for_mode(mode, plan, args, num_layers):
         prefill_chunk=args.prefill_chunk,
         selection="attention",
         seed=args.seed,
-        decode_threshold=args.decode_threshold,
-        decode_score_decay=args.decode_score_decay,
-        decode_reorder_every=args.decode_reorder_every,
         dual_pool=getattr(args, "dual_pool", False),
+        residual_side=getattr(args, "residual_side", "v"),
     )
 
 
@@ -453,6 +453,7 @@ def _write_summary(rows: Sequence[Dict[str, object]], out_dir: Path) -> None:
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    ensure_decode_retired(args, parser)
     for name in ("shots", "limit", "max_new_tokens", "max_prompt_length"):
         if getattr(args, name) < 0:
             parser.error(f"--{name} must be >= 0")
@@ -510,15 +511,9 @@ def main(argv=None) -> int:
                         residual_length=args.residual_length,
                         num_kv_heads=args.num_kv_heads,
                         head_dim=args.head_dim,
-                        decode_threshold=args.decode_threshold,
-                        decode_obs_window=args.decode_obs_window,
                     ),
                     "layers": [
-                        {
-                            "budget": option.budget,
-                            "decode_slots": option.decode_slots,
-                            "decode_policy": option.decode_policy,
-                        }
+                        {"budget": option.budget}
                         for option in _options_for_mode(mode, plan, args, num_layers)
                     ],
                 }

@@ -9,6 +9,8 @@ from kivi_sink.selection import (
     attention_token_scores,
     key_norm_token_scores,
     oracle_token_scores,
+    residual_tail_length,
+    residual_upper_bound,
     select_tokens,
 )
 
@@ -31,6 +33,49 @@ class SelectTokensTest(unittest.TestCase):
     def test_slots_larger_than_sequence_is_rejected(self):
         with self.assertRaises(ValueError):
             select_tokens(torch.arange(6.0), total_slots=7, force_prefix=0)
+
+    def test_max_position_excludes_residual_tail(self):
+        scores = torch.tensor([0.1, 0.2, 1.0, 2.0, 3.0, 4.0])
+        selection = select_tokens(
+            scores,
+            total_slots=3,
+            force_prefix=0,
+            max_position=4,
+        )
+        self.assertEqual(selection.indices.tolist(), [1, 2, 3])
+        self.assertTrue(all(index < 4 for index in selection.indices.tolist()))
+
+    def test_max_position_below_prefix_is_rejected(self):
+        with self.assertRaises(ValueError):
+            select_tokens(
+                torch.arange(6.0), total_slots=1, force_prefix=2, max_position=1
+            )
+
+    def test_max_position_too_small_is_rejected(self):
+        with self.assertRaises(ValueError):
+            select_tokens(
+                torch.arange(6.0), total_slots=4, force_prefix=0, max_position=3
+            )
+
+    def test_static_selection_respects_max_position(self):
+        selection = select_tokens(
+            torch.zeros(8),
+            total_slots=3,
+            force_prefix=0,
+            mode="static",
+            frozen=[1, 6, 7],
+            max_position=5,
+        )
+        self.assertEqual(selection.indices.tolist(), [0, 1, 2])
+
+    def test_residual_upper_bound_static_helpers(self):
+        self.assertEqual(residual_tail_length(512, 128, "v"), 128)
+        self.assertEqual(residual_tail_length(512, 128, "k"), 0)
+        self.assertEqual(residual_tail_length(480, 128, "k"), 96)
+        self.assertEqual(residual_tail_length(100, 128, "k"), 100)
+        self.assertEqual(residual_upper_bound(512, 128, "v"), 384)
+        self.assertEqual(residual_upper_bound(480, 128, "k"), 384)
+        self.assertEqual(residual_upper_bound(100, 128, "v"), 0)
 
     def test_residual_selection_ignores_prefix_scores(self):
         # If the prefix were eligible, its huge scores would win.

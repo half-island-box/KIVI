@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # coding=utf-8
-"""CPU-only M4 state-transition simulation (roadmap M4 task 6).
+"""CPU-only M4 state-transition simulation (roadmap M4 task 6) — **archived**.
+
+M4.5 retired the decode-time delayed quantization path (``docs/project_pivot.md``
+§1); this script is kept only to reproduce the archived negative result and is
+not part of any current runner.
 
 This runner drives :class:`kivi_sink.dynamic_slots.DynamicSlotTracker` with a
 synthetic decode stream and checks the invariants the roadmap asks for:

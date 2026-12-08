@@ -193,6 +193,10 @@ class _FPRow:
 class DynamicOverlay:
     """FP tokens kept by the M4 decode policy, merged at read time.
 
+    **Retired in M4.5.**  The prototype no longer produces an overlay and
+    :meth:`DualPoolCache.segments` is always called with ``dynamic=None``; the
+    class remains for the archived M4 simulator and its unit tests.
+
     Dynamic slots are an *overlay*: the compact quantised pool may still hold a
     (now unused) code for the token, exactly like M4's ``tracker.protect``
     overwrite.  :meth:`DualPoolCache.segments` removes those positions from the

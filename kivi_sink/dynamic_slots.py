@@ -1,6 +1,10 @@
 # coding=utf-8
 """Tensor-indexed dynamic FP slots and the decode observation window (M4).
 
+**Retired in M4.5.**  The main path no longer imports this module; it is kept
+only to reproduce the archived M4 negative result.  See
+``docs/project_pivot.md`` §1 and :mod:`kivi_sink.bench.m4` (static family).
+
 The tracker is the *state machine* behind M4.  It owns, per attention layer and
 batch row:
 

@@ -58,8 +58,8 @@ class BuildOnlyTest(unittest.TestCase):
         self.assertEqual(payload["num_layers"], 4)
         self.assertIn("samsum", payload["tasks"])
         combined = payload["modes"]["combined_static"]["metadata"]
-        dynamic = payload["modes"]["dynamic_score_rank"]["metadata"]
-        self.assertEqual(combined["total_slots"], dynamic["total_slots"])
+        self.assertEqual(combined["total_slots"], combined["fair_budget_slots"])
+        self.assertEqual(combined["dynamic_slots"], 0)
 
     def test_run_name_encodes_mode(self):
         args = type(

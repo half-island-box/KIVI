@@ -125,6 +125,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lambda_", "--lambda", dest="lambda_", type=float, default=0.5)
     parser.add_argument("--score_mode", choices=("full", "residual"), default="residual")
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument(
+        "--residual_side",
+        choices=("v", "k", "none"),
+        default="v",
+        help="M4.5 residual-aware selection bound; 'none' restores [fp, T)",
+    )
     parser.add_argument("--top_m", type=int, default=4,
                         help="top-M tokens used by the A_l calibration")
     parser.add_argument("--prefill_chunk", type=int, default=0,
@@ -224,7 +230,6 @@ def _build_plan_for_spec(
         a_l=a_l,
         e_l=e_l,
         lambda_=args.lambda_,
-        eta=args.eta,
         force_prefix=spec.force_prefix,
         R=args.residual_length,
         score_mode=args.score_mode,
@@ -259,6 +264,7 @@ def _options_for_spec(
                 seed=seed + layer,
                 prefill_chunk=args.prefill_chunk,
                 dual_pool=dual_pool,
+                residual_side="none",
             )
             for layer in range(num_layers)
         ]
@@ -277,6 +283,7 @@ def _options_for_spec(
                 seed=seed + layer,
                 prefill_chunk=args.prefill_chunk,
                 dual_pool=dual_pool,
+                residual_side="none",
             )
             for layer in range(num_layers)
         ]
@@ -302,6 +309,7 @@ def _options_for_spec(
             static_positions=positions,
             prefill_chunk=args.prefill_chunk,
             dual_pool=dual_pool,
+            residual_side=getattr(args, "residual_side", "v"),
         )
         option.validate()
         if budget > args.prefill_length:
@@ -457,6 +465,7 @@ def _freeze_static_selection(
             query_fraction=args.query_fraction,
             seed=layer,
             prefill_chunk=args.prefill_chunk,
+            residual_side=getattr(args, "residual_side", "v"),
         )
         for layer in range(num_layers)
     ]

@@ -4,13 +4,16 @@
 M1 scope: read-only attention statistics and token/layer sink scores.
 M2 scope: pure-torch fake-quant K/V, layer budget plans, online token
 selection, and a monkeypatchable fake-quant attention prototype.
-M4 scope: an opt-in decode observation window, dynamic FP slots, threshold /
-score-rank keep-quantize policies, and decode-side counters.  It stays off
-unless ``LayerOptions.decode_policy`` is set, so M3 numerics are unchanged.
+M4 scope: **closed** (2026-12-08).  The decode observation window and dynamic
+slots produced no measurable gain; their modules are archived and no main-path
+code imports them.
+M4.5 scope: the fixed FP budget ``B_l = fp + P_l + R``, automatic prefix
+detection/registry, and residual-aware prefill selection.  The M4 runner now
+supports only the static family (``kivi_default`` / ``combined_static``).
 M5 scope: an opt-in logical dual-pool cache (compact quantised codes + scattered
 FP protection + recent window), segmented attention with an online softmax
 merge, and logical memory accounting.  It stays off unless
-``LayerOptions.dual_pool`` is set.
+``LayerOptions.dual_pool`` is set; the M4 ``DynamicOverlay`` path is retired.
 
 Everything in this package is opt-in.  The KIVI inference path is not modified
 and no module here is imported by ``models/`` or ``quant/``.  Calibration runs

@@ -1,5 +1,16 @@
 # coding=utf-8
-"""Decode-time keep/quantize policy (M4).
+"""Decode-time keep/quantize policy (M4) — **retired, kept for the record**.
+
+M4.5 closed this direction: KIVI's residual window already provides 128 steps
+of FP reading, and the observation window plus one dynamic slot per layer showed
+no measurable gain (``docs/project_pivot.md`` §1).  Nothing in the main path
+imports this module; it is retained only so the archived M4 scripts/results can
+be reproduced.  New code should use the static family in
+:mod:`kivi_sink.bench.m4`.
+
+Original description follows.
+
+M4 asks whether a newly generated token needs an observation window before it
 
 M4 asks whether a newly generated token needs an observation window before it
 is committed to the low-bit cache.  Every decode token starts in FP; when it

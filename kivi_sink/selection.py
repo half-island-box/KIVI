@@ -46,8 +46,37 @@ __all__ = [
     "attention_token_scores",
     "key_norm_token_scores",
     "oracle_token_scores",
+    "residual_tail_length",
+    "residual_upper_bound",
     "select_tokens",
 ]
+
+
+def residual_tail_length(length: int, residual_length: int, side: str = "v") -> int:
+    """FP residual-window length KIVI keeps for ``side`` at prefill length.
+
+    Mirrors ``models/llama_kivi.py``: V keeps the last ``R`` tokens (all of them
+    when ``T <= R``); K keeps the last ``T % R`` tokens, all of them when
+    ``T < R``, and none when ``T`` is a multiple of ``R``.
+    """
+    if length < 0:
+        raise ValueError(f"length must be >= 0, got {length}")
+    if residual_length <= 0:
+        return 0
+    if side == "v":
+        return min(length, residual_length)
+    if side == "k":
+        if length < residual_length:
+            return length
+        return length % residual_length
+    raise ValueError(f"side must be 'k' or 'v', got {side!r}")
+
+
+def residual_upper_bound(
+    length: int, residual_length: int, side: str = "v"
+) -> int:
+    """Exclusive upper bound of useful protection positions ``T - tail_side``."""
+    return length - residual_tail_length(length, residual_length, side)
 
 SELECTION_MODES = (
     "attention",
@@ -126,6 +155,7 @@ def select_tokens(
     seed: int = 0,
     offset: int = 0,
     frozen: Optional[Sequence[int]] = None,
+    max_position: Optional[int] = None,
 ) -> TokenSelection:
     """Select ``total_slots`` tokens per row.
 
@@ -145,6 +175,11 @@ def select_tokens(
             Positions outside ``[force_prefix, length)`` are dropped; if too
             few remain, the missing slots are filled with the lowest unselected
             positions so the protected count is always ``total_slots``.
+        max_position: exclusive upper bound on eligible residual positions
+            (M4.5).  Callers pass :func:`residual_upper_bound` so protected
+            slots never land inside KIVI's own FP residual window; positions in
+            ``[force_prefix, max_position)`` are eligible.  ``None`` keeps the
+            full ``[force_prefix, length)`` interval.
 
     Returns:
         :class:`TokenSelection` with absolute positions.  Rows are sorted by
@@ -162,6 +197,20 @@ def select_tokens(
         raise ValueError(
             f"force_prefix={force_prefix} exceeds total_slots={total_slots}"
         )
+    if max_position is not None:
+        if (
+            not isinstance(max_position, int)
+            or isinstance(max_position, bool)
+            or max_position < 0
+        ):
+            raise ValueError(
+                f"max_position must be a non-negative int, got {max_position}"
+            )
+        if max_position < force_prefix:
+            raise ValueError(
+                f"max_position={max_position} is below force_prefix="
+                f"{force_prefix}; no residual slots are eligible"
+            )
 
     tensor, lengths_tensor, single = _prepare_scores(scores, lengths)
     batch, seq_len = tensor.shape
@@ -170,6 +219,10 @@ def select_tokens(
             f"total_slots={total_slots} exceeds the shortest valid sequence "
             f"({int(lengths_tensor.min())})"
         )
+    if max_position is not None and total_slots > max_position:
+        raise ValueError(
+            f"total_slots={total_slots} exceeds max_position={max_position}"
+        )
     if mode == "fixed_window" and total_slots > force_prefix:
         if offset < force_prefix:
             raise ValueError(
@@ -177,10 +230,13 @@ def select_tokens(
                 f"({force_prefix} positions)"
             )
         window_end = offset + total_slots - force_prefix
-        if window_end > int(lengths_tensor.min()):
+        window_limit = int(lengths_tensor.min())
+        if max_position is not None:
+            window_limit = min(window_limit, max_position)
+        if window_end > window_limit:
             raise ValueError(
-                f"fixed_window [{offset}, {window_end}) exceeds the shortest "
-                f"valid sequence ({int(lengths_tensor.min())})"
+                f"fixed_window [{offset}, {window_end}) exceeds the eligible "
+                f"prefix ({window_limit})"
             )
     frozen_positions: list[int] = []
     if mode == "static":
@@ -203,14 +259,21 @@ def select_tokens(
     for batch_index in range(batch):
         length = int(lengths_tensor[batch_index])
         prefix_count = min(force_prefix, length)
+        eligible_end = length if max_position is None else min(length, max_position)
         row_indices = list(range(prefix_count))
         remaining = total_slots - prefix_count # 在总slots中，减去强制前缀后，还剩多少个token需要选择
         if remaining > 0:
+            if eligible_end - prefix_count < remaining:
+                raise ValueError(
+                    f"row {batch_index}: {remaining} residual slots requested "
+                    f"but only {max(0, eligible_end - prefix_count)} eligible "
+                    f"positions in [{prefix_count}, {eligible_end})"
+                )
             eligible = torch.arange(
-                prefix_count, length, device=tensor.device, dtype=torch.long
+                prefix_count, eligible_end, device=tensor.device, dtype=torch.long
             )
             if mode in ("attention", "oracle", "key_norm"):
-                row_scores = tensor[batch_index, prefix_count:length]
+                row_scores = tensor[batch_index, prefix_count:eligible_end]
                 selected = top_m_indices(row_scores, remaining) # 拿到top-m的token索引
                 chosen = eligible[selected]
             elif mode == "first":
@@ -227,13 +290,14 @@ def select_tokens(
                 usable = [
                     position
                     for position in frozen_positions
-                    if prefix_count <= position < length
+                    if prefix_count <= position < eligible_end
                 ]
                 selected = set(usable[:remaining])
                 if len(selected) < remaining:
                     # Deterministic positional backfill for short sequences:
-                    # frozen positions may be beyond the current prefill.
-                    for position in range(prefix_count, length):
+                    # frozen positions may be beyond the current prefill or
+                    # inside KIVI's residual window.
+                    for position in range(prefix_count, eligible_end):
                         if len(selected) >= remaining:
                             break
                         if position not in selected:
