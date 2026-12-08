@@ -524,7 +524,7 @@ K 侧（静态索引，`R=128`）：`T=320/384/448/480/512` 对应 `r_k=64/0/64/
 
 **行为**：runner 通过 `--prefix_registry` + `--a_l_json` 中的 `registry_identity`（或 `--prefix_key`）解析条目；batch 内**所有**序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0。`P_l = budget − force_prefix` 保持不变，降级只把前缀槽还给在线选择。plan 的 `force_prefix` 与条目 `fp` 不同则早失败；统计写入 record 的 `prefix` 字段（`entry_fp` / `matched_sequences` / `degraded_sequences` / `used_fp`）。
 
-**已接入**：`scripts/m2_oracle.py`、`scripts/m3_matrix.py`、`scripts/m4_matrix.py`（PPL 路径共用 m2 的 `_run_ppl`）与 `benchmarks/gsm8k.py`；LongBench runner 尚未接入。
+**已接入**：`scripts/m2_oracle.py`、`scripts/m3_matrix.py`、`scripts/m4_matrix.py`（PPL 路径共用 m2 的 `_run_ppl`）、`benchmarks/gsm8k.py` 与 `m3_longbench.py` / `m4_longbench.py`（后者通过 `pred_long_bench.get_pred(pre_forward=...)` 在 `generate` 前逐样本校验）。
 
 **协议后果（重要）**：
 

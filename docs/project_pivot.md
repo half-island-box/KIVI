@@ -92,7 +92,7 @@ B_l      = fp + P_l + R
 2. 保护集合 = `[0, fp)` ∪ 在 `[fp, T − r_side)` 上按当前序列注意力选出的 top-`P_l`（E0 结论：`r_v = min(T,R)`，`r_k = T % R`）；
 3. 写三段 cache：`QUANTIZED` / `PROTECTED` / `RECENT`。
 
-**已接入（2026-12-08）**：`kivi_sink/prefix_runtime.py` 在 `enable_fake_quant` 保存的 `m2_base_options` 之上按 batch 重写每层选项。runner 从 `--prefix_registry` + `--a_l_json` 的 `prefix_detection.registry_identity`（或显式 `--prefix_key`）解析条目；batch 内所有序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0，`P_l = budget − force_prefix` 保持不变。已接入 `m2_oracle.py`、`m3_matrix.py`、`m4_matrix.py`（PPL）与 `benchmarks/gsm8k.py`；LongBench runner 尚未接入。plan 的 `force_prefix` 必须等于条目 `fp`，否则早失败，避免静默扩大预算。
+**已接入（2026-12-08）**：`kivi_sink/prefix_runtime.py` 在 `enable_fake_quant` 保存的 `m2_base_options` 之上按 batch 重写每层选项。runner 从 `--prefix_registry` + `--a_l_json` 的 `prefix_detection.registry_identity`（或显式 `--prefix_key`）解析条目；batch 内所有序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0，`P_l = budget − force_prefix` 保持不变。已接入 `m2_oracle.py`、`m3_matrix.py`、`m4_matrix.py`（PPL）、`benchmarks/gsm8k.py`、`m3_longbench.py` 与 `m4_longbench.py`（后者通过 `pred_long_bench.get_pred(pre_forward=...)` 在 `generate` 前逐样本校验）。plan 的 `force_prefix` 必须等于条目 `fp`，否则早失败，避免静默扩大预算。
 
 **口径提醒**：PPL 语料按 `add_special_tokens=False` 分词，chat-template 条目（`fp=2`，BOS+header）在 WikiText PPL 上会校验失败并降级为 0；`no_template` 条目（`fp=1`，BOS）能匹配 GSM8K 这类带 BOS 的原始文本，但匹配不了无 BOS 的 PPL。降级是安全的（位置 0 重新进入候选，在线选择通常会重选），但**不能用“混合了 prefix 校验”的结果去等价对照手工 `--force_prefix` 的旧数**。
 

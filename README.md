@@ -724,7 +724,18 @@ Result (2026-12-08, GPU): **4/4 pass** — default `fp=2` (29/32 layers support 
 2. if all rows match, keeps `fp`; otherwise degrades that batch to `fp = 0`;
 3. rewrites each layer from `attention.m2_base_options` with `budget = fp_actual + P_l`, so `P_l` is invariant and unchanged slots go back to the online selector.
 
-`m2_oracle.py`, `m3_matrix.py`, `m4_matrix.py` (PPL) and `benchmarks/gsm8k.py` are wired; the LongBench runners are not yet. Add `--prefix_registry <json>` (and optionally `--prefix_key`) to those commands. The plan's `force_prefix` must equal the entry's `fp`, otherwise the runner fails early (a mismatch is never silently expanded). Batch results land in the record's `prefix` field (`entry_fp`, `matched_sequences`, `degraded_sequences`, `used_fp`).
+`m2_oracle.py`, `m3_matrix.py`, `m4_matrix.py` (PPL), `benchmarks/gsm8k.py`, `m3_longbench.py` and `m4_longbench.py` are wired. Add `--prefix_registry <json>` (and optionally `--prefix_key`) to those commands. The plan's `force_prefix` must equal the entry's `fp`, otherwise the runner fails early (a mismatch is never silently expanded). Batch results land in the record's `prefix` field (`entry_fp`, `matched_sequences`, `degraded_sequences`, `used_fp`); LongBench passes a `pre_forward` hook into `pred_long_bench.get_pred` so each sample is validated right before `generate`.
+
+```bash
+# LongBench with prefix validation (chat-template tasks use the default entry;
+# the no-build_chat tasks only have BOS, so pair them with the no_template entry)
+python scripts/m4_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 --residual_length 128 \
+    --modes kivi_default,combined_static --tasks multi_news --max_samples 200 \
+    --prefix_registry results/sink/m45/e1/registry_default.json \
+    --out_dir results/sink/m45/lb_prefix --resume
+```
 
 Important protocol consequence: PPL corpora are tokenized without BOS (`ppl_eval.tokenize_corpus`), and a token-id-validated entry only matches when the prefix ids are actually shared. A chat-template entry (`fp=2`, BOS+header) therefore **degrades to 0 on WikiText PPL** and on raw/few-shot GSM8K prompts; the `no_template` entry (`fp=1`, BOS) matches GSM8K but not BOS-free PPL. Degrading is safe: position 0 is eligible again and the online selector usually rediscovers it. Use `--prefix_key`/the matching calibration entry for the data format you actually feed, and compare against manual `--force_prefix` runs explicitly rather than assuming they are identical.
 
