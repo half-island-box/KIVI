@@ -70,7 +70,7 @@ Design constraints:
 | M2 | Fake-quant protection and layer-wise budget allocation | Done — 8×2048 PPL: baseline 7.4027 → method 7.0577; control 7.3477 |
 | M3 | Main baseline matrix and long-context accuracy experiments | Done — PPL matrix + LongBench main rows + ≤4k NIAH closed (see M3 notes) |
 | M4 | Decode-time delayed quantization and dynamic-slot simulation | **Closed with an interpretable negative result** — no measurable gain in PPL / GSM8K / multi_news across obs windows 16/32/64 |
-| M4.5 | FP-budget split and automatic prefix detection | Planned — `B_l = fp + P_l + R`, prefix registry, equal-byte `(R, P)` sweep (see [pivot note](docs/project_pivot.md)) |
+| M4.5 | FP-budget split and automatic prefix detection | In progress — `B_l = fp + P_l + R`; **E0 overlap diagnostic done** (V 46.56% at `R=128` → exclude per-side residual tail); prefix registry and equal-byte `(R, P)` sweep pending (see [pivot note](docs/project_pivot.md)) |
 | M5 | Logical dual-pool cache and segmented attention | Implemented — CPU correctness, partition and accounting verified; GPU **smoke** committed (2×512 PPL, 5 samples/task), standard 8×2048 PPL and 200-sample LongBench pending |
 | M6 | Efficiency systematization and kernel prototype | Not started |
 | M7 | Ablations, paper, and reproducibility package | Not started |
@@ -596,6 +596,36 @@ python eval_long_bench.py --model <run_name>   # run_name is printed by the runn
 ```
 
 Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
+
+### M4.5 FP-budget split: E0 overlap diagnostic
+
+The pivot rewrites the budget as `B_l = fp + P_l + R`. E0 measures how many of the protected prefill slots already sit inside KIVI's FP residual window and are therefore wasted. `scripts/prefix_overlap.py` is CPU-only: run records do not persist per-token indices, so it reads either the frozen static selection (`query_fraction=0.25`, the only persisted real indices) or reconstructs online selections from per-position calibration scores + the plan.
+
+```bash
+# Primary: frozen static indices, T=512, R sweep.
+python scripts/prefix_overlap.py \
+    --positions_json results/sink/m3/plans/static_selection.json \
+    --lengths 512 --residual_length 32 64 128 256 \
+    --json_out results/sink/m45/e0/overlap_static.json \
+    --md_out results/sink/m45/e0/overlap_static.md
+
+# Online-selection emulation (saved scores use query_fraction=1.0: lower bound only).
+python scripts/prefix_overlap.py \
+    --scores_npz results/sink/calibration/llama31_both_prefix2.npz \
+    --plan_json results/sink/m3/plans/method.json \
+    --lengths 512 --residual_length 128 \
+    --json_out results/sink/m45/e0/overlap_method.json
+
+# K-side prefill residual window depends on T % R; sweep T.
+python scripts/prefix_overlap.py \
+    --positions_json results/sink/m3/plans/static_selection.json \
+    --lengths 320 384 448 480 512 --residual_length 128 \
+    --json_out results/sink/m45/e0/overlap_static_k_t_sweep.json
+
+python -m unittest tests.test_prefix_overlap -v
+```
+
+Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
 
 ### M5 logical dual-pool cache and segmented attention (prototype)
 

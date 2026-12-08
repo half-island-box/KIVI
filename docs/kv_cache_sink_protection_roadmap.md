@@ -1381,12 +1381,13 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 1. `kivi_sink/prefix_registry.py`：登记表读写、`prefix_token_ids` 校验、`schema_version`；key 为 `(model_id, template_hash, calibration_hash)`。
 2. 校准侧 `detect_prefix()`：逐层 `c_l(k)` 曲线，判据 `k* = min k s.t. #{l: c_l(k) ≥ τ} ≥ θ·L`；`K_max=8, τ=0.5, θ=0.5` 起步，结果附证据。
 3. 预算 schema：`B_l = fp + P_l + R`，取消 `D_l`；`fp` 计入预算。
-4. 选择区间 `[fp, T−R)`（是否 K/V 分侧，依 E0 诊断）。
+4. 选择区间 `[fp, T−r_side)`：V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（E0 已定，见 `docs/project_pivot.md` §5）。
 5. M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy.py` / `dynamic_slots.py` 停止引用；M5 `DynamicOverlay` 停用。
-6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断。
+6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（**已完成**，含 `tests/test_prefix_overlap.py`）。
 
 ### 验收标准
 
+- [x] E0 重叠诊断：`R=128`、`T=512` 下 V 侧静态索引重叠 46.56% > 5%，确认阶段 3 按侧排除残差窗（2026-12-08）；
 - [ ] Llama-3.1 自动检出 `fp=2`，与手工 `fp=2` 的 PPL 一致（7.0635）；去 BOS 用例检出 0；
 - [ ] 登记表在换模板时不会误用旧值；
 - [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
@@ -1400,9 +1401,13 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 python -m compileall kivi_sink scripts tests
 python -m unittest discover -s tests -v
 
-# CPU：前缀重叠诊断（E0）——scripts/prefix_overlap.py 待实现
-python scripts/prefix_overlap.py --run results/sink/m3/runs/runs.jsonl \
-    --residual_length 128 --json_out results/sink/m45/overlap_r128.json
+# CPU：前缀重叠诊断（E0）。runs.jsonl 不落逐 token 索引，因此用静态冻结
+# 索引（真实 qf=0.25 选择）或逐位置分数 + plan 重建后统计。
+python scripts/prefix_overlap.py \
+    --positions_json results/sink/m3/plans/static_selection.json \
+    --lengths 512 --residual_length 32 64 128 256 \
+    --json_out results/sink/m45/e0/overlap_static.json
+python -m unittest tests.test_prefix_overlap -v
 
 # CPU/GPU：前缀检测回归（E1）——--detect_prefix 待实现
 python scripts/m3_matrix.py --plans_only \

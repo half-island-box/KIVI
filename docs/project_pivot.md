@@ -89,10 +89,10 @@ B_l      = fp + P_l + R
 #### 阶段 3：在线 prefill（每条序列）
 
 1. 校验前缀：序列前 `fp` 个 token 与登记表一致才启用，否则降级 `fp = 0`；
-2. 保护集合 = `[0, fp)` ∪ 在 `[fp, T − R)` 上按当前序列注意力选出的 top-`P_l`；
+2. 保护集合 = `[0, fp)` ∪ 在 `[fp, T − r_side)` 上按当前序列注意力选出的 top-`P_l`（E0 结论：`r_v = min(T,R)`，`r_k = T % R`）；
 3. 写三段 cache：`QUANTIZED` / `PROTECTED` / `RECENT`。
 
-**待定**：`T % R == 0` 时 K 在 prefill 没有残差窗，尾部对 K 是量化的，那里保护对 K 有价值。是否按 K/V 分侧处理（V 排除尾部、K 不排除）由 E0 诊断决定。
+**已定（E0，2026-12-08）**：按侧排除各自的预填残差窗。V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（`T < R` 时为 `T`；`T % R == 0` 时无残差窗）。选择区间为 `[fp, T − r_side)`。依据见 §5 的 E0 结果：静态冻结选择在 `R=128`、`T=512` 下有 **46.56%** 的保护槽落在 V 残差尾部；K 在 `T % R != 0` 时同样有 43–46% 落在其残差窗内。`T % R == 0` 时 K 的残差窗为空，区间退化为 `[fp, T)`，无需特判。
 
 #### 阶段 4：decode（每步，回归 KIVI 原生）
 
@@ -133,9 +133,9 @@ B_l      = fp + P_l + R
 | 1 | `kivi_sink/prefix_registry.py`：登记表读写、token id 校验、schema 版本 | 新模块 + 单测 |
 | 2 | 校准侧 `detect_prefix()`：`c_l(k)` 曲线 + 阈值判定 + 证据记录 | `docs/m1_sink_calibration.md` 增补 |
 | 3 | `build_plan` 支持 `(fp, R, P_l)`，导出 `B_l` | `kivi_sink/allocation.py` |
-| 4 | 选择区间改为 `[fp, T−R)`（按 E0 结论决定是否 K/V 分侧） | `kivi_sink/selection.py` |
+| 4 | 选择区间改为 `[fp, T−r_side)`（E0 结论：V 与 K 各自按侧排除残差窗） | `kivi_sink/selection.py` |
 | 5 | M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy` / `dynamic_slots` 停止引用 | 代码清理 |
-| 6 | `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（E0） | 新脚本 |
+| 6 | `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（E0）——**已完成** | 新脚本 + 单测 |
 | 7 | 等字节实验 runner：`(R, P)` 网格 | `scripts/m2_oracle.py` 复用 |
 
 ### 4.2 受影响文件清单
@@ -145,7 +145,7 @@ B_l      = fp + P_l + R
 新增  scripts/prefix_overlap.py
 修改  kivi_sink/bench/calibration.py       # c_l(k) 曲线 + detect_prefix
 修改  kivi_sink/allocation.py              # B_l = fp + P_l + R, 取消 D_l
-修改  kivi_sink/selection.py               # eligible 上界 T - R
+修改  kivi_sink/selection.py               # eligible 上界 T - r_side
 修改  kivi_sink/bench/m4.py                # 模式表收缩
 修改  kivi_sink/memory_accounting.py       # R 与 P 分列
 停用  kivi_sink/decode_policy.py
@@ -161,7 +161,7 @@ B_l      = fp + P_l + R
 
 **目的**：量化"保护槽落在残差尾部"的比例，决定阶段 3 是否需要按 K/V 分侧排除。
 
-**做法**：新增 `scripts/prefix_overlap.py`，读取已有 run 的 selection 索引与 `T`、`R`，统计：
+**做法**：新增 `scripts/prefix_overlap.py`。`runs.jsonl` 实际只记录 selection 模式、不落逐 token 索引，因此脚本读取静态冻结索引（唯一持久化的真实选择）或由逐位置分数 + plan 重建在线选择，再按 `T`、`R` 统计：
 
 ```text
 overlap_ratio = |protected ∩ [T−R, T)| / |protected|
@@ -170,6 +170,33 @@ overlap_ratio = |protected ∩ [T−R, T)| / |protected|
 **判读**：V 侧重叠比例若 > 5%，则阶段 3 应排除尾部；K 侧重叠是否处理取决于 `T % R` 的分布。
 
 **成本**：小时级，无需 GPU。
+
+#### E0 结果（2026-12-08）
+
+`scripts/prefix_overlap.py` 已落地（`tests/test_prefix_overlap.py` 覆盖几何、静态回填与判据）。现有 `runs.jsonl` 只记录 selection 模式、不落逐 token 索引，因此以两个可离线复现的来源诊断：
+
+1. **静态冻结索引**（`results/sink/m3/plans/static_selection.json`，`force_prefix=0`、320 槽、`T=512`，由 `query_fraction=0.25` 的真实 attention 选择冻结）——这是唯一持久化的真实选择索引；
+2. **在线选择仿真**（`llama31_both_prefix2.npz` 的逐位置分数 + plan，按 `top-P_l` 重建）。
+
+`T=512`、每层 320 槽合计，V 侧残差窗重叠：
+
+| 来源 | R=32 | R=64 | R=128 | R=256 |
+| --- | ---: | ---: | ---: | ---: |
+| 静态冻结索引（qf=0.25） | 0.31% | 3.44% | **46.56%** | 68.75% |
+| 在线仿真（qf=1.0 分数） | 0.00% | 0.00% | 0.73% | 6.79% |
+
+在线仿真在 `R=128` 给出 0.73%，与静态索引的 46.56% 相差两个数量级。原因是保存的逐位置分数用 `query_fraction=1.0` 聚合（全部 query 平均，早期位置占主导），而实际 runner 用 `query_fraction=0.25`（只看最后 25% query，近端 token 权重高）。逐层统计支持静态索引这一侧：`R=128` 时 32/32 层都有尾部重叠，中位数 **50%**、最大 83.33%，且前几层最高；冻结位置在 `[384,448)` 一带堆积了 138/320 槽。因此**以静态索引为准，qf=1.0 仿真只应作为下界参考**。
+
+K 侧按 `r_k = T % R` 扫描（静态索引，`R=128`）：
+
+| T | 320 | 384 | 448 | 480 | 512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `r_k = T % R` | 64 | 0 | 64 | 96 | 0 |
+| K 重叠比例 | 5.00% | 0.00% | 43.12% | 46.25% | 0.00% |
+
+**结论**：阶段 3 必须按侧排除预填残差窗——V 用 `[fp, T−R)`，K 用 `[fp, T−(T%R))`（`T%R==0` 时即 `[fp, T)`）。若不做排除，`R=128` 下约一半的 V 保护槽是白花的；K 在 `T` 非 `R` 整数倍时同样浪费 43–46%。产物：`results/sink/m45/e0/overlap_{method,prefix256,static,...}.json|md`。
+
+> 注：该结论来自 fake-quant 逻辑槽计数与单条校准序列的冻结索引，任务侧收益仍需 E2/E4 的真实 PPL/LongBench 复现；`R` 同时改变 K 的块量化粒度（§6.1），等字节比较时需说明。
 
 ### E1：前缀检测回归（CPU/小 GPU）
 
@@ -237,7 +264,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 | # | 动作 | 依赖 | 门禁（通过条件） |
 | --- | --- | --- | --- |
-| 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（待写） | 拿到 V 侧重叠比例，决定阶段 3 是否按侧排除 |
+| 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
 | 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | 单测全绿；`build_plan` 输出 `(fp, R, P_l)` |
 | 3 | E1 前缀检测回归 | 代码改造 2 | Llama 检出 2、去 BOS 检出 0 |
 | 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
