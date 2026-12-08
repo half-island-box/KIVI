@@ -149,6 +149,7 @@ def dequantize_k_codes(
     return dequantized.reshape(batch, heads, head_dim, seq_len).transpose(2, 3)
 
 
+# k的fake-quant：沿token分组，token维度量化后立即反量化
 def fake_quantize_k(
     key: torch.Tensor,
     group_size: int,

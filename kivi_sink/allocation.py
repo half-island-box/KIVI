@@ -9,19 +9,17 @@ into static ``S_l`` and dynamic ``D_l`` slots.
 Strategies (``docs/KV Cache量化优化.md`` §4.5 and roadmap M2):
 
 ``uniform``
-    every layer gets the same budget.
+    每层相同预算
 ``attention``
-    ``P_l ∝ A_l``.
+    sink score越高，保护越多
 ``quant_error``
-    ``P_l ∝ E_l``.
+    量化误差越大，保护越多
 ``combined``
-    ``P_l ∝ A_l (1 + λ E_l)``.  ``A_l`` and ``E_l`` are normalised to mean 1
-    across layers first, so λ is scale-free (``normalize_components=False``
-    keeps the raw design formula).
+    sink score + quant_error
 ``reverse``
-    low-dependency layers get more: ``P_l ∝ 1 / A_l``.
+    低依赖层反而多给
 ``random``
-    seeded random weights, for a chance baseline.
+    随机保护基线
 
 The allocator never spends more or fewer slots than requested and always
 respects ``p_min <= P_l <= p_max``.  All strategies therefore share the same
@@ -45,7 +43,7 @@ __all__ = [
     "split_slots",
 ]
 
-
+# 输入清洗
 def _as_scores(values: Sequence[float], name: str, expected: Optional[int] = None) -> torch.Tensor:
     tensor = torch.as_tensor(values, dtype=torch.float32).reshape(-1)
     if tensor.numel() == 0:
@@ -60,7 +58,7 @@ def _as_scores(values: Sequence[float], name: str, expected: Optional[int] = Non
         raise ValueError(f"{name} must be non-negative")
     return tensor
 
-
+# 归一化分数向量
 def normalize_component(values: Sequence[float], name: str) -> torch.Tensor:
     """Scale a score vector to mean 1 (uniform when the mean is zero)."""
     tensor = _as_scores(values, name)
@@ -69,7 +67,8 @@ def normalize_component(values: Sequence[float], name: str) -> torch.Tensor:
         return torch.ones_like(tensor)
     return tensor / mean
 
-
+# 将total个槽位，按照scores比例分配给num_layers个层，
+# 保证每层分配的槽位数在[p_min, p_max]范围内
 def largest_remainder(
     scores: Sequence[float],
     total: int,
@@ -87,6 +86,8 @@ def largest_remainder(
     Returns:
         A list of ``len(scores)`` integers.
     """
+
+    # 输入验证
     weights = _as_scores(scores, "scores")
     num_layers = weights.numel()
     if not isinstance(total, int) or isinstance(total, bool) or total < 0:
@@ -108,12 +109,14 @@ def largest_remainder(
     if total == 0:
         return [0] * num_layers
 
+    # 理想比例和初始取整
     if float(weights.sum()) <= 0.0:
         weights = torch.ones_like(weights)
     raw = total * weights / weights.sum()
     upper = p_max if p_max is not None else total
     allocation = torch.floor(raw).clamp(min=p_min, max=upper).to(torch.long)
 
+    # 余数分配
     remainder = total - int(allocation.sum())
     while remainder > 0:
         candidate = allocation < upper
@@ -137,7 +140,7 @@ def largest_remainder(
         raise RuntimeError(f"allocator produced {sum(result)} slots, expected {total}")
     return result
 
-
+# 按照策略算每层权重
 def component_scores(
     metric: str,
     a_l: Optional[Sequence[float]] = None,
@@ -202,7 +205,7 @@ def component_scores(
         return a_base * (1.0 + float(lambda_) * e_base)
     raise ValueError(f"unknown metric {metric!r}")
 
-
+# 预算P_l拆分为静态S_l(Prefil)和动态D_l(Decode)
 def split_slots(P: Sequence[int], eta: float) -> Tuple[List[int], List[int]]:
     """Split each ``P_l`` into static ``S_l`` and dynamic ``D_l`` slots.
 
@@ -225,7 +228,7 @@ def split_slots(P: Sequence[int], eta: float) -> Tuple[List[int], List[int]]:
         S.append(total - dynamic)
     return S, D
 
-
+# 构建预算计划：组装并校验BudgetPlan
 def build_plan(
     model: str,
     calibration_set: str,
@@ -245,7 +248,6 @@ def build_plan(
     p_max: Optional[int] = None,
     normalize_components: bool = True,
 ) -> BudgetPlan:
-    """Build and validate a :class:`BudgetPlan` for one strategy."""
     if num_layers < 1:
         raise ValueError(f"num_layers must be >= 1, got {num_layers}")
     if total_budget < 0:
@@ -253,6 +255,7 @@ def build_plan(
     if total_budget == 0:
         P = [0] * num_layers
     else:
+        # 按照统计的分数、指定的策略，分配层间权重
         scores = component_scores(
             metric,
             a_l=a_l,
@@ -267,8 +270,11 @@ def build_plan(
                 f"score vector has {scores.numel()} entries, expected "
                 f"{num_layers}"
             )
+        # 根据权重分配层间预算P_l
         P = largest_remainder(scores, total_budget, p_min=p_min, p_max=p_max)
+    # 将预算P_l拆分为静态S_l和动态D_l
     S, D = split_slots(P, eta)
+    # 组装BudgetPlan并校验
     plan = BudgetPlan(
         model=model,
         calibration_set=calibration_set,

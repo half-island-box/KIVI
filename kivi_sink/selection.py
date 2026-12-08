@@ -116,7 +116,7 @@ def _prepare_scores(
             raise ValueError(f"lengths must be in [0, {seq_len}]")
     return tensor, lengths_tensor, single
 
-
+# 每个seq、逐层、在线、top-k选择token
 def select_tokens(
     scores: Union[torch.Tensor, Sequence[float]],
     total_slots: int,
@@ -204,14 +204,14 @@ def select_tokens(
         length = int(lengths_tensor[batch_index])
         prefix_count = min(force_prefix, length)
         row_indices = list(range(prefix_count))
-        remaining = total_slots - prefix_count
+        remaining = total_slots - prefix_count # 在总slots中，减去强制前缀后，还剩多少个token需要选择
         if remaining > 0:
             eligible = torch.arange(
                 prefix_count, length, device=tensor.device, dtype=torch.long
             )
             if mode in ("attention", "oracle", "key_norm"):
                 row_scores = tensor[batch_index, prefix_count:length]
-                selected = top_m_indices(row_scores, remaining)
+                selected = top_m_indices(row_scores, remaining) # 拿到top-m的token索引
                 chosen = eligible[selected]
             elif mode == "first":
                 chosen = eligible[:remaining]

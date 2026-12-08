@@ -442,7 +442,8 @@ def _empty_selection(batch: int, device: torch.device) -> TokenSelection:
 # cache construction / update
 # ---------------------------------------------------------------------------
 
-# cache构建/更新
+# 将token选择落到cache构建/更新
+# 全部量化一个pool、保留的高精度token一个pool
 def _prefill_cache(
     self,
     key: torch.Tensor,
@@ -461,7 +462,7 @@ def _prefill_cache(
         )
 
     # K的量化范围
-    key_quant_len = seq_len - (seq_len % residual)
+    key_quant_len = seq_len - (seq_len % residual) # 最近的残差窗口不进行量化
     if key_quant_len > 0:
         if key_quant_len % group_size != 0:
             raise ValueError("quantised K length must be a multiple of group_size")
@@ -766,6 +767,8 @@ def fake_quant_attention_forward(
             options.query_fraction if options is not None else 1.0
         )
         prefill_chunk = options.prefill_chunk if options is not None else 0
+
+        # 拿到attention输出，以及[B, T]，代表每个token被多少注意力质量打到
         output, attention_scores = _prefill_attend(
             query,
             key_rep,
@@ -875,8 +878,8 @@ def fake_quant_attention_forward(
                 causal=False,
             )
         if tracker is not None:
-            tracker.accumulate_attention(probabilities)
-            tracker.finalize_step(observed_len=kv_seq_len)
+            tracker.accumulate_attention(probabilities) # 窗口内token叠加上最近的query分数
+            tracker.finalize_step(observed_len=kv_seq_len) # 超出窗口的token进行决策
             tracker.add_policy_seconds(time.perf_counter() - policy_started)
         # 更新调度
         key_quant, key_full, value_quant, value_full = _update_decode_cache(
@@ -941,7 +944,7 @@ def _normalise_options(
         )
     return [_copy(value) for value in values]
 
-
+# 开启fake-quant
 def enable_fake_quant(
     model,
     options: Union[

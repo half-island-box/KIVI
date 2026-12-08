@@ -65,7 +65,7 @@ class DecideEvent:
             "evicted_score": self.evicted_score,
         }
 
-
+# decode滑动窗口追踪器
 class DynamicSlotTracker:
     """Observation buffer + dynamic FP slots for one layer."""
 
@@ -234,7 +234,7 @@ class DynamicSlotTracker:
         self.metrics.peak_observation_tokens = max(
             self.metrics.peak_observation_tokens, self.obs_count
         )
-
+    # 将最新query的注意力助质量，追加到窗口里的各个token
     def accumulate_attention(self, probabilities: torch.Tensor) -> None:
         """Accumulate the newest query's probability mass on buffered tokens."""
         if self.config.score_mode != "attention":
@@ -311,10 +311,13 @@ class DynamicSlotTracker:
             keep = torch.zeros(self.batch_size, dtype=torch.bool, device=self.device)
             evict = torch.full_like(positions, -1)
         elif self.config.policy == "threshold":
+    #           (scores >= threshold) & has_free
+    #           槽满时直接拒绝，不替换
             has_free = ~self.dyn_mask.all(dim=1)
             keep = threshold_decisions(scores, has_free, self.config.threshold)
             evict = torch.full_like(positions, -1)
         else:
+            # 有槽则keep，槽满淘汰最低分
             keep, evict = rank_decisions(scores, self.dyn_score, self.dyn_mask)
         if not torch.isfinite(scores).all():
             raise ValueError("decode scores must be finite")
