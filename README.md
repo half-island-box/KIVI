@@ -642,15 +642,42 @@ python scripts/prefix_overlap.py \
 
 python -m unittest tests.test_prefix_overlap tests.test_prefix_registry -v
 
-# E2 equal-byte (R, P) run; residual_side defaults to "v" (E0 decision).
-# --total_budget is the model-level P_total (P_l = total_budget / L); R is separate.
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+# E2 equal-byte (R, P) grid, serial in one detached wrapper.
+# B_l = R + P_l; --total_budget is the model-level P_total = L * P_l
+# (L=32), while R is passed separately. R must be a multiple of 32;
+# R=0 is approximated by R=32 (see E3).
+mkdir -p logs results/sink/m45/e2
+GPU=7
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU="$GPU" bash -c '
+set -e
+MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
+run_case() {
+    local b=$1 r=$2 p=$3 total=$4
+    echo "[e2] B=$b R=$r P=$p total_budget=$total $(date -Is)"
     python scripts/m2_oracle.py \
-    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 7 --k_bits 2 --v_bits 2 \
-    --residual_length 64 --total_budget 2048 --force_prefix 0 \
-    --residual_side v --windows 8 --decode_length 2048 \
-    --json_out results/sink/m45/r64_p64.json > logs/m45_r64_p64.log 2>&1 &
+        --model_name_or_path $MODEL --device $GPU --k_bits 2 --v_bits 2 \
+        --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+        --configs attention --force_prefix 0 --total_budget $total \
+        --residual_length $r --residual_side v \
+        --windows 8 --decode_length 2048 \
+        --json_out results/sink/m45/e2/b${b}_r${r}_p${p}.json
+}
+# B_l=128
+run_case 128 128 0 0
+run_case 128 96 32 1024
+run_case 128 64 64 2048
+run_case 128 32 96 3072
+run_case 128 32 128 4096
+# B_l=64
+run_case 64 64 0 0
+run_case 64 32 32 1024
+run_case 64 32 64 2048
+# B_l=32
+run_case 32 32 0 0
+run_case 32 32 32 1024
+echo "[e2] all done $(date -Is)"
+' > logs/e2_grid.log 2>&1 &
+echo "E2 started; progress: tail -f logs/e2_grid.log"
 ```
 
 Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
