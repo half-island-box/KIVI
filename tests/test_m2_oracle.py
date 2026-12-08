@@ -101,7 +101,7 @@ class RunnerWiringTest(unittest.TestCase):
         for plan in plans.values():
             self.assertEqual(sum(plan.P), 8)
             self.assertEqual(plan.force_prefix, 2)
-            self.assertTrue(all(s + d == p for s, d, p in zip(plan.S, plan.D, plan.P)))
+            self.assertEqual(plan.B, [2 + p + 128 for p in plan.P])
 
     def test_build_plan_missing_scores(self):
         with self.assertRaises(SystemExit):

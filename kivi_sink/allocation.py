@@ -1,10 +1,11 @@
 # coding=utf-8
-"""Layer-wise protection budget allocation (M2).
+"""Layer-wise protection budget allocation (M2 / M4.5).
 
 Given per-layer scores (attention-only ``A_l``, quant-error-only ``E_l`` or a
-combination) and a total number of FP-protected slots, allocate an integer
-``P_l`` per layer with the largest-remainder method, then split each ``P_l``
-into static ``S_l`` and dynamic ``D_l`` slots.
+combination) and a total number of scattered protection slots, allocate an
+integer ``P_l`` per layer with the largest-remainder method.  The M4.5 schema
+folds the budget into ``B_l = fp + P_l + R``; the retired static/dynamic split
+``P_l = S_l + D_l`` is no longer produced.
 
 Strategies (``docs/KV Cache量化优化.md`` §4.5 and roadmap M2):
 
@@ -29,7 +30,7 @@ effective FP byte budget (see :func:`kivi_sink.config.fp_byte_budget`).
 from __future__ import annotations
 
 import math
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence
 
 import torch
 
@@ -40,7 +41,6 @@ __all__ = [
     "component_scores",
     "largest_remainder",
     "normalize_component",
-    "split_slots",
 ]
 
 # 输入清洗
@@ -205,30 +205,7 @@ def component_scores(
         return a_base * (1.0 + float(lambda_) * e_base)
     raise ValueError(f"unknown metric {metric!r}")
 
-# 预算P_l拆分为静态S_l(Prefil)和动态D_l(Decode)
-def split_slots(P: Sequence[int], eta: float) -> Tuple[List[int], List[int]]:
-    """Split each ``P_l`` into static ``S_l`` and dynamic ``D_l`` slots.
-
-    ``D_l = clamp(round(eta * P_l), 1, P_l)`` when ``eta > 0`` and ``P_l > 0``;
-    ``eta == 0`` yields all-static slots.  ``S_l + D_l == P_l`` always holds.
-    """
-    if not (0.0 <= eta <= 1.0):
-        raise ValueError(f"eta must be in [0, 1], got {eta}")
-    S: List[int] = []
-    D: List[int] = []
-    for total in P:
-        total = int(total)
-        if total < 0:
-            raise ValueError(f"P_l must be non-negative, got {total}")
-        if total == 0 or eta == 0:
-            dynamic = 0
-        else:
-            dynamic = min(total, max(1, int(round(eta * total))))
-        D.append(dynamic)
-        S.append(total - dynamic)
-    return S, D
-
-# 构建预算计划：组装并校验BudgetPlan
+# 构建预算计划：组装并校验 BudgetPlan (fp, R, P_l)
 def build_plan(
     model: str,
     calibration_set: str,
@@ -239,7 +216,6 @@ def build_plan(
     a_l: Optional[Sequence[float]] = None,
     e_l: Optional[Sequence[float]] = None,
     lambda_: float = 0.5,
-    eta: float = 0.1,
     force_prefix: int = 0,
     R: int = 0,
     score_mode: str = "residual",
@@ -272,20 +248,15 @@ def build_plan(
             )
         # 根据权重分配层间预算P_l
         P = largest_remainder(scores, total_budget, p_min=p_min, p_max=p_max)
-    # 将预算P_l拆分为静态S_l和动态D_l
-    S, D = split_slots(P, eta)
-    # 组装BudgetPlan并校验
+    # 组装 BudgetPlan (B_l = fp + P_l + R) 并校验
     plan = BudgetPlan(
         model=model,
         calibration_set=calibration_set,
         metric=metric,
         total_budget=total_budget,
         P=P,
-        S=S,
-        D=D,
         R=R,
         force_prefix=force_prefix,
-        eta=eta,
         lambda_=lambda_,
         score_mode=score_mode,
     )

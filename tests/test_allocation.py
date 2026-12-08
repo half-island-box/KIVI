@@ -1,5 +1,5 @@
 # coding=utf-8
-"""Unit tests for kivi_sink.allocation and kivi_sink.config (M2)."""
+"""Unit tests for kivi_sink.allocation and kivi_sink.config (M2/M4.5)."""
 
 import json
 import tempfile
@@ -13,7 +13,6 @@ from kivi_sink.allocation import (
     component_scores,
     largest_remainder,
     normalize_component,
-    split_slots,
 )
 from kivi_sink.config import (
     BudgetPlan,
@@ -102,22 +101,8 @@ class ComponentScoreTest(unittest.TestCase):
             component_scores("uniform")  # no size hint
 
 
-class SplitSlotsTest(unittest.TestCase):
-    def test_split(self):
-        static, dynamic = split_slots([10, 1, 0], eta=0.2)
-        self.assertEqual(dynamic, [2, 1, 0])
-        self.assertEqual(static, [8, 0, 0])
-
-    def test_eta_zero_is_all_static(self):
-        self.assertEqual(split_slots([5, 6], eta=0.0), ([5, 6], [0, 0]))
-
-    def test_invalid_eta(self):
-        with self.assertRaises(ValueError):
-            split_slots([1], eta=1.5)
-
-
 class BuildPlanTest(unittest.TestCase):
-    def _plan(self, metric, total=16, eta=0.25, lambda_=0.5):
+    def _plan(self, metric, total=16, lambda_=0.5):
         a_l = [0.1, 0.2, 0.3, 0.4]
         e_l = [0.4, 0.3, 0.2, 0.1]
         return build_plan(
@@ -129,7 +114,6 @@ class BuildPlanTest(unittest.TestCase):
             a_l=a_l,
             e_l=e_l,
             lambda_=lambda_,
-            eta=eta,
             force_prefix=2,
             R=8,
             score_mode="residual",
@@ -147,7 +131,10 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(len(byte_budgets), 1)
         for plan in plans:
             self.assertEqual(sum(plan.P), 16)
-            self.assertTrue(all(s + d == p for s, d, p in zip(plan.S, plan.D, plan.P)))
+            self.assertEqual(
+                plan.B, [2 + p + 8 for p in plan.P]
+            )
+            self.assertEqual(plan.B_total, sum(plan.B))
 
     def test_zero_budget(self):
         plan = build_plan(
@@ -195,7 +182,6 @@ class BudgetPlanSerialisationTest(unittest.TestCase):
             a_l=[0.1, 0.2, 0.3, 0.4],
             e_l=[0.4, 0.3, 0.2, 0.1],
             lambda_=0.5,
-            eta=0.25,
             force_prefix=2,
             R=8,
         )
@@ -204,7 +190,9 @@ class BudgetPlanSerialisationTest(unittest.TestCase):
         plan = self._plan()
         payload = plan.to_dict()
         self.assertEqual(payload["lambda"], 0.5)
-        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["schema_version"], 2)
+        self.assertEqual(payload["B"], plan.B)
+        self.assertEqual(payload["B_total"], plan.B_total)
         restored = BudgetPlan.from_dict(payload)
         self.assertEqual(restored.to_dict(), payload)
 
@@ -224,10 +212,21 @@ class BudgetPlanSerialisationTest(unittest.TestCase):
         broken.P[0] += 1
         with self.assertRaises(ValueError):
             broken.validate(num_layers=4)
-        broken = BudgetPlan.from_dict(plan.to_dict())
-        broken.S[0] += 1
-        with self.assertRaises(ValueError):
-            broken.validate(num_layers=4)
+
+    def test_reads_v1_plans_with_sd_split(self):
+        payload = self._plan().to_dict()
+        payload["schema_version"] = 1
+        payload.pop("B")
+        payload.pop("B_total")
+        payload["S"] = [max(0, p - 1) for p in payload["P"]]
+        payload["D"] = [min(1, p) for p in payload["P"]]
+        payload["eta"] = 0.1
+        migrated = BudgetPlan.from_dict(payload)
+        self.assertEqual(migrated.P, payload["P"])
+        self.assertEqual(
+            migrated.notes.get("migrated_from_schema_version"), 1
+        )
+        self.assertFalse(hasattr(migrated, "D"))
 
     def test_unknown_fields_are_rejected(self):
         payload = self._plan().to_dict()
