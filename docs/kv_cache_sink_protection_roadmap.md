@@ -1415,8 +1415,8 @@ python -m kivi_sink.bench.calibration --synthetic --mode both \
     --samples 2 --synthetic-layers 3 --max-length 16 --top-m 2 \
     --detect-prefix --prefix-k-max 4 --output /tmp/synthetic_detect.json
 
-# GPU：前缀检测回归（E1）——四个模板/BOS 用例，逐个 nohup 后台跑；
-# 完整命令见 README 的 E1 小节。
+# GPU：前缀检测回归（E1）——四个模板/BOS 用例在同一个 nohup wrapper 里
+# 串行执行；完整命令（含 GPU= 变量）见 README 的 E1 小节。
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python -m kivi_sink.bench.calibration \
     --device 7 --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode exact \

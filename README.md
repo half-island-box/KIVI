@@ -657,39 +657,45 @@ Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of t
 
 ### E1 prefix-detection regression
 
-Four calibration runs (GPU, `nohup` survives ssh disconnect) write one registry per case; keys differ because `template_hash` includes the chat-template mode, BOS handling and system prompt. Each run also computes a 1000-draw bootstrap of the detected `fp`. Per-case registry files avoid the write race when the four jobs run concurrently; the summarizer merges them. Change `GPU` to pick the card; each job loads the full 8B model, so either give the four cases different GPUs or launch them one at a time on the same card.
+Four calibration runs (GPU, detached with `nohup`) write one registry per case; keys differ because `template_hash` includes the chat-template mode, BOS handling and system prompt. Each run also computes a 1000-draw bootstrap of the detected `fp`. The four cases run **sequentially inside one background wrapper**, so a single GPU is enough; per-case registry files are still used and the summarizer merges them. Change `GPU` to pick the card.
 
 ```bash
 mkdir -p logs results/sink/m45/e1
 GPU=7        # physical GPU index (follows CUDA_VISIBLE_DEVICES)
+
+# One detached wrapper runs the four cases one after another on the same GPU.
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU="$GPU" bash -c '
+set -e
 MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
 COMMON="--device $GPU --model $MODEL --mode exact --max-length 512 --samples 8 \
     --detect-prefix --prefix-k-max 8 --prefix-tau 0.5 --prefix-theta 0.5 \
     --prefix-bootstrap 1000"
 
-# 1) default Llama-3.1-Instruct template -> expect fp=2
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
-    $COMMON --chat-template auto \
+echo "[e1] $(date -Is) default template"
+python -m kivi_sink.bench.calibration $COMMON --chat-template auto \
     --prefix-registry results/sink/m45/e1/registry_default.json \
-    --output results/sink/m45/e1/default.json > logs/e1_default.log 2>&1 &
+    --output results/sink/m45/e1/default.json > logs/e1_default.log 2>&1
 
-# 2) no chat template (BOS still added) -> expect fp=0 or 1
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
-    $COMMON --chat-template none \
+echo "[e1] $(date -Is) no chat template"
+python -m kivi_sink.bench.calibration $COMMON --chat-template none \
     --prefix-registry results/sink/m45/e1/registry_no_template.json \
-    --output results/sink/m45/e1/no_template.json > logs/e1_no_template.log 2>&1 &
+    --output results/sink/m45/e1/no_template.json > logs/e1_no_template.log 2>&1
 
-# 3) no chat template and no special tokens (no BOS) -> expect fp=0 or 1
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
-    $COMMON --chat-template none --no-special-tokens \
+echo "[e1] $(date -Is) no BOS"
+python -m kivi_sink.bench.calibration $COMMON --chat-template none --no-special-tokens \
     --prefix-registry results/sink/m45/e1/registry_no_bos.json \
-    --output results/sink/m45/e1/no_bos.json > logs/e1_no_bos.log 2>&1 &
+    --output results/sink/m45/e1/no_bos.json > logs/e1_no_bos.log 2>&1
 
-# 4) system-prompt template -> rerun detection; the registry key must change
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
-    $COMMON --chat-template always --system-prompt "You are a helpful assistant." \
+echo "[e1] $(date -Is) system prompt"
+python -m kivi_sink.bench.calibration $COMMON --chat-template always \
+    --system-prompt "You are a helpful assistant." \
     --prefix-registry results/sink/m45/e1/registry_system.json \
-    --output results/sink/m45/e1/system.json > logs/e1_system.log 2>&1 &
+    --output results/sink/m45/e1/system.json > logs/e1_system.log 2>&1
+
+echo "[e1] $(date -Is) all done"
+' > logs/e1_all.log 2>&1 &
+
+echo "E1 started; progress: tail -f logs/e1_all.log"
 
 # After all four finish (CPU): check expectations, bootstrap stability and keys.
 python scripts/e1_prefix_regression.py \
