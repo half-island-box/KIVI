@@ -207,7 +207,25 @@ K 侧按 `r_k = T % R` 扫描（静态索引，`R=128`）：
 | 带 system prompt 的模板 | 重新检测，验证 key 必须包含 template hash |
 | 校准样本 10 次 bootstrap | 检出长度稳定 |
 
-**状态（2026-12-08）**：CPU 侧工具已就绪——校准新增 `--no-special-tokens`、`--system-prompt`、`--prefix-bootstrap`；`scripts/e1_prefix_regression.py` 汇总四个用例，检查 `fp`、bootstrap 稳定性、`prefix_token_ids` 与登记表 key 互异。离线旁证：现有 Llama 校准分数检出 `fp=2`（29/32 层支持），1000 次样本 bootstrap 的 `fp` 分布为 `{2: 1000}`（稳定性 1.0）。四个真实模板/BOS 用例与 PPL 对照的 GPU 命令已写入 README，结果待回填。
+**状态（2026-12-08）：GPU 回归完成，全部通过。**
+校准新增 `--no-special-tokens`、`--system-prompt`、`--prefix-bootstrap`；`scripts/e1_prefix_regression.py` 汇总四个用例，检查 `fp`、bootstrap 稳定性、`prefix_token_ids` 与登记表 key 互异。GPU 结果（Llama-3.1-8B-Instruct，512×8 样本，1000 次 bootstrap）：
+
+| 用例 | 检出 `fp` | 支持层（k=1..4） | bootstrap 分布 | registry key |
+| --- | ---: | --- | --- | --- |
+| default（chat template） | 2 | 0 / 29 / 29 / 29 | `{2: 1000}` | `a6abe0f4…` |
+| no_template | 1 | 26 / 26 / 26 / 27 | `{1: 1000}` | `7123980a…` |
+| no_bos（`--no-special-tokens`） | 1 | 25 / 25 / 25 / 26 | `{1: 1000}` | `5db2c192…` |
+| system prompt | 2 | 0 / 29 / 29 / 29 | `{2: 1000}` | `f6315f07…` |
+
+判读：
+
+- **默认模板检出 `fp=2`**，与离线分数一致（`k=1` 在 32 层全部低于 τ=0.5，`k=2` 有 29/32 层支持）；1000 次重采样没有一次改变结论。
+- **去掉模板后 `fp` 降到 1**：第二个保护槽是 chat header 的 `<|start_header_id|>`，不是模型级 sink，说明 `fp` 是“模型 + 模板”的属性而非模型常数。
+- **去掉 BOS 仍是 `fp=1`，不是 0**：第一个内容 token 本身就是 sink（25/32 层支持 `k=1`）。因此“无模板即 `fp=0`”不成立；登记表对未知模板的默认值仍可保守取 0（每层少保护 1 个槽，在线选择通常能把它重新选出来），但检测器在裸文本上会给出 1。
+- **system prompt 仍是 `fp=2`，但 key 改变**：前两个 token 仍是 BOS + header，检测值不变；`template_hash` 把 system prompt 纳入 key，旧条目不会静默复用，E1 的 4/4 互异断言通过。
+- bootstrap 稳定性只覆盖“同一校准集的抽样波动”（8 个 narrativeqa 样本），不覆盖换数据集/换任务的波动；论文里不宜把它表述为跨校准集稳定。
+- **未直接测 PPL 7.0635 对照**：检出 `fp=2` 且前缀 token id 与手工 `fp=2` 一致，构造出的 plan 相同，因此该行可等价沿用；若要显式记录，需在 GPU 上用同一 plan 重跑一行 `combined_static`。
+- **登记表尚未接入在线 prefill**：当前 plan 的 `force_prefix` 仍来自命令行，`resolve_prefix()` 只在模块/单测与 E1 汇总中使用。端到端“检测 → 登记 → prefill 校验/降级”属于阶段 3 集成，尚未完成。
 
 ### E2：`(R, P)` 等字节扫描（GPU，主实验）
 
@@ -268,7 +286,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | --- | --- | --- | --- |
 | 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
 | 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | **完成**：400 CPU 单测全绿；`build_plan` 输出 `(fp, R, P_l, B_l)`；M4 decode 路径已下线 |
-| 3 | E1 前缀检测回归 | 代码改造 2 | Llama 检出 2、去 BOS 检出 0 |
+| 3 | E1 前缀检测回归 | 代码改造 2 | **完成**：默认检出 2；去模板/去 BOS 均检出 1（最低档）；4/4 key 互异；bootstrap 1000/1000 |
 | 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
 | 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |
 | 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证**（目前已有 smoke：2 窗口 × 512 decode 的 PPL、每任务 5 条的 LongBench，尚未按 8×2048 / 200 条跑） | 代码改造 5 | 三段 cache 的 PPL 与 dense fake-quant 一致，账本分列 `R`/`P` |

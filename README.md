@@ -714,7 +714,7 @@ python scripts/e1_prefix_regression.py \
 python -m unittest tests.test_e1_prefix_regression -v
 ```
 
-GPU status: commands are ready; the four calibrations and the summarizer have not yet been run on the GPU host. CPU-side evidence already available: the existing Llama-3.1 calibration scores detect `fp=2` with 29/32 layers supporting `k=2`, and a 1000-draw sample bootstrap gives `{2: 1000}` (stability 1.0).
+Result (2026-12-08, GPU): **4/4 pass** — default `fp=2` (29/32 layers support `k=2`), no_template `fp=1`, no_bos `fp=1`, system prompt `fp=2`; every case is 1000/1000 stable under bootstrap, and the four registry keys are distinct. Two findings worth keeping: `fp` drops from 2 to 1 when the chat header is removed (the second slot is the template header, not a model-level sink), and removing BOS still leaves `fp=1` (the first content token is a sink), so a bare-text fallback of 0 is not what the detector reports. See `results/sink/m45/e1/summary.md` and the [pivot note](docs/project_pivot.md) §5.
 
 ### M5 logical dual-pool cache and segmented attention (prototype)
 

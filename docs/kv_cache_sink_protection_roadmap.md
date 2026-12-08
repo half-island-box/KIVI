@@ -1388,7 +1388,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 ### 验收标准
 
 - [x] E0 重叠诊断：`R=128`、`T=512` 下 V 侧静态索引重叠 46.56% > 5%，确认阶段 3 按侧排除残差窗（2026-12-08）；
-- [x] Llama-3.1 自动检出 `fp=2`（现有 8 样本校准分数，支持层 29/32）；E1 的四个真实模板/BOS 用例已备好 nohup 命令与汇总脚本，GPU 结果与 PPL 对照待回填；
+- [x] E1 GPU 回归 4/4 通过：default 检出 `fp=2`（29/32 层支持）、no_template / no_bos 检出 `fp=1`、system 检出 `fp=2`，四个用例 bootstrap 均 1000/1000，4 个 registry key 互异；PPL 7.0635 由相同 `fp` 与前缀 token id 等价沿用（显式重跑可选）；
 - [x] 登记表在换模板时不会误用旧值（key 含 `template_hash` / `calibration_hash`；单测与 E1 汇总脚本均检查 key 互异）；
 - [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
 - [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；

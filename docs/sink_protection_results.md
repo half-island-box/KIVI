@@ -488,3 +488,30 @@ K 侧（静态索引，`R=128`）：`T=320/384/448/480/512` 对应 `r_k=64/0/64/
 - 局限：单条校准序列的冻结索引 + fake-quant 逻辑槽，任务侧收益仍需 E2/E4 复现；`R` 同时改变 K 块量化粒度（pivot §6.1）。
 
 **产物**：`results/sink/m45/e0/overlap_{method,prefix256,static,static_k_t_sweep,prefix256_k_t_sweep}.{json,md}`。
+
+---
+
+## M4.5：E1 前缀检测回归（2026-12-08）
+
+**脚本**：`kivi_sink/prefix_registry.py:detect_prefix[_bootstrap]` + `scripts/e1_prefix_regression.py`（CPU 汇总）；四个 GPU 校准用例各写一个 registry，汇总时合并。
+**口径**：Llama-3.1-8B-Instruct，`--mode exact --max-length 512 --samples 8`，`k_max=8, τ=0.5, θ=0.5`（需 ≥16/32 层支持），每个用例 1000 次 bootstrap。
+
+| 用例 | 检出 `fp` | 支持层（k=1..4） | bootstrap | registry key |
+| --- | ---: | --- | --- | --- |
+| default（chat template） | 2 | 0 / 29 / 29 / 29 | `{2: 1000}` | `a6abe0f4…` |
+| no_template | 1 | 26 / 26 / 26 / 27 | `{1: 1000}` | `7123980a…` |
+| no_bos（`--no-special-tokens`） | 1 | 25 / 25 / 25 / 26 | `{1: 1000}` | `5db2c192…` |
+| system prompt | 2 | 0 / 29 / 29 / 29 | `{2: 1000}` | `f6315f07…` |
+
+`e1_prefix_regression.py` 的 26 项检查全部通过：`fp` 符合期望、token id 长度、bootstrap 稳定性与 `matches_full`、registry 条目/值、4 个 key 与 4 个 template hash 互异。
+
+### 判读
+
+- **`fp` 是“模型 + 模板”属性**：默认模板为 2，去掉 chat header 后降为 1，说明第二个槽是 `<|start_header_id|>` 而不是模型级 sink。
+- **去 BOS 不是 `fp=0`**：裸文本的第一个内容 token 仍是 sink（25/32 层支持 `k=1`），检测器给出 1。登记表对未知模板的保守默认值可以仍是 0（少 1 槽/层，在线选择可重选），但不应把“无模板”等同于 0。
+- **system prompt 不改 `fp` 但改 key**：前两个 token 仍是 BOS + header，检测值 2；`template_hash` 纳入 system prompt 后 key 不同，旧条目不会被静默复用。
+- **稳定性只覆盖抽样波动**：1000 次 bootstrap 都基于同一组 8 个 narrativeqa 样本，不覆盖换校准集/任务的波动。
+- **未直接测 PPL**：默认用例检出 `fp=2` 且前缀 token id 与手工 `fp=2` 相同，plan 等价，7.0635 可沿用；如需显式证据，用同一 plan 重跑一行 `combined_static`。
+- **尚未端到端接入**：plan 的 `force_prefix` 仍来自命令行，`resolve_prefix()` 未进入在线 prefill；检测→登记→prefill 校验/降级属于阶段 3。
+
+**产物**：`results/sink/m45/e1/{default,no_template,no_bos,system}.json`、`registry_*.json`、`summary.{json,md}`（`summary.md` 已入库）。
