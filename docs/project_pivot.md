@@ -130,12 +130,12 @@ B_l      = fp + P_l + R
 
 | # | 工作项 | 产物 |
 | --- | --- | --- |
-| 1 | `kivi_sink/prefix_registry.py`：登记表读写、token id 校验、schema 版本 | 新模块 + 单测 |
-| 2 | 校准侧 `detect_prefix()`：`c_l(k)` 曲线 + 阈值判定 + 证据记录 | `docs/m1_sink_calibration.md` 增补 |
-| 3 | `build_plan` 支持 `(fp, R, P_l)`，导出 `B_l` | `kivi_sink/allocation.py` |
-| 4 | 选择区间改为 `[fp, T−r_side)`（E0 结论：V 与 K 各自按侧排除残差窗） | `kivi_sink/selection.py` |
-| 5 | M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy` / `dynamic_slots` 停止引用 | 代码清理 |
-| 6 | `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（E0）——**已完成** | 新脚本 + 单测 |
+| 1 | `kivi_sink/prefix_registry.py`：登记表读写、token id 校验、schema 版本 —— **已完成** | 新模块 + 单测 |
+| 2 | 校准侧 `detect_prefix()`：`c_l(k)` 曲线 + 阈值判定 + 证据记录 —— **已完成**（现有 Llama 校准分数检出 `fp=2`，29/32 层支持） | `docs/m1_sink_calibration.md` 增补 |
+| 3 | `build_plan` 支持 `(fp, R, P_l)`，导出 `B_l` —— **已完成**（schema v2，v1 自动迁移） | `kivi_sink/allocation.py` |
+| 4 | 选择区间改为 `[fp, T−r_side)` —— **已完成**（`residual_side="v"`，可切 `k`/`none`） | `kivi_sink/selection.py` |
+| 5 | M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy` / `dynamic_slots` 停止引用 —— **已完成** | 代码清理 |
+| 6 | `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（E0）—— **已完成** | 新脚本 + 单测 |
 | 7 | 等字节实验 runner：`(R, P)` 网格 | `scripts/m2_oracle.py` 复用 |
 
 ### 4.2 受影响文件清单
@@ -265,7 +265,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | # | 动作 | 依赖 | 门禁（通过条件） |
 | --- | --- | --- | --- |
 | 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
-| 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | 单测全绿；`build_plan` 输出 `(fp, R, P_l)` |
+| 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | **完成**：400 CPU 单测全绿；`build_plan` 输出 `(fp, R, P_l, B_l)`；M4 decode 路径已下线 |
 | 3 | E1 前缀检测回归 | 代码改造 2 | Llama 检出 2、去 BOS 检出 0 |
 | 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
 | 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |

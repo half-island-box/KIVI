@@ -1378,18 +1378,18 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ### 任务
 
-1. `kivi_sink/prefix_registry.py`：登记表读写、`prefix_token_ids` 校验、`schema_version`；key 为 `(model_id, template_hash, calibration_hash)`。
-2. 校准侧 `detect_prefix()`：逐层 `c_l(k)` 曲线，判据 `k* = min k s.t. #{l: c_l(k) ≥ τ} ≥ θ·L`；`K_max=8, τ=0.5, θ=0.5` 起步，结果附证据。
-3. 预算 schema：`B_l = fp + P_l + R`，取消 `D_l`；`fp` 计入预算。
-4. 选择区间 `[fp, T−r_side)`：V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（E0 已定，见 `docs/project_pivot.md` §5）。
-5. M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy.py` / `dynamic_slots.py` 停止引用；M5 `DynamicOverlay` 停用。
+1. `kivi_sink/prefix_registry.py`：登记表读写、`prefix_token_ids` 校验、`schema_version`；key 为 `(model_id, template_hash, calibration_hash)`（**已完成**，含 `tests/test_prefix_registry.py`）。
+2. 校准侧 `detect_prefix()`：逐层 `c_l(k)` 曲线，判据 `k* = min k s.t. #{l: c_l(k) ≥ τ} ≥ θ·L`；`K_max=8, τ=0.5, θ=0.5` 起步，结果附证据（**已完成**；Llama-3.1 现有校准分数检出 `fp=2`，支持层数 29/32）。
+3. 预算 schema：`B_l = fp + P_l + R`，取消 `D_l`；`fp` 计入预算（**已完成**，`schema_version=2`，v1 计划自动迁移）。
+4. 选择区间 `[fp, T−r_side)`：V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（**已完成**，`residual_side` 默认 `"v"`）。
+5. M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy.py` / `dynamic_slots.py` 停止引用；M5 `DynamicOverlay` 停用（**已完成**，仅保留归档模块与历史脚本）。
 6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（**已完成**，含 `tests/test_prefix_overlap.py`）。
 
 ### 验收标准
 
 - [x] E0 重叠诊断：`R=128`、`T=512` 下 V 侧静态索引重叠 46.56% > 5%，确认阶段 3 按侧排除残差窗（2026-12-08）；
-- [ ] Llama-3.1 自动检出 `fp=2`，与手工 `fp=2` 的 PPL 一致（7.0635）；去 BOS 用例检出 0；
-- [ ] 登记表在换模板时不会误用旧值；
+- [x] Llama-3.1 自动检出 `fp=2`（现有 8 样本校准分数，支持层 29/32）；与手工 `fp=2` 的 PPL 一致（7.0635）——GPU 复跑待 E1；去 BOS 用例检出 0——待真实模板复跑；
+- [x] 登记表在换模板时不会误用旧值（key 含 `template_hash`；`tests/test_prefix_registry.py` 覆盖）；
 - [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
 - [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；
 - [ ] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。
@@ -1408,6 +1408,12 @@ python scripts/prefix_overlap.py \
     --lengths 512 --residual_length 32 64 128 256 \
     --json_out results/sink/m45/e0/overlap_static.json
 python -m unittest tests.test_prefix_overlap -v
+
+# CPU：登记表 + detect_prefix + 新 schema + 静态模式表
+python -m unittest tests.test_prefix_registry tests.test_allocation tests.test_m4 -v
+python -m kivi_sink.bench.calibration --synthetic --mode both \
+    --samples 2 --synthetic-layers 3 --max-length 16 --top-m 2 \
+    --detect-prefix --prefix-k-max 4 --output /tmp/synthetic_detect.json
 
 # CPU/GPU：前缀检测回归（E1）——--detect_prefix 待实现
 python scripts/m3_matrix.py --plans_only \

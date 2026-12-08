@@ -300,6 +300,18 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --output results/sink/calibration/llama31_both_prefix2.json \
     > logs/llama31_both_prefix2.log 2>&1 &
 
+# M4.5 prefix detection (E1): build the c_l(k) curve, pick the smallest k
+# supported by >= theta*L layers, and register it under
+# (model_id, template_hash, calibration_hash).
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.bench.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode exact --max-length 512 --samples 8 \
+    --detect-prefix --prefix-k-max 8 --prefix-tau 0.5 --prefix-theta 0.5 \
+    --prefix-registry results/sink/prefix_registry.json \
+    --output results/sink/calibration/llama31_detect.json \
+    > logs/llama31_detect.log 2>&1 &
+
 # Evaluate M1 metrics (A_l heterogeneity, stability, proxy correlation, CI width)
 # and print pass/warn checks; works on any calibration JSON
 python -m kivi_sink.bench.report \
@@ -503,7 +515,7 @@ flowchart LR
     SIM["m4_simulate.py<br/>CPU state transitions"] --> PROTO
 ```
 
-Modes: `kivi_default`, `combined_static`, `dynamic_immediate` (`obs_window=0` ablation), `dynamic_threshold`, `dynamic_score_rank` (main M4 method), `dynamic_key_norm` (proxy diagnostic, never a control). `--decode_obs_window N` overrides the default window for `dynamic_threshold` / `dynamic_score_rank` / `dynamic_key_norm` (the immediate ablation stays at 0); the roadmap M4 section has the 16/32/64 sweep commands.
+Modes after the M4.5 cleanup: only the static family `kivi_default` and `combined_static` remains. The `dynamic_*` modes are retired, and any non-default `--decode_threshold` / `--decode_obs_window` / `--decode_score_decay` / `--decode_reorder_every` now fails loudly instead of silently running static. The historical dynamic results below are kept as the archived negative result.
 
 **Latest GPU results (2026-12-07).** Two batches, both on Llama-3.1-8B-Instruct with KIVI 2-bit (group 32, residual 128).
 
@@ -566,7 +578,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --device 4 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --fp16_json results/sink/ppl/llama31_fp16.json \
-    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank,dynamic_key_norm \
+    --modes kivi_default,combined_static \
     --out_dir results/sink/m4 --resume > logs/m4_ppl.log 2>&1 &
 
 # GSM8K long output (start with a 200-sample subset).
@@ -575,7 +587,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 4 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-    --modes kivi_default,combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --modes kivi_default,combined_static \
     --limit 200 --max_new_tokens 256 --prefill_chunk 512 --stop_at_question \
     --out_dir results/sink/m4 --resume > logs/m4_gsm8k.log 2>&1 &
 # --stop_at_question is on by default.  The 5-shot stream otherwise continues
@@ -588,7 +600,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 4 --k_bits 2 --v_bits 2 \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-    --modes combined_static,dynamic_immediate,dynamic_threshold,dynamic_score_rank \
+    --modes kivi_default,combined_static \
     --tasks samsum,multi_news,qmsum,lcc,repobench-p \
     --max_samples 50 --max_length 4096 --prefill_chunk 512 \
     --out_dir results/sink/m4 --resume > logs/m4_longbench.log 2>&1 &
@@ -597,9 +609,15 @@ python eval_long_bench.py --model <run_name>   # run_name is printed by the runn
 
 Outputs: `results/sink/m4/{matrix.json,gsm8k.json,longbench.json,plans/,runs/,summaries/}` and `pred/<run_name>/`. See the [M4 notes](docs/m4_decode_policy.md) (Chinese) for the state machine, one-way rules, policy definitions, counters and limitations.
 
-### M4.5 FP-budget split: E0 overlap diagnostic
+### M4.5 FP-budget split: prefix registry, residual-aware selection, E0
 
-The pivot rewrites the budget as `B_l = fp + P_l + R`. E0 measures how many of the protected prefill slots already sit inside KIVI's FP residual window and are therefore wasted. `scripts/prefix_overlap.py` is CPU-only: run records do not persist per-token indices, so it reads either the frozen static selection (`query_fraction=0.25`, the only persisted real indices) or reconstructs online selections from per-position calibration scores + the plan.
+The pivot rewrites the budget as `B_l = fp + P_l + R`; the plan schema (`schema_version=2`) now stores `(force_prefix, R, P_l)` and exports `B_l`/`B_total`. The retired `S_l/D_l` split is still readable (v1 plans migrate by taking `P_l = S_l + D_l`). New modules:
+
+- `kivi_sink/prefix_registry.py`: `detect_prefix()` (`c_l(k)` curve + threshold rule), registry read/write, token-id validation and template/calibration hashes;
+- residual-aware selection: `LayerOptions.residual_side` (default `"v"`, also covers K's smaller tail) removes `[T - r_side, T)` from the eligible interval; `--residual_side none` restores the pre-M4.5 `[fp, T)` behaviour;
+- M4 code is off the main path: `bench/m4.py` only exposes `kivi_default` / `combined_static`, and non-default decode flags are rejected.
+
+E0 measures how many of the protected prefill slots already sit inside KIVI's FP residual window and are therefore wasted. `scripts/prefix_overlap.py` is CPU-only: run records do not persist per-token indices, so it reads either the frozen static selection (`query_fraction=0.25`, the only persisted real indices) or reconstructs online selections from per-position calibration scores + the plan.
 
 ```bash
 # Primary: frozen static indices, T=512, R sweep.
@@ -622,7 +640,17 @@ python scripts/prefix_overlap.py \
     --lengths 320 384 448 480 512 --residual_length 128 \
     --json_out results/sink/m45/e0/overlap_static_k_t_sweep.json
 
-python -m unittest tests.test_prefix_overlap -v
+python -m unittest tests.test_prefix_overlap tests.test_prefix_registry -v
+
+# E2 equal-byte (R, P) run; residual_side defaults to "v" (E0 decision).
+# --total_budget is the model-level P_total (P_l = total_budget / L); R is separate.
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --residual_length 64 --total_budget 2048 --force_prefix 0 \
+    --residual_side v --windows 8 --decode_length 2048 \
+    --json_out results/sink/m45/r64_p64.json > logs/m45_r64_p64.log 2>&1 &
 ```
 
 Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
