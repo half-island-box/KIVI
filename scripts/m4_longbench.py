@@ -61,6 +61,12 @@ from kivi_sink.bench.m4 import (  # noqa: E402
     mode_metadata,
 )
 from kivi_sink.metrics import collect_decode_metrics  # noqa: E402
+from kivi_sink.prefix_runtime import (  # noqa: E402
+    apply_prefix_to_model,
+    merge_prefix_stats,
+    resolve_prefix_entry_from_args,
+    validate_entry_against_options,
+)
 from kivi_sink.prototype import disable_fake_quant, enable_fake_quant  # noqa: E402
 
 DEFAULT_TASKS = ("samsum", "multi_news", "qmsum", "lcc", "repobench-p")
@@ -146,6 +152,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="M4.5 residual-aware selection bound; 'v' also covers K's tail",
     )
     parser.add_argument("--prefill_chunk", type=int, default=512)
+    parser.add_argument("--prefix_registry", default=None)
+    parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
 
@@ -300,11 +308,19 @@ def main(argv=None) -> int:
     head_dim = int(config.hidden_size // config.num_attention_heads)
     data_source = args.data_source or args.model_source
     _log(f"loaded {args.model_name_or_path} ({num_layers} layers) on {device}")
+    prefix_entry = resolve_prefix_entry_from_args(args)
 
     rows = []
     for mode in modes:
         options = _options_for_mode(mode, plan, args, num_layers)
         patched = mode.prefill != "none"
+        args.prefix_entry = (
+            prefix_entry
+            if patched
+            and prefix_entry is not None
+            and plan.force_prefix == prefix_entry.fp
+            else None
+        )
         effective_bits = args.k_bits
         run_name = _run_name(args, mode.key, effective_bits)
         pred_dir = Path(args.output_root) / run_name
@@ -314,6 +330,11 @@ def main(argv=None) -> int:
             "model_source": args.model_source,
             "mode": mode.key,
             "plan_fingerprint": fingerprint,
+            "prefix_key": (
+                args.prefix_entry.key
+                if getattr(args, "prefix_entry", None) is not None
+                else None
+            ),
             "k_bits": args.k_bits,
             "v_bits": args.v_bits,
             "group_size": args.group_size,
@@ -335,10 +356,21 @@ def main(argv=None) -> int:
         except ValueError as exc:
             raise SystemExit(f"[resume] {exc}") from exc
 
+        mode_prefix_stats = None
         if patched:
+            validate_entry_against_options(options, args.prefix_entry)
             enable_fake_quant(model, options)
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
+
+        def _prefix_hook(model, input_ids, _entry=args.prefix_entry):
+            nonlocal mode_prefix_stats
+            if _entry is not None:
+                mode_prefix_stats = merge_prefix_stats(
+                    mode_prefix_stats,
+                    apply_prefix_to_model(model, _entry, input_ids),
+                )
+
         longbench.seed_everything(args.seed)
         task_results = {}
         for task in tasks:
@@ -375,6 +407,7 @@ def main(argv=None) -> int:
                     model_name,
                     start_index=done,
                     out_file=handle,
+                    pre_forward=_prefix_hook,
                 )
             task_results[task] = {"samples": len(data), "skipped": False}
 
@@ -396,6 +429,7 @@ def main(argv=None) -> int:
                     head_dim=head_dim,
                 ),
                 "decode_metrics": metrics,
+                "prefix": mode_prefix_stats,
             }
         )
         _log(f"{mode.key}: predictions at {pred_dir}")
@@ -407,6 +441,11 @@ def main(argv=None) -> int:
         "model": args.model_name_or_path,
         "plan": plan.to_dict(),
         "plan_fingerprint": fingerprint,
+        "prefix": (
+            {"key": prefix_entry.key, **prefix_entry.to_dict()}
+            if prefix_entry is not None
+            else None
+        ),
         "contract": {
             "k_bits": args.k_bits,
             "v_bits": args.v_bits,

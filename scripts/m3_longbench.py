@@ -142,6 +142,8 @@ def build_parser() -> argparse.ArgumentParser:
         default="v",
         help="M4.5 residual-aware selection bound",
     )
+    parser.add_argument("--prefix_registry", default=None)
+    parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
     parser.add_argument("--seed", type=int, default=42)
@@ -292,6 +294,16 @@ def main(argv=None) -> int:
     args.head_dim = int(config.hidden_size // config.num_attention_heads)
     _log(f"loaded {args.model_name_or_path} ({num_layers} layers) on {device}")
 
+    from kivi_sink.prefix_runtime import (
+        apply_prefix_to_model,
+        merge_prefix_stats,
+        resolve_prefix_entry_from_args,
+        validate_entry_against_options,
+    )
+
+    prefix_entry = resolve_prefix_entry_from_args(args)
+    args.prefix_entry = None
+
     plan = None
     options = None
     static_positions = None
@@ -342,6 +354,12 @@ def main(argv=None) -> int:
         )
         from kivi_sink.prototype import enable_fake_quant
 
+        args.prefix_entry = (
+            prefix_entry
+            if prefix_entry is not None and spec.force_prefix == prefix_entry.fp
+            else None
+        )
+        validate_entry_against_options(options, args.prefix_entry)
         enable_fake_quant(model, options)
         _log(
             f"patched fake-quant protection: budget={spec.total_budget}, "
@@ -357,6 +375,11 @@ def main(argv=None) -> int:
         "model_name_or_path": args.model_name_or_path,
         "model_source": args.model_source,
         "method": args.method,
+        "prefix_key": (
+            args.prefix_entry.key
+            if getattr(args, "prefix_entry", None) is not None
+            else None
+        ),
         "k_bits": 16 if args.method == "fp16" else args.k_bits,
         "v_bits": 16 if args.method == "fp16" else args.v_bits,
         "group_size": args.group_size,
@@ -378,6 +401,16 @@ def main(argv=None) -> int:
         load_or_write_meta(str(meta_path), meta, resume=args.resume)
     except ValueError as exc:
         raise SystemExit(f"[resume] {exc}") from exc
+
+    prefix_stats = None
+
+    def _prefix_hook(model, input_ids, _entry=args.prefix_entry):
+        nonlocal prefix_stats
+        if _entry is not None:
+            prefix_stats = merge_prefix_stats(
+                prefix_stats,
+                apply_prefix_to_model(model, _entry, input_ids),
+            )
 
     longbench.seed_everything(args.seed)
     results = {}
@@ -413,6 +446,7 @@ def main(argv=None) -> int:
                 model_name,
                 start_index=done,
                 out_file=handle,
+                pre_forward=_prefix_hook,
             )
         results[task] = {"path": str(out_path), "samples": len(data), "skipped": False}
 
@@ -423,6 +457,11 @@ def main(argv=None) -> int:
         "pred_dir": str(pred_dir),
         "eval_command": f"python eval_long_bench.py --model {run_name}",
         "method": args.method,
+        "prefix": (
+            {"key": prefix_entry.key, "stats": prefix_stats}
+            if prefix_entry is not None
+            else None
+        ),
         "meta": meta,
         "tasks": results,
     }

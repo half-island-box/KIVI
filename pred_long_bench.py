@@ -62,6 +62,7 @@ def get_pred(
     model_name,
     start_index=0,
     out_file=None,
+    pre_forward=None,
 ):
     preds = []
     # HuggingFace Dataset.__getitem__ with a slice returns a dict of columns,
@@ -80,6 +81,8 @@ def get_pred(
             prompt = build_chat(tokenizer, prompt, model_name)
         input = tokenizer(prompt, truncation=False, return_tensors="pt").to(device)
         context_length = input.input_ids.shape[-1]
+        if pre_forward is not None:
+            pre_forward(model, input.input_ids)
         if dataset == "samsum": # prevent illegal output on samsum (model endlessly repeat "\nDialogue"), might be a prompting issue
             output = model.generate(
                 **input,
