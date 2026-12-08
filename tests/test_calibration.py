@@ -9,12 +9,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 
 from kivi_sink.bench.calibration import (
     EVAL_TASKS,
     KProjCapture,
+    _maybe_chat_template,
+    _tokenize_text,
     build_arg_parser,
     load_calibration_records,
     main,
@@ -39,6 +42,50 @@ class _ToyModel(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.layers = torch.nn.ModuleList([_ToyLayer(), _ToyLayer()])
+
+
+class _StubTokenizer:
+    def __init__(self):
+        self.chat_template = "TEMPLATE"
+        self.calls = []
+        self.messages = None
+
+    def __call__(self, text, **kwargs):
+        self.calls.append((text, kwargs))
+        return SimpleNamespace(
+            input_ids=torch.zeros(1, 3, dtype=torch.long),
+            attention_mask=torch.ones(1, 3, dtype=torch.long),
+        )
+
+    def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=True):
+        self.messages = messages
+        return "TEMPLATED:" + messages[-1]["content"]
+
+
+class TokenizationTest(unittest.TestCase):
+    def test_no_special_tokens_flag(self):
+        tokenizer = _StubTokenizer()
+        args = SimpleNamespace(max_length=16, no_special_tokens=True)
+        _tokenize_text("hello", tokenizer, args)
+        self.assertFalse(tokenizer.calls[0][1]["add_special_tokens"])
+        args.no_special_tokens = False
+        _tokenize_text("hello", tokenizer, args)
+        self.assertTrue(tokenizer.calls[1][1]["add_special_tokens"])
+
+    def test_system_prompt_changes_template_messages(self):
+        tokenizer = _StubTokenizer()
+        text = _maybe_chat_template(
+            "question", tokenizer, "llama-3-instruct", "always",
+            system_prompt="be concise",
+        )
+        self.assertEqual(text, "TEMPLATED:question")
+        self.assertEqual(tokenizer.messages[0]["role"], "system")
+        self.assertEqual(tokenizer.messages[0]["content"], "be concise")
+        self.assertEqual(tokenizer.messages[1]["role"], "user")
+
+    def test_system_prompt_requires_template(self):
+        with self.assertRaises(ValueError):
+            _maybe_chat_template("q", _StubTokenizer(), "m", "none", system_prompt="s")
 
 
 class KProjCaptureTest(unittest.TestCase):

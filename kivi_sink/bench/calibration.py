@@ -95,7 +95,9 @@ from kivi_sink.prefix_registry import (
     PrefixRegistry,
     compute_calibration_hash,
     detect_prefix,
+    detect_prefix_bootstrap,
     hash_text,
+    registry_key,
 )
 from kivi_sink.sink_score import (
     aggregate_layer_statistics,
@@ -312,21 +314,50 @@ def load_calibration_records(args: argparse.Namespace) -> List[Dict[str, str]]:
 
 
 def _maybe_chat_template(
-    text: str, tokenizer, model_name: Optional[str], mode: str
+    text: str,
+    tokenizer,
+    model_name: Optional[str],
+    mode: str,
+    system_prompt: Optional[str] = None,
 ) -> str:
     """Mirror the LongBench entry point's Llama-3-Instruct chat template."""
     if mode == "none":
+        if system_prompt:
+            raise ValueError(
+                "--system-prompt requires a chat template (--chat-template "
+                "auto/always), not 'none'"
+            )
         return text
     should_apply = mode == "always"
     if mode == "auto":
         lowered = (model_name or "").lower()
         should_apply = "llama-3" in lowered and "instruct" in lowered
     if not should_apply:
+        if system_prompt:
+            raise ValueError(
+                "--system-prompt requires the chat template to be applied; "
+                "use --chat-template always"
+            )
         return text
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": text})
     return tokenizer.apply_chat_template(
-        [{"role": "user", "content": text}],
+        messages,
         tokenize=False,
         add_generation_prompt=True,
+    )
+
+
+def _tokenize_text(text: str, tokenizer, args: argparse.Namespace):
+    """Tokenize one calibration text, optionally without special tokens (E1)."""
+    return tokenizer(
+        text,
+        truncation=True,
+        max_length=args.max_length,
+        return_tensors="pt",
+        add_special_tokens=not bool(getattr(args, "no_special_tokens", False)),
     )
 
 
@@ -406,14 +437,13 @@ def _collect_model_scores(
     try:
         for record in texts:
             text = _maybe_chat_template(
-                record["text"], tokenizer, args.model, args.chat_template
+                record["text"],
+                tokenizer,
+                args.model,
+                args.chat_template,
+                getattr(args, "system_prompt", None),
             )
-            encoded = tokenizer(
-                text,
-                truncation=True,
-                max_length=args.max_length,
-                return_tensors="pt",
-            )
+            encoded = _tokenize_text(text, tokenizer, args)
             input_ids = encoded.input_ids.to(device)
             attention_mask = encoded.attention_mask.to(device)
             num_tokens = int(input_ids.shape[1])
@@ -505,15 +535,23 @@ def _collect_model_scores(
             "use longer calibration texts"
         )
 
+    template_marker = (
+        f"mode={getattr(args, 'chat_template', 'auto')};"
+        f"bos={'off' if getattr(args, 'no_special_tokens', False) else 'on'};"
+        f"system={getattr(args, 'system_prompt', None) or ''};"
+        f"template={getattr(tokenizer, 'chat_template', '') or 'none'}"
+    )
     metadata: Dict[str, object] = {
         "model_path": path,
         "num_decoder_layers": int(model.config.num_hidden_layers),
         "dtype": str(dtype),
-        # Registry key component: changing the template must invalidate fp.
-        "template_hash": hash_text(
-            str(getattr(tokenizer, "chat_template", "") or "none")
-        ),
+        # Registry key component: changing the template, BOS handling or
+        # system prompt must invalidate fp.
+        "template_hash": hash_text(template_marker),
+        "template_marker": template_marker,
         "chat_template_mode": str(getattr(args, "chat_template", "auto")),
+        "no_special_tokens": bool(getattr(args, "no_special_tokens", False)),
+        "system_prompt": getattr(args, "system_prompt", None),
     }
     del model
     if device.type == "cuda":
@@ -971,20 +1009,47 @@ def _summarize(
 
     prefix_detection = None
     if getattr(args, "detect_prefix", False) and has_exact:
-        prefix_detection = detect_prefix(
-            [
-                {layer: result.exact[layer] for layer in exact_layers}
-                for result in results
-                if result.exact is not None
-            ],
+        sample_scores = [
+            {layer: result.exact[layer] for layer in exact_layers}
+            for result in results
+            if result.exact is not None
+        ]
+        detection_kwargs = dict(
             k_max=int(getattr(args, "prefix_k_max", DEFAULT_PREFIX_K_MAX)),
             tau=float(getattr(args, "prefix_tau", DEFAULT_PREFIX_TAU)),
             theta=float(getattr(args, "prefix_theta", DEFAULT_PREFIX_THETA)),
             aggregate=str(getattr(args, "prefix_aggregate", "mean")),
         )
+        prefix_detection = detect_prefix(sample_scores, **detection_kwargs)
         prefix_detection["prefix_token_ids"] = _prefix_ids_for_detection(
             results, int(prefix_detection["fp"])
         )
+        model_id = "synthetic" if args.synthetic else str(args.model)
+        template_hash = str(
+            extra_metadata.get("template_hash") or hash_text("unknown")
+        )
+        calibration_hash = compute_calibration_hash(
+            [result.sample_id for result in results],
+            extra=(
+                f"len={args.max_length};chat={args.chat_template};"
+                f"bos={'off' if getattr(args, 'no_special_tokens', False) else 'on'};"
+                f"system={getattr(args, 'system_prompt', None) or ''}"
+            ),
+        )
+        prefix_detection["registry_identity"] = {
+            "model_id": model_id,
+            "template_hash": template_hash,
+            "calibration_hash": calibration_hash,
+            "key": registry_key(model_id, template_hash, calibration_hash),
+        }
+        if int(getattr(args, "prefix_bootstrap", 0) or 0) > 0:
+            prefix_detection["bootstrap"] = detect_prefix_bootstrap(
+                sample_scores,
+                n_boot=int(args.prefix_bootstrap),
+                seed=int(getattr(args, "prefix_bootstrap_seed", 0) or 0),
+                ci=float(args.ci),
+                **detection_kwargs,
+            )
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -1234,6 +1299,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional prefix-registry JSON written by --detect-prefix.",
     )
     parser.add_argument(
+        "--prefix-bootstrap",
+        type=int,
+        default=0,
+        help="Bootstrap resamples of the calibration set for prefix stability "
+        "(0 disables; E1 uses 1000).",
+    )
+    parser.add_argument(
+        "--prefix-bootstrap-seed",
+        type=int,
+        default=0,
+        help="Local RNG seed for --prefix-bootstrap.",
+    )
+    parser.add_argument(
+        "--no-special-tokens",
+        action="store_true",
+        help="Tokenize without BOS/EOS (E1 no-BOS regression).",
+    )
+    parser.add_argument(
+        "--system-prompt",
+        default=None,
+        help="System message prepended before the chat template (E1 template "
+        "regression). Requires --chat-template auto/always.",
+    )
+    parser.add_argument(
         "--chat-template",
         default="auto",
         choices=("auto", "none", "always"),
@@ -1321,6 +1410,10 @@ def _validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--prefix-theta must be in (0, 1]")
     if getattr(args, "prefix_registry", None) and not args.detect_prefix:
         raise ValueError("--prefix-registry requires --detect-prefix")
+    if getattr(args, "prefix_bootstrap", 0) < 0:
+        raise ValueError("--prefix-bootstrap must be >= 0")
+    if getattr(args, "system_prompt", None) and args.chat_template == "none":
+        raise ValueError("--system-prompt cannot be used with --chat-template none")
 
 
 def _default_output_path(args: argparse.Namespace) -> Path:
@@ -1388,6 +1481,15 @@ def _print_summary(payload: Dict[str, object], paths: Sequence[Path]) -> None:
             f"(k_max={detection['k_max']}, tau={detection['tau']}, "
             f"theta={detection['theta']}, support={detection['support']})"
         )
+        bootstrap = detection.get("bootstrap")
+        if isinstance(bootstrap, dict):
+            print(
+                "[calibration] prefix bootstrap "
+                f"n={bootstrap['n_boot']} stable_fp={bootstrap['stable_fp']} "
+                f"stability={bootstrap['stability']:.3f} "
+                f"matches_full={bootstrap['matches_full']:.3f} "
+                f"ci=[{bootstrap['ci_low']}, {bootstrap['ci_high']}]"
+            )
     for path in paths:
         print(f"[calibration] wrote {path}")
 
@@ -1449,13 +1551,30 @@ def _write_prefix_registry(
             file=sys.stderr,
         )
         return None
+    identity = detection.get("registry_identity")
+    if not isinstance(identity, dict):
+        identity = {}
     metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-    template_hash = str(metadata.get("template_hash") or hash_text("unknown"))
-    calibration_hash = compute_calibration_hash(
-        [result.sample_id for result in results],
-        extra=f"len={args.max_length};chat={args.chat_template}",
+    template_hash = str(
+        identity.get("template_hash")
+        or metadata.get("template_hash")
+        or hash_text("unknown")
     )
-    model_id = "synthetic" if args.synthetic else str(args.model)
+    calibration_hash = str(
+        identity.get("calibration_hash")
+        or compute_calibration_hash(
+            [result.sample_id for result in results],
+            extra=(
+                f"len={args.max_length};chat={args.chat_template};"
+                f"bos={'off' if getattr(args, 'no_special_tokens', False) else 'on'};"
+                f"system={getattr(args, 'system_prompt', None) or ''}"
+            ),
+        )
+    )
+    model_id = str(
+        identity.get("model_id")
+        or ("synthetic" if args.synthetic else args.model)
+    )
     evidence = {
         key: value
         for key, value in detection.items()

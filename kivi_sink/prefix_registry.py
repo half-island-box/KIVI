@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import random
 import statistics
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -44,6 +45,7 @@ __all__ = [
     "PrefixRegistry",
     "compute_calibration_hash",
     "detect_prefix",
+    "detect_prefix_bootstrap",
     "hash_file",
     "hash_text",
     "hash_token_ids",
@@ -232,6 +234,81 @@ def detect_prefix(
             "conservative rule: the detected fp is the smallest k supported "
             "by at least required_layers layers"
         ),
+    }
+
+
+def detect_prefix_bootstrap(
+    per_sample_scores,
+    *,
+    n_boot: int = 1000,
+    seed: int = 0,
+    k_max: int = DEFAULT_PREFIX_K_MAX,
+    tau: float = DEFAULT_PREFIX_TAU,
+    theta: float = DEFAULT_PREFIX_THETA,
+    aggregate: str = "mean",
+    ci: float = 0.95,
+) -> Dict[str, object]:
+    """Bootstrap stability of the detected prefix length (E1).
+
+    Resamples calibration samples with replacement ``n_boot`` times and reruns
+    :func:`detect_prefix` on every draw.  ``stability`` is the share of draws
+    that reproduce the most common ``fp``; ``matches_full`` is the share that
+    reproduce the full-sample decision.  Sampling uses a local
+    ``random.Random(seed)``; the global RNG is never touched.
+    """
+    samples = list(per_sample_scores)
+    _rows(samples)  # validate shapes / layer counts
+    if not isinstance(n_boot, int) or isinstance(n_boot, bool) or n_boot < 1:
+        raise ValueError(f"n_boot must be a positive int, got {n_boot}")
+    if not (0.0 < ci < 1.0):
+        raise ValueError(f"ci must be in (0, 1), got {ci}")
+
+    base = detect_prefix(
+        samples,
+        k_max=k_max,
+        tau=tau,
+        theta=theta,
+        aggregate=aggregate,
+    )
+    rng = random.Random(int(seed))
+    draws: List[int] = []
+    for _ in range(n_boot):
+        resampled = [
+            samples[rng.randrange(len(samples))] for _ in range(len(samples))
+        ]
+        draws.append(
+            int(
+                detect_prefix(
+                    resampled,
+                    k_max=k_max,
+                    tau=tau,
+                    theta=theta,
+                    aggregate=aggregate,
+                )["fp"]
+            )
+        )
+
+    counts: Dict[int, int] = {}
+    for fp in draws:
+        counts[fp] = counts.get(fp, 0) + 1
+    stable_fp = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    ordered = sorted(draws)
+    alpha = (1.0 - ci) / 2.0
+    low = ordered[min(len(ordered) - 1, int(alpha * (len(ordered) - 1)))]
+    high = ordered[
+        min(len(ordered) - 1, int(math.ceil((1.0 - alpha) * (len(ordered) - 1))))
+    ]
+    return {
+        "n_boot": n_boot,
+        "seed": int(seed),
+        "ci": ci,
+        "base_fp": int(base["fp"]),
+        "stable_fp": int(stable_fp),
+        "stability": counts[stable_fp] / float(n_boot),
+        "matches_full": sum(1 for fp in draws if fp == base["fp"]) / float(n_boot),
+        "distribution": {str(fp): count for fp, count in sorted(counts.items())},
+        "ci_low": int(low),
+        "ci_high": int(high),
     }
 
 

@@ -1388,8 +1388,8 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 ### 验收标准
 
 - [x] E0 重叠诊断：`R=128`、`T=512` 下 V 侧静态索引重叠 46.56% > 5%，确认阶段 3 按侧排除残差窗（2026-12-08）；
-- [x] Llama-3.1 自动检出 `fp=2`（现有 8 样本校准分数，支持层 29/32）；与手工 `fp=2` 的 PPL 一致（7.0635）——GPU 复跑待 E1；去 BOS 用例检出 0——待真实模板复跑；
-- [x] 登记表在换模板时不会误用旧值（key 含 `template_hash`；`tests/test_prefix_registry.py` 覆盖）；
+- [x] Llama-3.1 自动检出 `fp=2`（现有 8 样本校准分数，支持层 29/32）；E1 的四个真实模板/BOS 用例已备好 nohup 命令与汇总脚本，GPU 结果与 PPL 对照待回填；
+- [x] 登记表在换模板时不会误用旧值（key 含 `template_hash` / `calibration_hash`；单测与 E1 汇总脚本均检查 key 互异）；
 - [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
 - [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；
 - [ ] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。
@@ -1415,11 +1415,32 @@ python -m kivi_sink.bench.calibration --synthetic --mode both \
     --samples 2 --synthetic-layers 3 --max-length 16 --top-m 2 \
     --detect-prefix --prefix-k-max 4 --output /tmp/synthetic_detect.json
 
-# CPU/GPU：前缀检测回归（E1）——--detect_prefix 待实现
-python scripts/m3_matrix.py --plans_only \
-    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --num_layers 32 --a_l_json results/sink/calibration/llama31_both.json \
-    --detect_prefix --out_dir results/sink/m45/plans_prefix
+# GPU：前缀检测回归（E1）——四个模板/BOS 用例，逐个 nohup 后台跑；
+# 完整命令见 README 的 E1 小节。
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.bench.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode exact \
+    --max-length 512 --samples 8 --detect-prefix --prefix-k-max 8 \
+    --prefix-tau 0.5 --prefix-theta 0.5 --prefix-bootstrap 1000 \
+    --prefix-registry results/sink/m45/e1/registry_default.json \
+    --chat-template auto --output results/sink/m45/e1/default.json \
+    > logs/e1_default.log 2>&1 &
+# 其余三个用例：--chat-template none / none+--no-special-tokens /
+# always+--system-prompt "..."，各自写 registry_{no_template,no_bos,system}.json，
+# 输出到 no_template.json / no_bos.json / system.json（完整命令见 README）。
+# CPU 汇总（--registry 可重复，脚本会合并）：
+python scripts/e1_prefix_regression.py \
+    --case default=results/sink/m45/e1/default.json \
+    --case no_template=results/sink/m45/e1/no_template.json \
+    --case no_bos=results/sink/m45/e1/no_bos.json \
+    --case system=results/sink/m45/e1/system.json \
+    --expect default=2 --expect no_template=0,1 --expect no_bos=0,1 \
+    --expect system=any \
+    --registry results/sink/m45/e1/registry_default.json \
+    --registry results/sink/m45/e1/registry_no_template.json \
+    --registry results/sink/m45/e1/registry_no_bos.json \
+    --registry results/sink/m45/e1/registry_system.json \
+    --json_out results/sink/m45/e1/summary.json
 
 # GPU：等字节切分（E2），一例；其余格同法替换 R/P
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
@@ -1427,7 +1448,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 7 --k_bits 2 --v_bits 2 \
     --residual_length 64 --total_budget 2048 --force_prefix 0 \
-    --windows 8 --decode_length 2048 \
+    --residual_side v --windows 8 --decode_length 2048 \
     --json_out results/sink/m45/r64_p64.json > logs/m45_r64_p64.log 2>&1 &
 ```
 

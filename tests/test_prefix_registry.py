@@ -13,6 +13,7 @@ from kivi_sink.prefix_registry import (
     PrefixRegistry,
     compute_calibration_hash,
     detect_prefix,
+    detect_prefix_bootstrap,
     hash_file,
     hash_text,
     hash_token_ids,
@@ -65,6 +66,37 @@ class DetectPrefixTest(unittest.TestCase):
             detect_prefix(scores, tau=0.0)
         with self.assertRaises(ValueError):
             detect_prefix(scores, theta=1.5)
+
+    def test_bootstrap_is_stable_for_identical_layers(self):
+        high = torch.tensor([0.4, 0.3, 0.1, 0.1, 0.1])
+        low = torch.tensor([0.3, 0.1, 0.2, 0.2, 0.2])
+        # every sample has the same two high-mass and two low-mass layers
+        samples = [
+            [high.clone(), high.clone(), low.clone(), low.clone()]
+            for _ in range(6)
+        ]
+        result = detect_prefix_bootstrap(
+            samples, n_boot=50, seed=3, k_max=4, tau=0.5, theta=0.5
+        )
+        self.assertEqual(result["base_fp"], 2)
+        self.assertEqual(result["stable_fp"], 2)
+        self.assertEqual(result["stability"], 1.0)
+        self.assertEqual(result["matches_full"], 1.0)
+        self.assertEqual(result["distribution"], {"2": 50})
+        self.assertEqual(result["ci_low"], 2)
+        self.assertEqual(result["ci_high"], 2)
+
+    def test_bootstrap_respects_seed_and_bad_args(self):
+        high = torch.tensor([0.9, 0.05, 0.05])
+        low = torch.tensor([0.1, 0.45, 0.45])
+        samples = [[high.clone(), low.clone()], [high.clone(), high.clone()]]
+        first = detect_prefix_bootstrap(samples, n_boot=20, seed=1, k_max=2)
+        second = detect_prefix_bootstrap(samples, n_boot=20, seed=1, k_max=2)
+        self.assertEqual(first["distribution"], second["distribution"])
+        with self.assertRaises(ValueError):
+            detect_prefix_bootstrap(samples, n_boot=0, k_max=2)
+        with self.assertRaises(ValueError):
+            detect_prefix_bootstrap(samples, n_boot=5, k_max=2, ci=1.5)
 
 
 class HashTest(unittest.TestCase):

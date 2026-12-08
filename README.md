@@ -655,6 +655,60 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
 
+### E1 prefix-detection regression
+
+Four calibration runs (GPU, `nohup` survives ssh disconnect) write one registry per case; keys differ because `template_hash` includes the chat-template mode, BOS handling and system prompt. Each run also computes a 1000-draw bootstrap of the detected `fp`. Per-case registry files avoid the write race when the four jobs run concurrently; the summarizer merges them.
+
+```bash
+mkdir -p logs results/sink/m45/e1
+MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
+COMMON="--model $MODEL --mode exact --max-length 512 --samples 8 \
+    --detect-prefix --prefix-k-max 8 --prefix-tau 0.5 --prefix-theta 0.5 \
+    --prefix-bootstrap 1000"
+
+# 1) default Llama-3.1-Instruct template -> expect fp=2
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
+    $COMMON --chat-template auto \
+    --prefix-registry results/sink/m45/e1/registry_default.json \
+    --output results/sink/m45/e1/default.json > logs/e1_default.log 2>&1 &
+
+# 2) no chat template (BOS still added) -> expect fp=0 or 1
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
+    $COMMON --chat-template none \
+    --prefix-registry results/sink/m45/e1/registry_no_template.json \
+    --output results/sink/m45/e1/no_template.json > logs/e1_no_template.log 2>&1 &
+
+# 3) no chat template and no special tokens (no BOS) -> expect fp=0 or 1
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
+    $COMMON --chat-template none --no-special-tokens \
+    --prefix-registry results/sink/m45/e1/registry_no_bos.json \
+    --output results/sink/m45/e1/no_bos.json > logs/e1_no_bos.log 2>&1 &
+
+# 4) system-prompt template -> rerun detection; the registry key must change
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID python -m kivi_sink.bench.calibration \
+    $COMMON --chat-template always --system-prompt "You are a helpful assistant." \
+    --prefix-registry results/sink/m45/e1/registry_system.json \
+    --output results/sink/m45/e1/system.json > logs/e1_system.log 2>&1 &
+
+# After all four finish (CPU): check expectations, bootstrap stability and keys.
+python scripts/e1_prefix_regression.py \
+    --case default=results/sink/m45/e1/default.json \
+    --case no_template=results/sink/m45/e1/no_template.json \
+    --case no_bos=results/sink/m45/e1/no_bos.json \
+    --case system=results/sink/m45/e1/system.json \
+    --expect default=2 --expect no_template=0,1 --expect no_bos=0,1 \
+    --expect system=any \
+    --registry results/sink/m45/e1/registry_default.json \
+    --registry results/sink/m45/e1/registry_no_template.json \
+    --registry results/sink/m45/e1/registry_no_bos.json \
+    --registry results/sink/m45/e1/registry_system.json \
+    --json_out results/sink/m45/e1/summary.json \
+    --md_out results/sink/m45/e1/summary.md
+python -m unittest tests.test_e1_prefix_regression -v
+```
+
+GPU status: commands are ready; the four calibrations and the summarizer have not yet been run on the GPU host. CPU-side evidence already available: the existing Llama-3.1 calibration scores detect `fp=2` with 29/32 layers supporting `k=2`, and a 1000-draw sample bootstrap gives `{2: 1000}` (stability 1.0).
+
 ### M5 logical dual-pool cache and segmented attention (prototype)
 
 M5 turns the fake-quant protection into an explicit three-segment cache:

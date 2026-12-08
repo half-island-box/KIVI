@@ -207,6 +207,8 @@ K 侧按 `r_k = T % R` 扫描（静态索引，`R=128`）：
 | 带 system prompt 的模板 | 重新检测，验证 key 必须包含 template hash |
 | 校准样本 10 次 bootstrap | 检出长度稳定 |
 
+**状态（2026-12-08）**：CPU 侧工具已就绪——校准新增 `--no-special-tokens`、`--system-prompt`、`--prefix-bootstrap`；`scripts/e1_prefix_regression.py` 汇总四个用例，检查 `fp`、bootstrap 稳定性、`prefix_token_ids` 与登记表 key 互异。离线旁证：现有 Llama 校准分数检出 `fp=2`（29/32 层支持），1000 次样本 bootstrap 的 `fp` 分布为 `{2: 1000}`（稳定性 1.0）。四个真实模板/BOS 用例与 PPL 对照的 GPU 命令已写入 README，结果待回填。
+
 ### E2：`(R, P)` 等字节扫描（GPU，主实验）
 
 **目的**：固定 `B_l`，回答"近端还是远端更值得花字节"。
