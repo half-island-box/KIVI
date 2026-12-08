@@ -761,6 +761,7 @@ mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m4_longbench.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --device 7 --k_bits 2 --v_bits 2 --residual_length 128 \
     --modes kivi_default,combined_static --tasks multi_news --max_samples 200 \
     --prefix_registry results/sink/m45/e1/registry_default.json \
