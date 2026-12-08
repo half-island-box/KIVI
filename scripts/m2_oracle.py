@@ -118,6 +118,12 @@ def build_parser() -> argparse.ArgumentParser:
                         default="v",
                         help="M4.5 residual-aware selection bound; 'none' "
                         "restores the pre-M4.5 [fp, T) interval")
+    parser.add_argument("--prefix_registry", default=None,
+                        help="M4.5 prefix registry JSON; validates the leading "
+                        "token ids per batch and degrades fp to 0 on mismatch")
+    parser.add_argument("--prefix_key", default=None,
+                        help="Registry key override; default is the identity "
+                        "stored in --a_l_json (prefix_detection.registry_identity)")
     parser.add_argument("--no_normalize_components", action="store_true",
                         help="use raw A_l/E_l in the combined score")
 
@@ -321,14 +327,22 @@ def _run_ppl(model, segments, args, device):
     import torch
 
     import ppl_eval
+    from kivi_sink.prefix_runtime import apply_prefix_to_model, merge_prefix_stats
 
     total_nll = 0.0
     tokens = 0
+    prefix_stats = None
+    prefix_entry = getattr(args, "prefix_entry", None)
     started = time.perf_counter()
     with torch.no_grad():
         for index in range(0, len(segments), args.batch_size):
             batch = segments[index:index + args.batch_size]
             input_ids = torch.tensor(batch, dtype=torch.long, device=device)
+            if prefix_entry is not None:
+                prefix_stats = merge_prefix_stats(
+                    prefix_stats,
+                    apply_prefix_to_model(model, prefix_entry, input_ids),
+                )
             total_nll += ppl_eval.segment_nll(
                 model, input_ids, args.prefill_length, args.decode_length
             )
@@ -337,11 +351,14 @@ def _run_ppl(model, segments, args, device):
     mean_nll = total_nll / max(tokens, 1)
     if device.type == "cuda":
         torch.cuda.empty_cache()
-    return {
+    record = {
         "ppl": math.exp(mean_nll),
         "seconds": seconds,
         "tokens": tokens,
     }
+    if prefix_stats is not None:
+        record["prefix"] = prefix_stats
+    return record
 
 
 def _options_for(plan, args, num_layers):
@@ -536,6 +553,11 @@ def main(argv=None) -> int:
     if args.plan_out:
         _write_plan_dir(args.plan_out, plans)
 
+    from kivi_sink.prefix_runtime import resolve_prefix_entry_from_args
+
+    prefix_entry = resolve_prefix_entry_from_args(args)
+    args.prefix_entry = prefix_entry
+
     payload = {
         "schema_version": 1,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -561,6 +583,11 @@ def main(argv=None) -> int:
         "a_l": a_l,
         "e_l": e_l,
         "calibration": calibration_meta,
+        "prefix": (
+            {"key": prefix_entry.key, **prefix_entry.to_dict()}
+            if prefix_entry is not None
+            else None
+        ),
         "plans": {name: _plan_to_dict(plan) for name, plan in plans.items()},
         "results": {},
     }
@@ -588,6 +615,19 @@ def main(argv=None) -> int:
                 options = _options_for(plan_in, args, num_layers)
             else:
                 options = _options_for(plans[name], args, num_layers)
+            from kivi_sink.prefix_runtime import validate_entry_against_options
+
+            active_prefix = prefix_entry
+            if active_prefix is not None:
+                base_fps = {
+                    int(option.force_prefix)
+                    for option in options
+                    if int(option.budget) > 0
+                }
+                if base_fps != {active_prefix.fp}:
+                    active_prefix = None
+            args.prefix_entry = active_prefix
+            validate_entry_against_options(options, active_prefix)
             enable_fake_quant(model, options)
             _log(f"running {name} ...")
             record = _run_ppl(model, segments, args, device)

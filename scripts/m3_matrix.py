@@ -131,6 +131,13 @@ def build_parser() -> argparse.ArgumentParser:
         default="v",
         help="M4.5 residual-aware selection bound; 'none' restores [fp, T)",
     )
+    parser.add_argument(
+        "--prefix_registry",
+        default=None,
+        help="M4.5 prefix registry; applied to rows whose force_prefix matches "
+        "the entry fp (other rows keep their manual prefix)",
+    )
+    parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--top_m", type=int, default=4,
                         help="top-M tokens used by the A_l calibration")
     parser.add_argument("--prefill_chunk", type=int, default=0,
@@ -595,6 +602,7 @@ _MATCH_FIELDS = (
     "static_selection_json",
     "a_l_fingerprint",
     "a_l_full_fingerprint",
+    "prefix_key",
 )
 
 
@@ -636,6 +644,16 @@ def _record_matches(record: Dict[str, object], args) -> bool:
         if field == "dual_pool":
             # Records written before M5 have no field; treat them as dense.
             if bool(record.get(field, False)) != bool(getattr(args, field, False)):
+                return False
+            continue
+        if field == "prefix_key":
+            entry = getattr(args, "resolved_prefix_entry", None)
+            expected = (
+                entry.key
+                if entry is not None and spec.force_prefix == entry.fp
+                else None
+            )
+            if record.get(field) != expected:
                 return False
             continue
         if record.get(field) != getattr(args, field, None):
@@ -838,7 +856,19 @@ def main(argv=None) -> int:
 
     segments = _segments(args, tokenizer)
 
+    from kivi_sink.prefix_runtime import (
+        resolve_prefix_entry_from_args,
+        validate_entry_against_options,
+    )
     from kivi_sink.prototype import disable_fake_quant, enable_fake_quant
+
+    prefix_entry = resolve_prefix_entry_from_args(args)
+    args.resolved_prefix_entry = prefix_entry
+    if prefix_entry is not None:
+        _log(
+            f"prefix registry entry fp={prefix_entry.fp} key={prefix_entry.key}; "
+            "rows with a different force_prefix keep their manual prefix"
+        )
 
     existing = _read_run_records(runs_path, args)
     done = _existing_runs(existing) if args.resume else set()
@@ -860,6 +890,13 @@ def main(argv=None) -> int:
                 if (spec.key, seed) in done:
                     _log(f"skip {spec.key} seed={seed} (resume)")
                     continue
+                args.prefix_entry = (
+                    prefix_entry
+                    if prefix_entry is not None
+                    and spec.force_prefix == prefix_entry.fp
+                    else None
+                )
+                validate_entry_against_options(options, args.prefix_entry)
                 enable_fake_quant(model, options)
                 _log(f"running {spec.key} seed={seed} ...")
                 record = _run_ppl(model, segments, args, device)
@@ -893,6 +930,11 @@ def main(argv=None) -> int:
                         "a_l_fingerprint": args.a_l_fingerprint,
                         "a_l_full_fingerprint": args.a_l_full_fingerprint,
                         "plan_fingerprint": _plan_fingerprint(plan),
+                        "prefix_key": (
+                            args.prefix_entry.key
+                            if getattr(args, "prefix_entry", None) is not None
+                            else None
+                        ),
                     }
                 )
                 run_records.append(record)
@@ -969,6 +1011,11 @@ def main(argv=None) -> int:
             for key, plan in plans.items()
         },
         "metadata": metadata_payload,
+        "prefix": (
+            {"key": prefix_entry.key, **prefix_entry.to_dict()}
+            if prefix_entry is not None
+            else None
+        ),
         "kivi_reference": kivi_reference,
         "fp16_reference": fp16_ppl,
         "rows": rows,

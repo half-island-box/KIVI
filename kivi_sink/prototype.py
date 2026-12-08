@@ -856,6 +856,9 @@ def enable_fake_quant(
         if not hasattr(attention, "_m2_original_forward"):
             attention._m2_original_forward = attention.forward
         attention.m5_cache = None
+        # Keep the plan as built (before any per-sequence prefix downgrade) so
+        # apply_prefix_to_model() can restore fp/P_l independently per batch.
+        attention.m2_base_options = LayerOptions(**dict(layer_options.__dict__))
         attention.m2_options = layer_options
         attention.forward = MethodType(fake_quant_attention_forward, attention)
     return model
@@ -870,6 +873,8 @@ def disable_fake_quant(model) -> "object":
             del attention._m2_original_forward
         if hasattr(attention, "m2_options"):
             del attention.m2_options
+        if hasattr(attention, "m2_base_options"):
+            del attention.m2_base_options
         for name in ("m5_cache",):
             if hasattr(attention, name):
                 delattr(attention, name)

@@ -219,6 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
         default="v",
         help="M4.5 residual-aware selection bound; 'v' also covers K's tail",
     )
+    parser.add_argument("--prefix_registry", default=None)
+    parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
@@ -356,6 +358,13 @@ def _generate(model, tokenizer, prompt: str, args, device) -> str:
         max_length=args.max_prompt_length,
     )
     input_ids = encoded["input_ids"].to(device)
+    from kivi_sink.prefix_runtime import apply_prefix_to_model
+
+    prefix_entry = getattr(args, "prefix_entry", None)
+    if prefix_entry is not None:
+        args._last_prefix_stats = apply_prefix_to_model(
+            model, prefix_entry, input_ids
+        )
     attention_mask = encoded.get("attention_mask")
     if attention_mask is not None:
         attention_mask = attention_mask.to(device)
@@ -556,15 +565,35 @@ def main(argv=None) -> int:
     prefix = _few_shot_prefix(train, args.shots)
     _log(f"GSM8K {args.split}: {len(test)} samples, {args.shots}-shot prefix")
 
+    from kivi_sink.prefix_runtime import (
+        merge_prefix_stats,
+        resolve_prefix_entry_from_args,
+        validate_entry_against_options,
+    )
+
+    prefix_entry = resolve_prefix_entry_from_args(args)
+
     rows = []
     for mode in modes:
         mode_dir = out_dir / "gsm8k"
         mode_dir.mkdir(parents=True, exist_ok=True)
         out_path = mode_dir / f"{mode.key}.jsonl"
+        args.prefix_entry = (
+            prefix_entry
+            if mode.prefill != "none"
+            and prefix_entry is not None
+            and plan.force_prefix == prefix_entry.fp
+            else None
+        )
         meta = {
             "model": args.model_name_or_path,
             "mode": mode.key,
             "plan_fingerprint": fingerprint,
+            "prefix_key": (
+                args.prefix_entry.key
+                if getattr(args, "prefix_entry", None) is not None
+                else None
+            ),
             "k_bits": args.k_bits,
             "v_bits": args.v_bits,
             "group_size": args.group_size,
@@ -611,8 +640,17 @@ def main(argv=None) -> int:
 
         options = _options_for_mode(mode, plan, args, num_layers)
         patched = mode.prefill != "none"
+        args.prefix_entry = (
+            prefix_entry
+            if patched
+            and prefix_entry is not None
+            and plan.force_prefix == prefix_entry.fp
+            else None
+        )
         if patched:
+            validate_entry_against_options(options, args.prefix_entry)
             enable_fake_quant(model, options)
+        mode_prefix_stats = None
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
         started = time.perf_counter()
@@ -623,6 +661,11 @@ def main(argv=None) -> int:
                 record = test[index]
                 prompt = prefix + f"Question: {record['question']}\nAnswer:"
                 prediction = _generate(model, tokenizer, prompt, args, device)
+                if getattr(args, "prefix_entry", None) is not None:
+                    mode_prefix_stats = merge_prefix_stats(
+                        mode_prefix_stats,
+                        getattr(args, "_last_prefix_stats", {}),
+                    )
                 predicted = extract_final_number(prediction)
                 gold = gold_answer(record["answer"])
                 is_correct = predicted is not None and predicted == gold
@@ -672,6 +715,7 @@ def main(argv=None) -> int:
                 "quantized": totals.get("quantized"),
                 "evicted": totals.get("evicted"),
                 "ms_per_step": totals.get("ms_per_step"),
+                "prefix": mode_prefix_stats,
                 "skipped": False,
             }
         )

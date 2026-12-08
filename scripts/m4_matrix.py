@@ -138,6 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
         default="v",
         help="M4.5 residual-aware selection bound; 'v' also covers K's tail",
     )
+    parser.add_argument("--prefix_registry", default=None)
+    parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
@@ -269,6 +271,7 @@ _MATCH_FIELDS = (
     "decode_reorder_every",
     "plan_fingerprint",
     "dual_pool",
+    "prefix_key",
 )
 
 
@@ -279,7 +282,15 @@ def _record_matches(record, args, fingerprint: str) -> bool:
             if bool(record.get(field, False)) != bool(getattr(args, field, False)):
                 return False
             continue
-        expected = fingerprint if field == "plan_fingerprint" else getattr(args, field, None)
+        if field == "prefix_key":
+            entry = getattr(args, "prefix_entry", None)
+            expected = entry.key if entry is not None else None
+        else:
+            expected = (
+                fingerprint
+                if field == "plan_fingerprint"
+                else getattr(args, field, None)
+            )
         if record.get(field) != expected:
             return False
     model = record.get("model")
@@ -506,11 +517,25 @@ def main(argv=None) -> int:
         f"loaded {args.model_name_or_path} ({num_layers} layers) on {device}; "
         f"{len(segments)} windows"
     )
+    from kivi_sink.prefix_runtime import (
+        resolve_prefix_entry_from_args,
+        validate_entry_against_options,
+    )
+
+    prefix_entry = resolve_prefix_entry_from_args(args)
+    args.prefix_entry = prefix_entry
 
     existing = _read_runs(runs_path, args, fingerprint)
     results: List[Dict[str, object]] = []
     try:
         for mode in modes:
+            args.prefix_entry = (
+                prefix_entry
+                if mode.prefill != "none"
+                and prefix_entry is not None
+                and plan.force_prefix == prefix_entry.fp
+                else None
+            )
             if args.resume and mode.key in existing:
                 _log(f"skip {mode.key} (resume)")
                 results.append(existing[mode.key])
@@ -518,6 +543,7 @@ def main(argv=None) -> int:
             options = _options_for_mode(mode, plan, args, num_layers)
             patched = mode.prefill != "none"
             if patched:
+                validate_entry_against_options(options, args.prefix_entry)
                 enable_fake_quant(model, options)
             _log(f"running {mode.key} ...")
             record = m2._run_ppl(model, segments, args, device)
@@ -539,15 +565,9 @@ def main(argv=None) -> int:
                     "mode": mode.key,
                     "label": mode.label,
                     "prefill": mode.prefill,
-                    "policy": mode.policy,
-                    "score_mode": mode.score_mode,
-                    "obs_window": (
-                        args.decode_obs_window
-                        if args.decode_obs_window is not None
-                        and mode.dynamic
-                        and mode.obs_window is None
-                        else mode.obs_window
-                    ),
+                    "policy": getattr(mode, "policy", None),
+                    "score_mode": getattr(mode, "score_mode", "attention"),
+                    "obs_window": getattr(mode, "obs_window", None),
                     "k_bits": args.k_bits,
                     "v_bits": args.v_bits,
                     "group_size": args.group_size,
@@ -561,6 +581,11 @@ def main(argv=None) -> int:
                     "decode_reorder_every": args.decode_reorder_every,
                     "dual_pool": bool(getattr(args, "dual_pool", False)),
                     "plan_fingerprint": fingerprint,
+                    "prefix_key": (
+                        args.prefix_entry.key
+                        if getattr(args, "prefix_entry", None) is not None
+                        else None
+                    ),
                     "metadata": _metadata_for_mode(
                         mode, plan, args, num_layers, num_kv_heads, head_dim
                     ),
@@ -601,6 +626,11 @@ def main(argv=None) -> int:
             },
             "plan": plan.to_dict(),
             "plan_fingerprint": fingerprint,
+            "prefix": (
+                {"key": prefix_entry.key, **prefix_entry.to_dict()}
+                if prefix_entry is not None
+                else None
+            ),
             "fp16_ppl": fp16_ppl,
             "records": results,
             "summary": rows,

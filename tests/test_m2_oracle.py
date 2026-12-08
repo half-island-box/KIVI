@@ -207,6 +207,47 @@ class PplLoopTest(unittest.TestCase):
         self.assertEqual(record["tokens"], 16)
         self.assertLess(record["seconds"], 60)
 
+    def _run_with_prefix(self, segments):
+        from kivi_sink.prefix_registry import PrefixEntry
+
+        model = _TinyCausalModel(num_layers=2)
+        enable_fake_quant(
+            model,
+            [LayerOptions(budget=4, force_prefix=2) for _ in range(2)],
+        )
+        args = Namespace(
+            prefill_length=8,
+            decode_length=8,
+            batch_size=2,
+            prefix_entry=PrefixEntry(
+                model_id="m",
+                template_hash="t",
+                calibration_hash="c",
+                fp=2,
+                prefix_token_ids=[3, 4],
+            ),
+        )
+        return m2._run_ppl(model, segments, args, torch.device("cpu"))
+
+    def test_ppl_loop_applies_matching_prefix(self):
+        segments = [
+            [3, 4] + [(index * 7 + offset) % 60 for offset in range(14)]
+            for index in range(2)
+        ]
+        record = self._run_with_prefix(segments)
+        self.assertEqual(record["prefix"]["entry_fp"], 2)
+        self.assertEqual(record["prefix"]["matched_sequences"], 2)
+        self.assertEqual(record["prefix"]["used_fp"], {"2": 2})
+
+    def test_ppl_loop_degrades_on_prefix_mismatch(self):
+        segments = [
+            [5, 6] + [(index * 7 + offset) % 60 for offset in range(14)]
+            for index in range(2)
+        ]
+        record = self._run_with_prefix(segments)
+        self.assertEqual(record["prefix"]["degraded_sequences"], 2)
+        self.assertEqual(record["prefix"]["used_fp"], {"0": 2})
+
 
 if __name__ == "__main__":
     unittest.main()
