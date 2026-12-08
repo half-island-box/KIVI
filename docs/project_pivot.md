@@ -1,0 +1,263 @@
+# 项目重心转换：从 decode 延迟量化到 FP 预算切分
+
+> 状态日期：2026-12-08
+> 适用分支：`sink_budget`
+> 关联文档：`docs/kv_cache_sink_protection_roadmap.md`、`docs/m4_decode_policy.md`、`docs/sink_protection_results.md`、`docs/report_latex_content.md`
+
+---
+
+## 0. 一句话
+
+项目重心由「层间异质的 sink 保护预算分配 + decode 期延迟量化」调整为：
+
+> **固定 FP 预算下的 KV Cache 保护：模型级前缀检测、层间 sink 保护分配，以及近端残差窗与远端保护的预算切分。**
+
+三支柱按证据强度排序：
+
+| 支柱 | 现有证据 | 强度 |
+| --- | --- | --- |
+| 近端/远端预算切分 | 5.4% FP 配比的保护（PPL 7.0635）优于 40% FP 配比的残差窗（7.2044） | 强，但需任务侧复现 |
+| 前缀先验 | 258 槽（fp=2+256）≈ 320 槽（fp=0）的 PPL 7.0635 | 强 |
+| 层间异质分配 | 320 槽下 uniform 7.0626 vs method 7.0635（−0.0009） | 弱，降级为机制描述 |
+| 在线 token 选择 | 相对随机/固定窗口 0.04–0.32 | 强，但接近已有工作 |
+
+统一预算等式：
+
+```text
+B_l = fp（结构先验） + P_l（内容重要性） + R（时间近邻）
+```
+
+- `fp`：模型级常量，各层相同，由自动检测写入登记表；
+- `P_l`：层间异质，`P_l ∝ A_l`；
+- `R`：全局系统参数（`group_size` 的整数倍），各层相同。
+
+---
+
+## 1. 触发：M4 的三条实验证据
+
+| 口径 | 决策是否真正生效 | dynamic vs static |
+| --- | --- | --- |
+| PPL（2048 decode） | 生效 | +0.002 ~ +0.011（略好，分辨率以下） |
+| GSM8K（84 token） | V 侧不生效（128 步残差窗未走到） | p ≥ 0.25 |
+| `multi_news`（200 条 × 3 窗口） | 完全生效 | 6/6 为负，均值 −0.23，配对 p=0.43，95% CI [−0.47, +0.01] |
+| 观察窗 16/32/64 | — | 无系统性差异 |
+
+机制层解释（详见 `docs/m4_decode_policy.md`）：
+
+1. KIVI 的残差窗已经内置了 128 步的"延迟量化"，decode 新 token 在 128 步内始终以 FP 读取；
+2. V 侧严格 128 步，GSM8K 平均输出 84 token，决策在 EOS 前不会生效；
+3. K 侧是块量化（年龄 1–128 步），有一定作用面，但当前实现每层只有 `D_l=1` 个动态槽，而一次块 flush 会压掉 128 个 token；
+4. 因此被检验的是一个"10% 预算、每层 1 槽"的削弱版本，且其理论上限本来就低（`all_prefill` 显示不保护 decode token 只损失 0.032 PPL）。
+
+---
+
+## 2. 旧框架的三个问题
+
+1. **decode 延迟量化是一个独立机制主张**，负结果会直接否定主张本身，没有回旋余地。
+2. **层间异质分配同样是弱证据**：`uniform_attention` 7.0626 vs `method` 7.0635，贡献 −0.0009；把它放在标题第一位容易被审稿人质疑。
+3. **前缀是硬编码的模型假设**（Llama-3-Instruct 取 2），换模型或换模板即失效，不可移植。
+
+---
+
+## 3. 新框架：三段预算与四阶段流程
+
+### 3.1 四阶段流程（定稿）
+
+#### 阶段 1：离线校准（模型级，一次）
+
+**做三件事**：
+
+1. KIVI 网格校准（per-channel K / per-token V 的 scale、min）；
+2. 逐位置注意力统计 → 层 sink 依赖 `A_l`（full / residual 两口径，由逐位置分数现算）；
+3. **前缀自动检测**：对 `k = 1..K_max` 计算每层前缀质量 `c_l(k)`，取最小 k 使得满足 `c_l(k) ≥ τ` 的层数 `≥ θ·L`；检出值写为 `fp`。
+
+**登记表**：key 为 `(model_id, template_hash, calibration_hash)`，value 含 `fp`、`prefix_token_ids`、证据曲线、`schema_version`。新模型默认 `fp = 0`；判据偏保守（低估只多花几个槽，高估每层白扔槽）。
+
+**产物**：`A_l`、逐位置分数、登记表条目。
+
+#### 阶段 2：层间预算分配（每次实验/部署配置一次）
+
+```text
+R        全局统一，group_size 的整数倍（如 128）
+P_total  = B_total − L·(fp + R)
+P_l      ∝ A_l，ΣP_l = P_total（最大余数，层间异质）
+B_l      = fp + P_l + R
+```
+
+**相对原流程**：取消 `D_l`；`R` 从 decode 内部参数提升为预算项；`fp` 计入 `B_l`（原实现加在 `P_l` 之上）；跨模型比较固定 `B_l`。
+
+#### 阶段 3：在线 prefill（每条序列）
+
+1. 校验前缀：序列前 `fp` 个 token 与登记表一致才启用，否则降级 `fp = 0`；
+2. 保护集合 = `[0, fp)` ∪ 在 `[fp, T − R)` 上按当前序列注意力选出的 top-`P_l`；
+3. 写三段 cache：`QUANTIZED` / `PROTECTED` / `RECENT`。
+
+**待定**：`T % R == 0` 时 K 在 prefill 没有残差窗，尾部对 K 是量化的，那里保护对 K 有价值。是否按 K/V 分侧处理（V 排除尾部、K 不排除）由 E0 诊断决定。
+
+#### 阶段 4：decode（每步，回归 KIVI 原生）
+
+1. 新 token 的 K/V 追加进残差窗；
+2. 窗口到期按 KIVI 原生规则量化（K 块量化、V 每步滑出 1 个）；
+3. 静态保护集合不变。
+
+**相对原流程**：删除观察窗、动态槽、keep/quantize 决策与不可逆转换规则；M4 的 `decode_policy.py` / `dynamic_slots.py` 从主链路下线，M5 的 `DynamicOverlay` 通路停用。
+
+### 3.2 新旧对照
+
+| 阶段 | 原流程 | 新流程 |
+| --- | --- | --- |
+| 1 离线校准 | KIVI 网格 + `A_l` | + 前缀自动检测与登记 |
+| 2 层间预算 | `P_l = S_l + D_l` | `B_l = fp + P_l + R`，取消 `D_l` |
+| 3 在线 prefill | 在 `[fp, T)` 选 `P_l` 个 | 在 `[fp, T−R)` 选，前缀来自登记表 |
+| 4 decode | 观察窗 + 动态槽 + 不可逆决策 | 回归 KIVI 原生残差窗，无决策 |
+
+---
+
+## 4. 分阶段改动计划（对齐 roadmap）
+
+| roadmap 阶段 | 状态 | 新动作 |
+| --- | --- | --- |
+| M0 基线冻结 | 完成 | 无 |
+| M1 统计与层分数 | 完成 | **增量**：校准产物增加逐位置分数与 `c_l(k)` 曲线 |
+| M2 fake-quant 与预算 | 完成 | **增量**：计划 schema 改为 `(fp, R, P_l)`，取消 `D_l` |
+| M3 主矩阵 | 完成 | 无（结果继续作为 prefill 保护主表） |
+| M4 decode 延迟量化 | **收口** | 负结果归档，代码移出主链路 |
+| **M4.5（新）** | 未开始 | 前缀登记表 + residual-aware 选择 + `(R, P)` 等字节实验 |
+| M5 dual-pool cache | 实现中 | 三段结构不变；`DynamicOverlay` 停用；账本分列 `R` 与 `P` |
+| M6 kernel 原型 | 未开始 | 无结构性变化 |
+
+### 4.1 M4.5 的具体工作项
+
+| # | 工作项 | 产物 |
+| --- | --- | --- |
+| 1 | `kivi_sink/prefix_registry.py`：登记表读写、token id 校验、schema 版本 | 新模块 + 单测 |
+| 2 | 校准侧 `detect_prefix()`：`c_l(k)` 曲线 + 阈值判定 + 证据记录 | `docs/m1_sink_calibration.md` 增补 |
+| 3 | `build_plan` 支持 `(fp, R, P_l)`，导出 `B_l` | `kivi_sink/allocation.py` |
+| 4 | 选择区间改为 `[fp, T−R)`（按 E0 结论决定是否 K/V 分侧） | `kivi_sink/selection.py` |
+| 5 | M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy` / `dynamic_slots` 停止引用 | 代码清理 |
+| 6 | `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（E0） | 新脚本 |
+| 7 | 等字节实验 runner：`(R, P)` 网格 | `scripts/m2_oracle.py` 复用 |
+
+### 4.2 受影响文件清单
+
+```text
+新增  kivi_sink/prefix_registry.py
+新增  scripts/prefix_overlap.py
+修改  kivi_sink/bench/calibration.py       # c_l(k) 曲线 + detect_prefix
+修改  kivi_sink/allocation.py              # B_l = fp + P_l + R, 取消 D_l
+修改  kivi_sink/selection.py               # eligible 上界 T - R
+修改  kivi_sink/bench/m4.py                # 模式表收缩
+修改  kivi_sink/memory_accounting.py       # R 与 P 分列
+停用  kivi_sink/decode_policy.py
+停用  kivi_sink/dynamic_slots.py
+停用  kivi_sink/dual_pool_cache.py:DynamicOverlay
+```
+
+---
+
+## 5. 要补跑的 bench
+
+### E0：保护槽与残差尾部重叠诊断（CPU，离线）
+
+**目的**：量化"保护槽落在残差尾部"的比例，决定阶段 3 是否需要按 K/V 分侧排除。
+
+**做法**：新增 `scripts/prefix_overlap.py`，读取已有 run 的 selection 索引与 `T`、`R`，统计：
+
+```text
+overlap_ratio = |protected ∩ [T−R, T)| / |protected|
+```
+
+**判读**：V 侧重叠比例若 > 5%，则阶段 3 应排除尾部；K 侧重叠是否处理取决于 `T % R` 的分布。
+
+**成本**：小时级，无需 GPU。
+
+### E1：前缀检测回归（CPU/小 GPU）
+
+| 用例 | 期望 |
+| --- | --- |
+| Llama-3.1-8B-Instruct 默认模板 | 检出 `fp = 2`，与手工 `fp=2` 的 PPL 一致（7.0635） |
+| 去掉 BOS / 无 chat template | 检出 `fp = 0` 或 1 |
+| 带 system prompt 的模板 | 重新检测，验证 key 必须包含 template hash |
+| 校准样本 10 次 bootstrap | 检出长度稳定 |
+
+### E2：`(R, P)` 等字节扫描（GPU，主实验）
+
+**目的**：固定 `B_l`，回答"近端还是远端更值得花字节"。
+
+**配置**：`B_l ∈ {32, 64, 128}`，每档按 `R + P_l = B_l` 切分（`R` 为 32 的倍数）：
+
+| B_l | 切分（R, P_l） |
+| --- | --- |
+| 128 | (128,0) (96,32) (64,64) (32,96) (0→32 近似,128) |
+| 64 | (64,0) (32,32) (0→32,64) |
+| 32 | (32,0) (0→32,32) |
+
+**命令**（`scripts/m2_oracle.py` 已支持 `--total_budget` / `--force_prefix` / `--residual_length`）：
+
+```bash
+# 例：R=64, P=64（合计 B_l=128），8 窗口 2048 decode
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --residual_length 64 --total_budget 2048 --force_prefix 0 \
+    --windows 8 --decode_length 2048 \
+    --json_out results/sink/m45/r64_p64.json
+```
+
+> `total_budget` 是全模型合计槽数：`P_total = L · P_l`（`L=32`），`R` 不计入该参数。
+
+**判读**：画出等 `B_l` 曲线；若曲线在 `R` 中间某处取极小，说明存在最优切分；若单调偏向 `R=0`，说明近端预算不值得。
+
+### E3：`R=32` 端点（近似"即时量化"）
+
+`R` 必须是 `group_size=32` 的整数倍，`R=32` 是可运行的最小值，用于近似"新 token 立即量化"。若要真正的 `R=0`，需改 `_update_decode_cache` 的分支，作为可选扩展。
+
+### E4：等字节任务侧对照（GPU，一次）
+
+```bash
+# 大残差窗对照：R=1024，无保护（kivi_default 无需 plan）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 2 --k_bits 2 --v_bits 2 --residual_length 1024 \
+    --modes kivi_default --tasks multi_news --max_samples 200 \
+    --run_suffix m45-r1024 --out_dir results/sink/m45/lb_r1024 --resume
+```
+
+与已有的 `R=128 + 320 保护`（27.28）对比。判读：若保护仍然不输，则"salience 优于 recency"在任务指标上成立。
+
+### E5：M5 兼容性回归（CPU）
+
+在 `scripts/m5_validate.py` 中增加 `--residual_length` 扫描（32/128/256），确认三段 partition、分段 attention 与账本在 `R` 变化时仍然一致；同时确认 `DynamicOverlay` 停用后数值不变。
+
+---
+
+## 5.1 推荐执行顺序与门禁
+
+| # | 动作 | 依赖 | 门禁（通过条件） |
+| --- | --- | --- | --- |
+| 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（待写） | 拿到 V 侧重叠比例，决定阶段 3 是否按侧排除 |
+| 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | 单测全绿；`build_plan` 输出 `(fp, R, P_l)` |
+| 3 | E1 前缀检测回归 | 代码改造 2 | Llama 检出 2、去 BOS 检出 0 |
+| 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
+| 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |
+| 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证**（目前已有 smoke：2 窗口 × 512 decode 的 PPL、每任务 5 条的 LongBench，尚未按 8×2048 / 200 条跑） | 代码改造 5 | 三段 cache 的 PPL 与 dense fake-quant 一致，账本分列 `R`/`P` |
+| 7 | **M6** kernel 原型 | 6 | 见 roadmap M6 验收标准 |
+
+要点：
+
+- **不要直接跳到 M6**。M6 的验收标准依赖 M5 的真实显存/逻辑账本，而 M5 的 GPU 精度验证目前仍是空缺——`README` 里 M5 的状态是 "CPU correctness verified; GPU PPL/LongBench pending"。
+- E2 与代码改造可以并行：`scripts/m2_oracle.py` 直接消费 `plan.P`，不创建 decode policy（`--eta` 对其无影响），因此今天就能跑，不需要等 schema 改造。
+- `--total_budget` 是全模型合计，`P_l = total_budget / L`；例如 `P_l=64` → `--total_budget 2048`。`R` 不计入该参数。
+- E4 的 `R=1024` 参照行用 `--modes kivi_default`（无 plan），与已测的 `R=128 + 320` 保护行（27.28）对比。
+
+---
+
+## 6. 口径与风险
+
+1. **`R` 不只改 FP 覆盖，还改 K 的分块量化粒度**（每 `R` 个 token 一整块）。等字节比较混杂了"FP 占比"与"块大小"两个因素，论文中必须说明，或增加固定块大小的控制实验。
+2. **`R` 必须为 `group_size` 的整数倍**，`R=0` 需要改代码。
+3. **所有精度结论仍来自 fake-quant 仿真**，显存与延迟声明要等 M5/M6；`B_l` 是逻辑槽计数，不是真实显存占用。
+4. **层间异质分配不作为主卖点**，除非 E2/紧预算实验显示其在 `P_l` 很小时重新变得显著。
+5. **前缀登记表必须带模板与校准集哈希**，否则换模板会静默复用错误前缀。

@@ -1,5 +1,8 @@
 # M4：Decode 延迟量化与动态槽位（实现说明）
 
+> **状态（2026-12-08）：已收口，可解释负结果。** 本文件保留为机制与实验归档，不再作为项目主线。
+> 三个口径（PPL / GSM8K / `multi_news`）与观察窗 16/32/64 扫描均未观察到收益；后续工作改为固定 FP 预算下的 `B_l = fp + P_l + R` 切分，见 `docs/project_pivot.md` 与 roadmap 的 **M4.5**。
+
 对应路线文档：`docs/kv_cache_sink_protection_roadmap.md` 的 M4 阶段。
 本文件记录实现边界、状态机语义、M4 矩阵、验证命令与待跑 GPU 清单。
 

@@ -1,10 +1,10 @@
 # SinkBudget
 
-**面向 KV Cache 量化的层间 Sink 保护预算分配与解码期延迟量化。**
+**固定 FP 预算下的 KV Cache 保护：模型级前缀检测、层间 Sink 保护预算分配，以及近端残差窗与远端保护的预算切分。**
 
 [English](README.md) | 简体中文
 
-> **项目状态（2026-11-22）：** SinkBudget 是 [KIVI](https://github.com/jy-yuan/KIVI) 的研究型 fork。上游 KIVI 基线当前可以运行；sink 相关的研究模块**尚未实现**。里程碑 **M0** 进行中：已确认 **Llama-first（L1）** 策略，Llama 模型配置与基线记录工具已就绪，静态检查通过；CUDA 编译、示例与基线重复运行仍需在 NVIDIA GPU 机器上执行。分阶段计划见 [roadmap](docs/kv_cache_sink_protection_roadmap.md)，M0 记录见 [M0 Llama 基线记录](docs/m0_llama_baseline.md)。
+> **项目状态（2026-12-08）：** SinkBudget 是 [KIVI](https://github.com/jy-yuan/KIVI) 的研究型 fork。M0–M3 已完成；M4（decode 期延迟量化）以可解释负结果收口；重心转为固定 FP 预算下的 `B_l = fp + P_l + R` 切分，并新增 M4.5 阶段。**英文 README 是当前最新的完整记录**，中文版仅同步了定位与状态；详细口径见 [重心转换说明](docs/project_pivot.md) 与 [roadmap](docs/kv_cache_sink_protection_roadmap.md)。
 
 ## 项目概述
 

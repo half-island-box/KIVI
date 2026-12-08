@@ -2,9 +2,11 @@
 
 > 依据：当前仓库实现、《KV Cache量化优化.md》研究方案、`docs/benchmark_runner.md` 与现有 LongBench/efficiency 基准入口。
 >
-> 目标：将文档提出的“层间异质性 Sink 保护预算分配 + 解码期延迟量化”从研究设想推进为可验证、可复现实验、可写论文的工程实现。
+> 目标：将研究设想推进为可验证、可复现实验、可写论文的工程实现。
 >
-> 状态日期：2026-11-21（模型策略：Llama-first，Qwen2.5 后置到 M5.5，见第 10 节）
+> **2026-12-08 重心调整**：由“层间异质性 Sink 保护预算分配 + 解码期延迟量化”调整为 **“固定 FP 预算下的 KV Cache 保护：模型级前缀检测、层间 sink 保护分配，以及近端残差窗与远端保护的预算切分”**（`B_l = fp + P_l + R`）。M4 以可解释负结果收口，新增 M4.5 承载前缀登记表与等字节切分实验。详见 `docs/project_pivot.md`。
+>
+> 状态日期：2026-12-08（模型策略：Llama-first，Qwen2.5 后置到 M5.5，见第 10 节）
 
 ---
 
@@ -41,8 +43,9 @@
 在固定 KIVI 量化设定与固定有效 FP byte budget 下验证：
 
 1. 基于层间 sink 依赖分数的 token 保护，相对 KIVI 全量化 baseline 能恢复多少全 FP 收益（以 `all_prefill` 为保护族上界；它保护全部 prefill token、decode token 仍量化，LongBench 另用真实 FP16 参考），并用一个“层间统一固定窗口（32 层保护同一段位置 2–11，320 槽）”的对照说明 sink attention 信号的不可替代性；`key_norm` 属于 **proxy 模式**的方法，只作旧版 proxy 诊断、**永不作为对照组**（proxy 模式后续会优化）；层间异质分配作为方法设定保留，但其实测单独贡献仅作方向性证据；
-2. 解码期延迟量化与动态 FP slot，是否优于仅在 prefill 后冻结保护集合或仅依赖 KIVI recent FP window；
-3. 该方法在精度、显存、延迟和 metadata 开销之间能否取得可解释 trade-off。
+2. 在每层固定 FP 预算 `B_l = fp + P_l + R` 下，近端残差窗 `R` 与远端保护 `P_l` 的最优切分是什么（M4 已用可解释负结果关闭“decode 延迟量化”分支，见 `docs/project_pivot.md`）；
+3. 模型级前缀先验 `fp` 能否自动检测、可移植地替代手工设定，并在同等 PPL 下节省预算；
+4. 该方法在精度、显存、延迟和 metadata 开销之间能否取得可解释 trade-off。
 
 ### 2.2 技术主线
 
@@ -52,14 +55,16 @@ Stage A: 可观察
 
 Stage B: 可分配
     离线估计 layer score A_l / E_l / L_l
-    按 FP byte budget 生成 P_l = S_l + D_l
+    检测模型级前缀长度 fp，写入登记表
+    按 FP byte budget 生成 P_l，满足 B_l = fp + P_l + R
 
 Stage C: 可保护
     fake-quant：protected token 保持 FP，其他 token KIVI 量化后反量化
     验证算法精度收益
 
-Stage D: 可解码
-    decode score 更新 + 观察窗 + 单向 keep/quantize 决策 + 动态槽位
+Stage D: 可切分（2026-12-08 替代原“可解码”）
+    近端残差窗 R 与远端保护 P_l 的等字节切分
+    decode 回归 KIVI 原生，无观察窗、无动态槽
 
 Stage E: 可系统化
     logical dual-pool cache + segmented attention
@@ -1021,7 +1026,12 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ## M4：Decode 延迟量化与动态槽位仿真
 
-**周期建议：1–1.5 周**
+> **状态（2026-12-08）：已收口，可解释负结果。**
+> 三个口径（PPL / GSM8K / multi_news）与观察窗 16/32/64 扫描均未观察到收益；`multi_news` 逐样本配对为 6/6 负、均值 −0.23、p=0.43、CI [−0.47, +0.01]。
+> 机制层原因：KIVI 的 128 步残差窗已经内置延迟量化；V 侧在短输出任务上不生效，K 侧有通道但每层仅 1 个动态槽。
+> 原“decode 延迟量化”主张由 **近端/远端预算切分** 取代，后续工作见新增的 **M4.5** 与 `docs/project_pivot.md`。本节保留作为负结果归档。
+
+**周期建议：1–1.5 周（已完成）**
 
 ### 目标
 
@@ -1353,6 +1363,65 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 ---
 
+## M4.5：FP 预算切分与前缀自动检测（2026-12-08 新增）
+
+**周期建议：1–1.5 周**
+
+> 完整背景、四阶段流程与取舍理由见 `docs/project_pivot.md`。
+
+### 目标
+
+在 M4 收口后，把问题改写为两个可正面回答的子问题：
+
+1. **前缀先验能否自动获得**：`fp` 由模型、模板、校准集共同决定，不应手工硬编码；检测一次、登记复用，并保证"低估便宜、高估昂贵"的偏保守判据。
+2. **预算该给近端还是远端**：在每层固定 `B_l = fp + P_l + R` 下，扫描 `(R, P_l)` 的等字节切分，给出设计规则。
+
+### 任务
+
+1. `kivi_sink/prefix_registry.py`：登记表读写、`prefix_token_ids` 校验、`schema_version`；key 为 `(model_id, template_hash, calibration_hash)`。
+2. 校准侧 `detect_prefix()`：逐层 `c_l(k)` 曲线，判据 `k* = min k s.t. #{l: c_l(k) ≥ τ} ≥ θ·L`；`K_max=8, τ=0.5, θ=0.5` 起步，结果附证据。
+3. 预算 schema：`B_l = fp + P_l + R`，取消 `D_l`；`fp` 计入预算。
+4. 选择区间 `[fp, T−R)`（是否 K/V 分侧，依 E0 诊断）。
+5. M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy.py` / `dynamic_slots.py` 停止引用；M5 `DynamicOverlay` 停用。
+6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断。
+
+### 验收标准
+
+- [ ] Llama-3.1 自动检出 `fp=2`，与手工 `fp=2` 的 PPL 一致（7.0635）；去 BOS 用例检出 0；
+- [ ] 登记表在换模板时不会误用旧值；
+- [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
+- [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；
+- [ ] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。
+
+### 验证命令
+
+```bash
+# CPU：静态检查 + 单测
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+
+# CPU：前缀重叠诊断（E0）——scripts/prefix_overlap.py 待实现
+python scripts/prefix_overlap.py --run results/sink/m3/runs/runs.jsonl \
+    --residual_length 128 --json_out results/sink/m45/overlap_r128.json
+
+# CPU/GPU：前缀检测回归（E1）——--detect_prefix 待实现
+python scripts/m3_matrix.py --plans_only \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --num_layers 32 --a_l_json results/sink/calibration/llama31_both.json \
+    --detect_prefix --out_dir results/sink/m45/plans_prefix
+
+# GPU：等字节切分（E2），一例；其余格同法替换 R/P
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --residual_length 64 --total_budget 2048 --force_prefix 0 \
+    --windows 8 --decode_length 2048 \
+    --json_out results/sink/m45/r64_p64.json > logs/m45_r64_p64.log 2>&1 &
+```
+
+---
+
 ## M5：Logical dual-pool cache 与分段 attention
 
 **周期建议：1–2 周**
@@ -1361,7 +1430,12 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 把 fake-quant 的逻辑保护变成接近真实 cache 结构，但不立即修改底层 CUDA kernel。
 
-> 优先级提示（2026-12-07，依据 M4 第二批结果）：M4 在 PPL 与 GSM8K 上都没有观察到 decode 延迟量化的收益，因此 M5 的实现重点应放在 **prefill 保护路径**（FP protected pool + KIVI quantized pool + recent FP window 三段结构），dynamic slot 段作为可选第四段保留接口即可；若后续要把动态槽真正跑起来，需要先调大 `eta`（当前 `D_l=1`）并重新做精度/存储核算。观察窗自身的字节开销（obs=16/32/64 对应 2.23/4.33/8.52 MB）必须在 M5 的显存账本里单列，否则会被误算成"省下来的量化槽"。
+> 优先级提示（2026-12-08 更新）：M4 已以可解释负结果收口，M5 的三段结构与新框架完全对齐——`QUANTIZED` / `PROTECTED`（对应 `fp + P_l`）/ `RECENT`（对应 `R`）**就是** `B_l = fp + P_l + R` 的实现形态。因此：
+>
+> - `DynamicOverlay` 与动态槽相关路径停用，不再作为第四段；
+> - 显存账本必须把 `R`（每层 `R` 个、层均匀）与 `P_l + fp`（层异质）**分列**，并给出逐层 `B_l`；
+> - `R` 是全局参数，改变它会改变三段比例与分段 attention 的切分点，需在 `scripts/m5_validate.py` 中补 `--residual_length` 扫描（E5）；
+> - 前缀登记表产出的 `fp` 直接进入 `PROTECTED` 段，不需要额外的 overlay 机制。
 
 ### 任务
 
@@ -1465,7 +1539,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m3_longbench.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 4 --k_bits 2 --v_bits 2 --method method --dual_pool \
+    --device 5 --k_bits 2 --v_bits 2 --method method --dual_pool \
     --run_suffix m5-dual-method --max_samples 5 --max_length 4096 \
     --prefill_chunk 512 > logs/m5_longbench.log 2>&1 &
 run=$(ls -td pred/*_m5-dual-method_* | head -1)

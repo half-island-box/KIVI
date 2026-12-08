@@ -95,19 +95,24 @@ StreamingLLM 发现保留初始 sink token 与滑动窗口可以稳定长上下�
 
 ## 3.1 研究目标
 
-在固定 KIVI 量化配置与固定有效 FP byte budget 下，构建并验证一套 sink-aware 的层间保护预算分配与解码期延迟量化机制，回答以下两个研究问题：
+在固定 KIVI 量化配置与固定有效 FP byte budget 下，构建并验证一套 sink-aware 的层间保护预算分配方法，并把 FP 预算在“近端残差窗”与“远端 sink 保护”之间的切分作为核心问题。研究目标统一表述为
 
-- **RQ1**：在相同 FP 预算下，基于层间 sink 依赖分数分配 token 保护预算，是否优于 uniform（层间统一）、random（随机选择保留高精度的token）、reverse（按照token的sink重要程度倒序） 等分配策略？
-- **RQ2**：decode 新 token 是否需要“先 FP 观察、滑出再决策”的延迟量化与动态槽位？
+$$B_l = fp + P_l + R,$$
 
-预实验已将主方法固定为 $A_l$ 层间分配 + 在线 attention 选 token（无固定前缀，总预算为320 槽）；层间分配策略的单独贡献作为诊断项，主证据放在在线 token 选择与 decode 延迟量化上。
+其中 $fp$ 为模型级前缀长度（各层相同，自动检测），$P_l$ 为第 $l$ 层的散落保护槽（层间异质），$R$ 为 KIVI 残差窗长度（全局统一）。据此回答三个研究问题：
+
+- **RQ1**：在相同 FP 预算下，基于层间 sink 依赖分数分配 token 保护预算，是否优于 uniform（层间统一）、random（随机选择保留高精度的 token）、reverse（按 sink 重要程度倒序）等分配策略？
+- **RQ2**：在每层固定 $B_l$ 时，预算应更多分配给近端的残差窗 $R$，还是远端的散落保护 $P_l$？二者是否可互相替代，最佳的等字节切分在哪里？
+- **RQ3**：固定前缀 $fp$ 能否由校准数据自动检测得到，并在换模型、换模板时保持可移植，从而避免手工硬编码？
+
+预实验已将主方法固定为 $A_l$ 层间分配 + 在线 attention 选 token；层间分配策略的单独贡献作为诊断项（在当前 320 槽预算下贡献很小），主证据放在在线 token 选择、前缀先验与 $R/P$ 切分上。原“decode 期延迟量化”已通过三个口径的实验得到可解释的负结果，作为 RQ2 的一个具体检验写入论述。
 
 ## 3.2 研究内容
 
 1. attention 统计与 token sink score：实现只读 hook 或独立校准进程，支持 exact 与 proxy 两种模式。exact 用于 eager attention（`output_attentions=True`）的计算方式：它物化完整的注意力矩阵，显存随 heads $\times T^2$ 增长，因此只用于短窗口诊断，并作为验证 proxy 的 ground truth；proxy 用于 SDPA / flash attention 这类不返回注意力权重的计算方式：通过只读 forward hook 读取 `k_proj` 输出，以对 RoPE 不变的 per-token key norm 作为替代分数，用于长上下文校准与在线路径；
 2. 层间 sink 依赖度量与预算分配：实现 attention-only、quant-error-only、combined、uniform、random、reverse 等策略，并用最大余数法保证总预算守恒；
 3. 在线 prefill 保护与 token 级混合精度 cache：离线只输出层预算向量，在线按当前序列注意力选择具体 token；
-4. 解码期延迟量化：实现分数累积、FP 观察窗、单向 keep/quantize 决策与动态槽位；
+4. 前缀自动检测与预算切分：在校准阶段检测模型级共享前缀 $fp$ 并登记复用；在固定 $B_l$ 下扫描残差窗 $R$ 与保护槽 $P_l$ 的等字节切分，decode 回归 KIVI 原生残差窗（不再有观察窗与动态槽）；
 5. 实验验证：在 LongBench 与 GSM8K 上完成最小闭环对比，并完成总预算 $P$ 与少量 $\eta$、$R$ 敏感性实验 [@bai2024longbench]。
 
 ## 3.3 拟解决的关键问题
@@ -115,7 +120,7 @@ StreamingLLM 发现保留初始 sink token 与滑动窗口可以稳定长上下�
 1. **层间 sink 依赖是否显著且稳定**：若各层 $A_l$ 差异很小，预算分配退化为 uniform，需要引入量化误差项或 head 级统计；
 2. **attention mass 能否预测量化代价**：注意力集中不等于量化误差大，需要通过 oracle 与代表层诊断验证排序有效性；
 3. **在线选择是否优于静态 top-$k$**：需要构造“静态组内 top-$k$”与“在线 prefill 选择”的对照，隔离机制收益；
-4. **decode 观察窗的收益与开销**：需要同时报告精度收益、每步统计开销与显存增量；
+4. **近端与远端的等字节切分**：残差窗 $R$ 与保护槽 $P_l$ 争用同一份 FP 预算，需要在固定 $B_l$ 下构造等字节对照，并说明 $R$ 同时改变 K 的分块量化粒度这一混淆；
 5. **预算口径的公平性**：所有方法必须在相同模型、相同 KIVI 配置、相同 recent window 与相同有效 FP byte budget 下比较，并报告元数据开销。
 
 # 4 研究方案与技术路线

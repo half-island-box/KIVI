@@ -6,25 +6,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 1. 后续所有开发和改动，都在sink_budget分支上开展
 2. docs/kv_cache_sink_protection_roadmap.md文档已经声明了每个阶段要做的内容，后续你的每次git提交的message，前缀都要声明属于哪个阶段m。
 2. 不需要一个阶段的全部内容完成再进行一次提交，只要完成一个小模块，就可以进行一次git提交，防止某次提交体积太大。
-3. 用户需要排查问题或者开发新模块，没有明确声明开始改动前，不要自己自作主张
-4. 每次融入新的模块后，都要实时更新readme中相关的python启动指令，包括基本用法和bench
+4. 用户需要排查问题或者开发新模块，没有明确声明开始改动前，不要自己自作主张
+4. 每次融入新的模块后，都要实时更新readme中相关的python启动指令和CPU、GPU验证指令，包括基本用法和bench（至少包含longbench 和 PPL）, 同时补充简洁的架构图展示链路。GPU的验证命令，都需要保证ssh断开后相关进程不会断（nohup之类的指令）
 6. docs/kv_cache_sink_protection_roadmap.md文档中某个大阶段的任务完成后，把相应的用于验证和测试指标的python命令补充上
+7. report-latex目录是用于写该项目的开题报告的tex项目。如果认为有些必要的阶段性成果或数据/论点主题的改动可以补充追加到报告中，就补充进去。
 
 ## 项目定位
 
-本仓库是 KIVI（ICML 2024，免调优非对称 2/4-bit KV Cache 量化）的 fork，项目工作名为 **SinkBudget**，用于在其上做研究性扩展：**层间异质性的 attention-sink 保护预算分配 + decode 期延迟量化**。动手前先读两份设计文档：
+本仓库是 KIVI（ICML 2024，免调优非对称 2/4-bit KV Cache 量化）的 fork，项目工作名为 **SinkBudget**。**2026-12-08 起重心为「固定 FP 预算下的 KV Cache 保护：模型级前缀检测、层间 sink 保护分配，以及近端残差窗与远端保护的预算切分」**，即 `B_l = fp + P_l + R`。原「decode 期延迟量化」已以可解释负结果收口，不再作为主链路。动手前先读三份文档：
 
-- `docs/KV Cache量化优化.md` —— 研究方案：问题定义、token sink score / 层间分数、budget 分配、baseline 矩阵、消融、风险。
-- `docs/kv_cache_sink_protection_roadmap.md` —— 分阶段工程路线 M0–M7，含每阶段任务、交付物、验收标准与验证命令。
+- `docs/project_pivot.md` —— 重心转换的原因、四阶段新流程、分阶段改动与待补 bench（**最新口径，优先读**）。
+- `docs/KV Cache量化优化.md` —— 早期研究方案：问题定义、token sink score / 层间分数、budget 分配、baseline 矩阵、消融、风险（部分论述已被 pivot 文档取代）。
+- `docs/kv_cache_sink_protection_roadmap.md` —— 分阶段工程路线 M0–M7（含新增 M4.5），每阶段任务、交付物、验收标准与验证命令。
 
 注意：当前 checkout 是上游 KIVI 主干（Llama / Mistral 路径）；roadmap 中 M0 描述的 `benchmark.py`、`benchmarks/`、`models/qwen2_kivi.py`、`utils/modelscope_hub.py`、`tests/` 等模块在本分支尚未落地。以实际文件为准，不要假设这些入口已经存在。
-
-工作约定：
-
-- 用户需要排查问题或开发新模块时，未明确要求开始改动前，不要自行扩大改动范围。
-- 每完成一个小模块就提交一次，避免超大提交；commit message 前缀写明所属阶段，例如 `m1: add attention score hook`。
-- 新模块落地后同步更新 README 的启动命令（基本用法 + bench）；某个大阶段完成后，把用于验证的 python 命令补进 roadmap。
-- 文档语言跟随原文件：README 与 docs/long_bench.md 为英文，设计/路线文档为中文。
 
 ## 环境与安装
 

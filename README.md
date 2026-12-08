@@ -1,36 +1,50 @@
 # SinkBudget
 
-**Layer-wise sink protection budgeting and decode-time delayed quantization for KV cache quantization.**
+**Fixed FP-budget KV cache protection: model-level prefix detection, layer-wise sink budgeting, and the near/far split between the residual window and scattered token protection.**
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-07):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M2 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection). M3 is **implemented** — the frozen main matrix, multi-seed PPL runner, LongBench protected path, static-top-k ablation and an ≤8k NIAH subset — and its GPU main matrix is the next run on the 3090 host. M4 is **implemented and GPU measured**: an opt-in decode observation window, dynamic FP slots, threshold / score-rank policies, a PPL matrix, GSM8K and LongBench long-output runners, and a state-transition simulator. Two GPU batches are in: prefill protection replicates (PPL 7.4027 → 7.0635; GSM8K +5.5 points over KIVI), while the decode-time delayed quantization shows **no** measurable gain in PPL or GSM8K even with an explicit 16/32/64 observation-window sweep. All M3/M4 accuracy runs use the fake-quant prototype; no memory or latency claims. See the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md) and the [M4 notes](docs/m4_decode_policy.md).
+> **Project status (2026-12-08):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M3 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection, main matrix). M4 (decode-time delayed quantization) is **closed with an interpretable negative result**: PPL, GSM8K and the 200-sample `multi_news` sweep all show no measurable gain, including an explicit 16/32/64 observation-window sweep; the per-sample paired test is 6/6 negative at −0.23 ROUGE-L (p=0.43, CI [−0.47, +0.01]). The project focus has therefore shifted to a **fixed FP-budget split**: `B_l = fp + P_l + R`, with an automatically detected model-level prefix `fp`, a layer-heterogeneous sink budget `P_l`, and the near/far trade-off against KIVI's residual window `R` (new stage **M4.5**). M5's dual-pool cache already matches that three-segment shape. All accuracy runs use the fake-quant prototype; no memory or latency claims yet. See the [pivot note](docs/project_pivot.md), the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md) and the [M4 notes](docs/m4_decode_policy.md).
 
 ## Overview
 
 KIVI quantizes the key cache per channel and the value cache per token to 2/4 bits, while keeping the most recent `residual_length` tokens in full precision. SinkBudget keeps that quantizer fixed and asks a different question:
 
-> Given a fixed FP-byte budget, **which tokens should bypass quantization**, and **when should a newly generated token be quantized?**
+> Given a fixed FP-slot budget per layer, **how should it be split** between the near end (KIVI's residual window), the far end (scattered sink tokens), and the model's own input prefix?
 
-The project studies two mechanisms:
+The per-layer budget is
 
-1. **Layer-wise heterogeneous sink protection.** A light offline calibration estimates how much attention mass each layer concentrates on a few sink tokens. The budget is then allocated across layers, instead of protecting the same number of tokens everywhere.
-2. **Decode-time delayed quantization.** Newly generated tokens first stay in an FP observation window. When a token slides out, it is kept in FP only if its accumulated attention score is high and a dynamic slot is available; otherwise it is quantized once, irreversibly.
+```text
+B_l = fp  +  P_l  +  R
+      │       │       └── near end: last R tokens, uniform across layers
+      │       └────────── far end: attention-selected scattered tokens, layer-heterogeneous
+      └────────────────── structure: model-level input prefix, auto-detected
+```
+
+Three mechanisms:
+
+1. **Model-level prefix detection.** The shared prefix length `fp` is detected once per (model, template, calibration set) from the calibration attention and cached in a registry, instead of being hard-coded per model.
+2. **Layer-wise heterogeneous sink protection.** A light offline calibration estimates how much attention mass each layer concentrates on a few sink tokens; the budget `P_l` is then allocated across layers instead of protecting the same number everywhere.
+3. **Near/far budget split.** KIVI's residual window `R` is treated as a per-layer FP budget in its own right, and the equal-byte trade-off between `R` and `P_l` is the main experiment.
 
 The intended cache layout is a token-level hybrid: **FP protected pool + KIVI quantized pool + recent FP window**, with segmented attention combined through online softmax.
 
 ## Research questions
 
 1. Under the same effective FP-byte budget, does layer-wise sink-dependency allocation outperform uniform, random, reverse, attention-only, and quant-error-only allocation?
-2. Is decode-time delayed quantization necessary beyond KIVI's recent FP window, especially on long-output tasks?
+2. At a fixed per-layer budget `B_l = fp + P_l + R`, where is the best split between the near end (`R`) and the far end (`P_l`)?
+3. Can the prefix length `fp` be detected automatically and remain portable across models and templates?
+
+The earlier question — whether decode-time delayed quantization is necessary beyond KIVI's residual window — has been **answered negatively** (see the [M4 notes](docs/m4_decode_policy.md) and the [pivot note](docs/project_pivot.md)).
 
 ## Method at a glance
 
 | Stage | What happens | Output |
 |---|---|---|
-| Offline calibration | Estimate per-layer sink mass `A_l` (average top-`M` attention mass), optionally combine with normalized KIVI reconstruction error `E_l`; `L_l = A_l (1 + λ E_l)` | Per-layer budget `P_l = S_l + D_l` |
-| Online prefill | Recompute token scores on the current sequence; protect the top `S_l` tokens, **no forced prefix** (positions 0/1 are selected only if they rank high; reported as a finding) | FP protected token set per layer |
-| Decode | Accumulate attention scores for new tokens; when a token leaves the observation window, keep it FP or quantize it once | Dynamic FP slots, one-way FP → low-bit |
+| Offline calibration | Estimate per-layer sink mass `A_l` (average top-`M` attention mass), optionally combine with normalized KIVI reconstruction error `E_l`; detect the model-level prefix `fp` and cache it in a registry | Per-layer sink score `A_l`, `fp`, per-position scores |
+| Layer budget | `P_l ∝ A_l` with `ΣP_l = B_total − L·(fp + R)`; `B_l = fp + P_l + R` | Budget plan `(fp, R, P_l)` |
+| Online prefill | Recompute token scores on the current sequence; protect `[0, fp)` plus the top `P_l` tokens in `[fp, T−R)` | FP protected token set per layer |
+| Decode | New tokens enter KIVI's residual window `R` and are quantized on expiry by the original rule — **no observation window, no keep/quantize decision** | Native KIVI decode path |
 | Cache | FP protected pool + KIVI quantized pool + recent FP window | Segmented attention with online softmax merge |
 
 Design constraints:
@@ -55,8 +69,9 @@ Design constraints:
 | M1 | Attention statistics and sink-score prototype | Done — exact `A_l`, proxy diagnostics, calibration artifacts |
 | M2 | Fake-quant protection and layer-wise budget allocation | Done — 8×2048 PPL: baseline 7.4027 → method 7.0577; control 7.3477 |
 | M3 | Main baseline matrix and long-context accuracy experiments | Done — PPL matrix + LongBench main rows + ≤4k NIAH closed (see M3 notes) |
-| M4 | Decode-time delayed quantization and dynamic-slot simulation | Implemented — CPU verified; PPL/GSM8K/LongBench GPU comparisons pending |
-| M5 | Logical dual-pool cache and segmented attention | Implemented — CPU correctness, partition and accounting verified; GPU PPL/LongBench pending |
+| M4 | Decode-time delayed quantization and dynamic-slot simulation | **Closed with an interpretable negative result** — no measurable gain in PPL / GSM8K / multi_news across obs windows 16/32/64 |
+| M4.5 | FP-budget split and automatic prefix detection | Planned — `B_l = fp + P_l + R`, prefix registry, equal-byte `(R, P)` sweep (see [pivot note](docs/project_pivot.md)) |
+| M5 | Logical dual-pool cache and segmented attention | Implemented — CPU correctness, partition and accounting verified; GPU **smoke** committed (2×512 PPL, 5 samples/task), standard 8×2048 PPL and 200-sample LongBench pending |
 | M6 | Efficiency systematization and kernel prototype | Not started |
 | M7 | Ablations, paper, and reproducibility package | Not started |
 
@@ -498,6 +513,8 @@ Modes: `kivi_default`, `combined_static`, `dynamic_immediate` (`obs_window=0` ab
 
 **The delayed-quantization mechanism is not demonstrated, and the window sweep makes that harder to explain away**: shrinking the window from 64 to 16 quadruples the keep/quantize decisions (174k → 445k quantized) and raises the simulated cost (2.14 → 2.92 ms/step) without moving accuracy, so "the window never fired" is no longer the explanation. Prefill protection is the only effect that replicates across every metric. See the [M4 notes](docs/m4_decode_policy.md) for the counters, the `D_l = 1` capacity limit and the pending items.
 
+**M4 is closed (2026-12-08).** The mechanism-level reason is that KIVI's residual window *is already* a 128-step delayed quantization: a decode token is read at FP for `residual_length` steps regardless of any keep/quantize decision, so on GSM8K (~84 generated tokens) those decisions cannot change a single value, and on long outputs they only ever buy the single dynamic slot per layer. The question is therefore re-framed as a **budget split**: for a fixed per-layer FP budget `B_l = fp + P_l + R`, how much belongs to the near end (residual window `R`) versus the far end (scattered sink protection `P_l`, plus an auto-detected model prefix `fp`)? The existing data already points one way — 5.4% FP (`R=128` plus 320 protected slots, PPL 7.0635) beats a 40% FP residual window (`R=1024`, PPL 7.2044). See the [pivot note](docs/project_pivot.md) and the new **M4.5** stage.
+
 CPU checks (no GPU or model weights):
 
 ```bash
@@ -709,7 +726,8 @@ Accuracy and efficiency will be compared under identical model, tokenization, ge
 - [M1 calibration notes (Chinese)](docs/m1_sink_calibration.md) — attention stats, sink scores, calibration commands, output schema, GPU TODO list.
 - [M2 fake-quant protection notes (Chinese)](docs/m2_fake_quant_protection.md) — fake-quant contract, budget plan, online selection, oracle PPL runner, acceptance status.
 - [M3 main-matrix notes (Chinese)](docs/m3_main_matrix.md) — frozen matrix, multi-seed rules, static top-k ablation, LongBench/NIAH runners, GPU checklist.
-- [M4 decode-policy notes (Chinese)](docs/m4_decode_policy.md) — observation window, dynamic slots, one-way rules, threshold/rank policies, counters, CPU/GPU commands and limitations.
+- [M4 decode-policy notes (Chinese)](docs/m4_decode_policy.md) — observation window, dynamic slots, one-way rules, threshold/rank policies, counters, CPU/GPU commands and limitations. **Closed as a negative result on 2026-12-08.**
+- [Project pivot note (Chinese)](docs/project_pivot.md) — why the focus moved from decode-time delayed quantization to the fixed FP-budget split, the updated four-stage pipeline, the staged migration plan and the benchmarks still to run.
 - [Code walkthrough (Chinese)](docs/KIVI_项目结构与代码链路分析.md) — cache state machine, kernel layout, and extension points.
 - [LongBench results](docs/long_bench.md) — upstream KIVI results for LongChat and Mistral.
 
