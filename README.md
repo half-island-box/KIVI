@@ -755,13 +755,17 @@ Result (2026-12-08, GPU): **4/4 pass** — default `fp=2` (29/32 layers support 
 
 ```bash
 # LongBench with prefix validation (chat-template tasks use the default entry;
-# the no-build_chat tasks only have BOS, so pair them with the no_template entry)
-python scripts/m4_longbench.py \
+# the no-build_chat tasks only have BOS, so pair them with the no_template entry).
+# nohup keeps the GPU job alive after ssh disconnects.
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_longbench.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 7 --k_bits 2 --v_bits 2 --residual_length 128 \
     --modes kivi_default,combined_static --tasks multi_news --max_samples 200 \
     --prefix_registry results/sink/m45/e1/registry_default.json \
-    --out_dir results/sink/m45/lb_prefix --resume
+    --out_dir results/sink/m45/lb_prefix --resume \
+    > logs/m45_lb_prefix.log 2>&1 &
 ```
 
 Important protocol consequence: PPL corpora are tokenized without BOS (`ppl_eval.tokenize_corpus`), and a token-id-validated entry only matches when the prefix ids are actually shared. A chat-template entry (`fp=2`, BOS+header) therefore **degrades to 0 on WikiText PPL** and on raw/few-shot GSM8K prompts; the `no_template` entry (`fp=1`, BOS) matches GSM8K but not BOS-free PPL. Degrading is safe: position 0 is eligible again and the online selector usually rediscovers it. Use `--prefix_key`/the matching calibration entry for the data format you actually feed, and compare against manual `--force_prefix` runs explicitly rather than assuming they are identical.
