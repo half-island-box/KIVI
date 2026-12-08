@@ -1,0 +1,2 @@
+mode,ppl,delta_vs_kivi,delta_vs_combined_static,gap_to_fp16,kept,quantized,evicted,ms_per_step,decode_overhead_bytes,seconds
+combined_static,5.054043550268474,,0.0,-1.8624284518531704,0,0,0,,,109.94227458164096
