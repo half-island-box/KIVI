@@ -657,12 +657,13 @@ Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of t
 
 ### E1 prefix-detection regression
 
-Four calibration runs (GPU, `nohup` survives ssh disconnect) write one registry per case; keys differ because `template_hash` includes the chat-template mode, BOS handling and system prompt. Each run also computes a 1000-draw bootstrap of the detected `fp`. Per-case registry files avoid the write race when the four jobs run concurrently; the summarizer merges them.
+Four calibration runs (GPU, `nohup` survives ssh disconnect) write one registry per case; keys differ because `template_hash` includes the chat-template mode, BOS handling and system prompt. Each run also computes a 1000-draw bootstrap of the detected `fp`. Per-case registry files avoid the write race when the four jobs run concurrently; the summarizer merges them. Change `GPU` to pick the card; each job loads the full 8B model, so either give the four cases different GPUs or launch them one at a time on the same card.
 
 ```bash
 mkdir -p logs results/sink/m45/e1
+GPU=7        # physical GPU index (follows CUDA_VISIBLE_DEVICES)
 MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
-COMMON="--model $MODEL --mode exact --max-length 512 --samples 8 \
+COMMON="--device $GPU --model $MODEL --mode exact --max-length 512 --samples 8 \
     --detect-prefix --prefix-k-max 8 --prefix-tau 0.5 --prefix-theta 0.5 \
     --prefix-bootstrap 1000"
 

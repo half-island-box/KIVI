@@ -1419,7 +1419,7 @@ python -m kivi_sink.bench.calibration --synthetic --mode both \
 # 完整命令见 README 的 E1 小节。
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python -m kivi_sink.bench.calibration \
-    --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode exact \
+    --device 7 --model LLM-Research/Meta-Llama-3.1-8B-Instruct --mode exact \
     --max-length 512 --samples 8 --detect-prefix --prefix-k-max 8 \
     --prefix-tau 0.5 --prefix-theta 0.5 --prefix-bootstrap 1000 \
     --prefix-registry results/sink/m45/e1/registry_default.json \
