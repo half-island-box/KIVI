@@ -1384,12 +1384,14 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 4. 选择区间 `[fp, T−r_side)`：V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（**已完成**，`residual_side` 默认 `"v"`）。
 5. M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy.py` / `dynamic_slots.py` 停止引用；M5 `DynamicOverlay` 停用（**已完成**，仅保留归档模块与历史脚本）。
 6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（**已完成**，含 `tests/test_prefix_overlap.py`）。
+7. 在线 prefill 接入：`kivi_sink/prefix_runtime.py` 校验每条序列的前 `fp` 个 token，batch 全匹配才启用、否则降级 0；`enable_fake_quant` 保存 `m2_base_options` 供逐 batch 重写（**已完成**：m2/m3/m4 PPL 与 GSM8K；LongBench runner 待接）。
 
 ### 验收标准
 
 - [x] E0 重叠诊断：`R=128`、`T=512` 下 V 侧静态索引重叠 46.56% > 5%，确认阶段 3 按侧排除残差窗（2026-12-08）；
 - [x] E1 GPU 回归 4/4 通过：default 检出 `fp=2`（29/32 层支持）、no_template / no_bos 检出 `fp=1`、system 检出 `fp=2`，四个用例 bootstrap 均 1000/1000，4 个 registry key 互异；PPL 7.0635 由相同 `fp` 与前缀 token id 等价沿用（显式重跑可选）；
 - [x] 登记表在换模板时不会误用旧值（key 含 `template_hash` / `calibration_hash`；单测与 E1 汇总脚本均检查 key 互异）；
+- [x] 在线接入：batch 内前缀 token id 全部匹配才启用 `fp`，否则降级为 0；`P_l` 不变，plan `force_prefix` 与条目 `fp` 不一致时早失败；
 - [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
 - [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；
 - [ ] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。

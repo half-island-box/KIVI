@@ -92,6 +92,10 @@ B_l      = fp + P_l + R
 2. 保护集合 = `[0, fp)` ∪ 在 `[fp, T − r_side)` 上按当前序列注意力选出的 top-`P_l`（E0 结论：`r_v = min(T,R)`，`r_k = T % R`）；
 3. 写三段 cache：`QUANTIZED` / `PROTECTED` / `RECENT`。
 
+**已接入（2026-12-08）**：`kivi_sink/prefix_runtime.py` 在 `enable_fake_quant` 保存的 `m2_base_options` 之上按 batch 重写每层选项。runner 从 `--prefix_registry` + `--a_l_json` 的 `prefix_detection.registry_identity`（或显式 `--prefix_key`）解析条目；batch 内所有序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0，`P_l = budget − force_prefix` 保持不变。已接入 `m2_oracle.py`、`m3_matrix.py`、`m4_matrix.py`（PPL）与 `benchmarks/gsm8k.py`；LongBench runner 尚未接入。plan 的 `force_prefix` 必须等于条目 `fp`，否则早失败，避免静默扩大预算。
+
+**口径提醒**：PPL 语料按 `add_special_tokens=False` 分词，chat-template 条目（`fp=2`，BOS+header）在 WikiText PPL 上会校验失败并降级为 0；`no_template` 条目（`fp=1`，BOS）能匹配 GSM8K 这类带 BOS 的原始文本，但匹配不了无 BOS 的 PPL。降级是安全的（位置 0 重新进入候选，在线选择通常会重选），但**不能用“混合了 prefix 校验”的结果去等价对照手工 `--force_prefix` 的旧数**。
+
 **已定（E0，2026-12-08）**：按侧排除各自的预填残差窗。V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（`T < R` 时为 `T`；`T % R == 0` 时无残差窗）。选择区间为 `[fp, T − r_side)`。依据见 §5 的 E0 结果：静态冻结选择在 `R=128`、`T=512` 下有 **46.56%** 的保护槽落在 V 残差尾部；K 在 `T % R != 0` 时同样有 43–46% 落在其残差窗内。`T % R == 0` 时 K 的残差窗为空，区间退化为 `[fp, T)`，无需特判。
 
 #### 阶段 4：decode（每步，回归 KIVI 原生）
@@ -286,6 +290,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | --- | --- | --- | --- |
 | 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
 | 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | **完成**：400 CPU 单测全绿；`build_plan` 输出 `(fp, R, P_l, B_l)`；M4 decode 路径已下线 |
+| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL 与 GSM8K；batch 全匹配才启用 `fp`，否则降级 0；LongBench 待接 |
 | 3 | E1 前缀检测回归 | 代码改造 2 | **完成**：默认检出 2；去模板/去 BOS 均检出 1（最低档）；4/4 key 互异；bootstrap 1000/1000 |
 | 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
 | 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |

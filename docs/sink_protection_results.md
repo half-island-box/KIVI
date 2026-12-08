@@ -515,3 +515,22 @@ K 侧（静态索引，`R=128`）：`T=320/384/448/480/512` 对应 `r_k=64/0/64/
 - **尚未端到端接入**：plan 的 `force_prefix` 仍来自命令行，`resolve_prefix()` 未进入在线 prefill；检测→登记→prefill 校验/降级属于阶段 3。
 
 **产物**：`results/sink/m45/e1/{default,no_template,no_bos,system}.json`、`registry_*.json`、`summary.{json,md}`（`summary.md` 已入库）。
+
+---
+
+## M4.5：阶段 3 在线前缀校验接入（2026-12-08）
+
+**模块**：`kivi_sink/prefix_runtime.py`（`load_prefix_entry` / `batch_matches_prefix` / `apply_prefix_to_model`），`enable_fake_quant` 额外保存 `m2_base_options`，使每个 prefill batch 都能从“计划原始值”重写 `force_prefix` 与 `budget`。
+
+**行为**：runner 通过 `--prefix_registry` + `--a_l_json` 中的 `registry_identity`（或 `--prefix_key`）解析条目；batch 内**所有**序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0。`P_l = budget − force_prefix` 保持不变，降级只把前缀槽还给在线选择。plan 的 `force_prefix` 与条目 `fp` 不同则早失败；统计写入 record 的 `prefix` 字段（`entry_fp` / `matched_sequences` / `degraded_sequences` / `used_fp`）。
+
+**已接入**：`scripts/m2_oracle.py`、`scripts/m3_matrix.py`、`scripts/m4_matrix.py`（PPL 路径共用 m2 的 `_run_ppl`）与 `benchmarks/gsm8k.py`；LongBench runner 尚未接入。
+
+**协议后果（重要）**：
+
+- PPL 语料按 `add_special_tokens=False` 分词，默认 chat-template 条目（`fp=2`，BOS+header）在 WikiText 上必然校验失败 → 降级 0。
+- `no_template` 条目（`fp=1`，BOS）能匹配 GSM8K 等带 BOS 的原始文本；`no_bos` 条目的 `prefix_token_ids` 是某条校准文本的首 token，内容不同即不匹配。
+- 因此“启用 registry 的 PPL”与“手工 `--force_prefix 2` 的旧 PPL”不是同一协议：前者在 PPL 上实际是 `fp=0` + `P_l`，后者强制保护前 2 个 token。论文比较时必须显式说明，不能把两者混表。
+- 降级本身是安全的：位置 0 重新进入 `[0, T−r_side)`，M3 的静态索引显示 32/32 层都会重新选中位置 0。
+
+**测试**：`tests/test_prefix_runtime.py`（12 例）覆盖 key/identity 解析、batch 全匹配/降级、`P_l` 不变、零预算跳过与 plan/entry 不一致报错；`tests/test_m2_oracle.py` 覆盖 PPL 循环中的匹配与降级统计。

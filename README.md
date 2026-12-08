@@ -716,6 +716,18 @@ python -m unittest tests.test_e1_prefix_regression -v
 
 Result (2026-12-08, GPU): **4/4 pass** — default `fp=2` (29/32 layers support `k=2`), no_template `fp=1`, no_bos `fp=1`, system prompt `fp=2`; every case is 1000/1000 stable under bootstrap, and the four registry keys are distinct. Two findings worth keeping: `fp` drops from 2 to 1 when the chat header is removed (the second slot is the template header, not a model-level sink), and removing BOS still leaves `fp=1` (the first content token is a sink), so a bare-text fallback of 0 is not what the detector reports. See `results/sink/m45/e1/summary.md` and the [pivot note](docs/project_pivot.md) §5.
 
+### Stage 3: registry validation in the online prefill
+
+`kivi_sink/prefix_runtime.py` wires the registry into the fake-quant prefill. The runner resolves the entry once (from `--prefix_registry` plus the identity stored in `--a_l_json`, or an explicit `--prefix_key`), then before every prefill batch:
+
+1. checks the leading `fp` token ids of **every** row;
+2. if all rows match, keeps `fp`; otherwise degrades that batch to `fp = 0`;
+3. rewrites each layer from `attention.m2_base_options` with `budget = fp_actual + P_l`, so `P_l` is invariant and unchanged slots go back to the online selector.
+
+`m2_oracle.py`, `m3_matrix.py`, `m4_matrix.py` (PPL) and `benchmarks/gsm8k.py` are wired; the LongBench runners are not yet. Add `--prefix_registry <json>` (and optionally `--prefix_key`) to those commands. The plan's `force_prefix` must equal the entry's `fp`, otherwise the runner fails early (a mismatch is never silently expanded). Batch results land in the record's `prefix` field (`entry_fp`, `matched_sequences`, `degraded_sequences`, `used_fp`).
+
+Important protocol consequence: PPL corpora are tokenized without BOS (`ppl_eval.tokenize_corpus`), and a token-id-validated entry only matches when the prefix ids are actually shared. A chat-template entry (`fp=2`, BOS+header) therefore **degrades to 0 on WikiText PPL** and on raw/few-shot GSM8K prompts; the `no_template` entry (`fp=1`, BOS) matches GSM8K but not BOS-free PPL. Degrading is safe: position 0 is eligible again and the online selector usually rediscovers it. Use `--prefix_key`/the matching calibration entry for the data format you actually feed, and compare against manual `--force_prefix` runs explicitly rather than assuming they are identical.
+
 ### M5 logical dual-pool cache and segmented attention (prototype)
 
 M5 turns the fake-quant protection into an explicit three-segment cache:
