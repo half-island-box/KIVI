@@ -87,6 +87,16 @@ from kivi_sink.attention_stats import (
     key_norm_scores_from_projection,
 )
 from kivi_sink.bench.proxy_metrics import top_m_overlap
+from kivi_sink.prefix_registry import (
+    DEFAULT_PREFIX_K_MAX,
+    DEFAULT_PREFIX_TAU,
+    DEFAULT_PREFIX_THETA,
+    PrefixEntry,
+    PrefixRegistry,
+    compute_calibration_hash,
+    detect_prefix,
+    hash_text,
+)
 from kivi_sink.sink_score import (
     aggregate_layer_statistics,
     layer_sink_scores,
@@ -137,6 +147,8 @@ class _SampleResult:
     num_tokens: int
     exact: Optional[Dict[int, torch.Tensor]] = None
     proxy: Optional[Dict[int, torch.Tensor]] = None
+    # Leading token ids, kept for the prefix registry (M4.5).
+    prefix_ids: Optional[List[int]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -460,6 +472,11 @@ def _collect_model_scores(
                         f"proxy={sorted(proxy)} exact={sorted(exact)}"
                     )
 
+            keep_ids = max(
+                int(getattr(args, "prefix_k_max", DEFAULT_PREFIX_K_MAX) or 0),
+                int(args.force_prefix),
+                1,
+            )
             results.append(
                 # 同时装exact 和 proxy
                 _SampleResult(
@@ -467,6 +484,11 @@ def _collect_model_scores(
                     num_tokens=num_tokens,
                     exact=exact,
                     proxy=proxy,
+                    prefix_ids=(
+                        input_ids[0, :keep_ids].tolist()
+                        if input_ids.shape[1] >= keep_ids
+                        else input_ids[0].tolist()
+                    ),
                 )
             )
 
@@ -487,6 +509,11 @@ def _collect_model_scores(
         "model_path": path,
         "num_decoder_layers": int(model.config.num_hidden_layers),
         "dtype": str(dtype),
+        # Registry key component: changing the template must invalidate fp.
+        "template_hash": hash_text(
+            str(getattr(tokenizer, "chat_template", "") or "none")
+        ),
+        "chat_template_mode": str(getattr(args, "chat_template", "auto")),
     }
     del model
     if device.type == "cuda":
@@ -538,6 +565,7 @@ def _collect_synthetic_scores(
         "model_path": None,
         "num_decoder_layers": args.synthetic_layers,
         "dtype": "float32",
+        "template_hash": hash_text("synthetic"),
         "synthetic_query_heads": query_heads,
         "synthetic_kv_heads": kv_heads,
         "synthetic_head_dim": head_dim,
@@ -941,7 +969,24 @@ def _summarize(
             ]
         sample_entries.append(entry)
 
-    return {
+    prefix_detection = None
+    if getattr(args, "detect_prefix", False) and has_exact:
+        prefix_detection = detect_prefix(
+            [
+                {layer: result.exact[layer] for layer in exact_layers}
+                for result in results
+                if result.exact is not None
+            ],
+            k_max=int(getattr(args, "prefix_k_max", DEFAULT_PREFIX_K_MAX)),
+            tau=float(getattr(args, "prefix_tau", DEFAULT_PREFIX_TAU)),
+            theta=float(getattr(args, "prefix_theta", DEFAULT_PREFIX_THETA)),
+            aggregate=str(getattr(args, "prefix_aggregate", "mean")),
+        )
+        prefix_detection["prefix_token_ids"] = _prefix_ids_for_detection(
+            results, int(prefix_detection["fp"])
+        )
+
+    payload = {
         "schema_version": SCHEMA_VERSION,
         "metadata": _metadata(args, extra_metadata),
         "config": {
@@ -954,6 +999,21 @@ def _summarize(
         "layers": layer_entries,
         "correlation": layer_correlation,
     }
+    if prefix_detection is not None:
+        payload["prefix_detection"] = prefix_detection
+    return payload
+
+
+def _prefix_ids_for_detection(
+    results: Sequence["_SampleResult"], fp: int
+) -> List[int]:
+    """First ``fp`` ids of the first sample that carries them."""
+    if fp <= 0:
+        return []
+    for result in results:
+        if result.prefix_ids is not None and len(result.prefix_ids) >= fp:
+            return [int(value) for value in result.prefix_ids[:fp]]
+    return []
 
 
 _CSV_FIELDS = [
@@ -1140,6 +1200,40 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "model/template.",
     )
     parser.add_argument(
+        "--detect-prefix",
+        action="store_true",
+        help="Detect the model-level prefix fp from the c_l(k) curve (M4.5).",
+    )
+    parser.add_argument(
+        "--prefix-k-max",
+        type=int,
+        default=DEFAULT_PREFIX_K_MAX,
+        help="Largest prefix length tested by --detect-prefix.",
+    )
+    parser.add_argument(
+        "--prefix-tau",
+        type=float,
+        default=DEFAULT_PREFIX_TAU,
+        help="Per-layer c_l(k) threshold for --detect-prefix.",
+    )
+    parser.add_argument(
+        "--prefix-theta",
+        type=float,
+        default=DEFAULT_PREFIX_THETA,
+        help="Fraction of layers that must support k for --detect-prefix.",
+    )
+    parser.add_argument(
+        "--prefix-aggregate",
+        default="mean",
+        choices=("mean", "median"),
+        help="Across-sample aggregation of c_l(k).",
+    )
+    parser.add_argument(
+        "--prefix-registry",
+        default=None,
+        help="Optional prefix-registry JSON written by --detect-prefix.",
+    )
+    parser.add_argument(
         "--chat-template",
         default="auto",
         choices=("auto", "none", "always"),
@@ -1217,6 +1311,16 @@ def _validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--ci must be in (0, 1)")
     if args.synthetic_layers < 1:
         raise ValueError("--synthetic-layers must be >= 1")
+    if args.prefix_k_max < 1:
+        raise ValueError("--prefix-k-max must be >= 1")
+    if args.prefix_k_max > args.max_length:
+        raise ValueError("--prefix-k-max must not exceed --max-length")
+    if not (0.0 < args.prefix_tau <= 1.0):
+        raise ValueError("--prefix-tau must be in (0, 1]")
+    if not (0.0 < args.prefix_theta <= 1.0):
+        raise ValueError("--prefix-theta must be in (0, 1]")
+    if getattr(args, "prefix_registry", None) and not args.detect_prefix:
+        raise ValueError("--prefix-registry requires --detect-prefix")
 
 
 def _default_output_path(args: argparse.Namespace) -> Path:
@@ -1277,6 +1381,13 @@ def _print_summary(payload: Dict[str, object], paths: Sequence[Path]) -> None:
             "[calibration] exact-vs-proxy token Spearman mean="
             f"{correlation['token_spearman_mean']:.4f}"
         )
+    detection = payload.get("prefix_detection")
+    if isinstance(detection, dict):
+        print(
+            f"[calibration] detected prefix fp={detection['fp']} "
+            f"(k_max={detection['k_max']}, tau={detection['tau']}, "
+            f"theta={detection['theta']}, support={detection['support']})"
+        )
     for path in paths:
         print(f"[calibration] wrote {path}")
 
@@ -1306,8 +1417,71 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, object]:
                 [entry["layer"] for entry in payload["layers"] if "proxy_A_mean" in entry],
             )
         )
+    if args.detect_prefix and args.prefix_registry:
+        registry_path = _write_prefix_registry(args, payload, results)
+        if registry_path is not None:
+            written.append(registry_path)
     _print_summary(payload, written)
     return payload
+
+
+def _write_prefix_registry(
+    args: argparse.Namespace,
+    payload: Dict[str, object],
+    results: Sequence["_SampleResult"],
+) -> Optional[Path]:
+    """Persist the detected fp under the (model, template, calibration) key."""
+    detection = payload.get("prefix_detection")
+    if not isinstance(detection, dict):
+        print(
+            "[calibration] --prefix-registry skipped: no exact prefix detection",
+            file=sys.stderr,
+        )
+        return None
+    fp = int(detection.get("fp", 0))
+    prefix_token_ids = [
+        int(value) for value in detection.get("prefix_token_ids", [])
+    ]
+    if fp > 0 and len(prefix_token_ids) < fp:
+        print(
+            "[calibration] --prefix-registry skipped: detected tokens are not "
+            "available (synthetic mode?); re-run on a real tokenizer",
+            file=sys.stderr,
+        )
+        return None
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    template_hash = str(metadata.get("template_hash") or hash_text("unknown"))
+    calibration_hash = compute_calibration_hash(
+        [result.sample_id for result in results],
+        extra=f"len={args.max_length};chat={args.chat_template}",
+    )
+    model_id = "synthetic" if args.synthetic else str(args.model)
+    evidence = {
+        key: value
+        for key, value in detection.items()
+        if key not in ("prefix_token_ids",)
+    }
+    entry = PrefixEntry(
+        model_id=model_id,
+        template_hash=template_hash,
+        calibration_hash=calibration_hash,
+        fp=fp,
+        prefix_token_ids=prefix_token_ids,
+        evidence=evidence,
+        notes={
+            "output": str(args.output) if args.output else None,
+            "samples": len(results),
+        },
+    )
+    registry = PrefixRegistry.load(args.prefix_registry)
+    registry.put(entry)
+    path = registry.save(args.prefix_registry)
+    print(
+        f"[calibration] prefix registry updated: fp={fp} key={entry.key} "
+        f"-> {path}",
+        flush=True,
+    )
+    return path
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

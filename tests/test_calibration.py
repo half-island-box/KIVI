@@ -130,6 +130,22 @@ class SyntheticCalibrationTest(unittest.TestCase):
             self.assertEqual(len(csv_text.strip().splitlines()), 4)  # header + 3 layers
             self.assertIn("wrote", stdout)
 
+    def test_detect_prefix_outputs_curve_and_support(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output, stdout, _ = self._run(
+                Path(tmp), ["--detect-prefix", "--prefix-k-max", "4"]
+            )
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            detection = payload["prefix_detection"]
+            self.assertIn("fp", detection)
+            self.assertEqual(detection["num_layers"], 3)
+            self.assertEqual(len(detection["curve"]), 3)
+            self.assertEqual(len(detection["support"]), 4)
+            self.assertEqual(len(detection["curve"][0]), 4)
+            # Synthetic mode has no tokenizer, so no ids can be registered.
+            self.assertEqual(detection["prefix_token_ids"], [])
+            self.assertIn("detected prefix", stdout)
+
     def test_force_prefix_outputs_residual_and_prefix_mass(self):
         with tempfile.TemporaryDirectory() as tmp:
             output, stdout, _ = self._run(Path(tmp), ["--force-prefix", "2"])
