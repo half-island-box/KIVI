@@ -642,42 +642,26 @@ python scripts/prefix_overlap.py \
 
 python -m unittest tests.test_prefix_overlap tests.test_prefix_registry -v
 
-# E2 equal-byte (R, P) grid, serial in one detached wrapper.
-# B_l = R + P_l; --total_budget is the model-level P_total = L * P_l
-# (L=32), while R is passed separately. R must be a multiple of 32;
-# R=0 is approximated by R=32 (see E3).
+# E2 equal-byte grid: B_l = R + P_l, one cell per (R, P_l).
+# `uniform` is the exact per-layer equal-byte control; add `attention` to
+# also run the method allocation (its per-layer B_l varies; the summary
+# reports the min/max). R must be a multiple of 32; the R=0 proxy uses R=32
+# and therefore overshoots B_l by one step (flagged and excluded from the
+# trend). The runner is serial and writes summary.json/.csv/.md.
 mkdir -p logs results/sink/m45/e2
-GPU=7
-nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID GPU="$GPU" bash -c '
-set -e
-MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct
-run_case() {
-    local b=$1 r=$2 p=$3 total=$4
-    echo "[e2] B=$b R=$r P=$p total_budget=$total $(date -Is)"
-    python scripts/m2_oracle.py \
-        --model_name_or_path $MODEL --device $GPU --k_bits 2 --v_bits 2 \
-        --a_l_json results/sink/calibration/llama31_both_prefix2.json \
-        --configs attention --force_prefix 0 --total_budget $total \
-        --residual_length $r --residual_side v \
-        --windows 8 --decode_length 2048 \
-        --json_out results/sink/m45/e2/b${b}_r${r}_p${p}.json
-}
-# B_l=128
-run_case 128 128 0 0
-run_case 128 96 32 1024
-run_case 128 64 64 2048
-run_case 128 32 96 3072
-run_case 128 32 128 4096
-# B_l=64
-run_case 64 64 0 0
-run_case 64 32 32 1024
-run_case 64 32 64 2048
-# B_l=32
-run_case 32 32 0 0
-run_case 32 32 32 1024
-echo "[e2] all done $(date -Is)"
-' > logs/e2_grid.log 2>&1 &
-echo "E2 started; progress: tail -f logs/e2_grid.log"
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/e2_equal_byte.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --allocations uniform --budgets 32,64,128 \
+    --out_dir results/sink/m45/e2 \
+    > logs/e2_grid.log 2>&1 &
+
+# Re-aggregate existing cell JSONs without re-running (CPU):
+python scripts/e2_equal_byte.py --summarize_only \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --allocations uniform --out_dir results/sink/m45/e2
 ```
 
 Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
@@ -901,11 +885,14 @@ config/        model paths, max lengths, and LongBench prompts
 scripts/       M0-M5 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
                m3_longbench.py, niah_eval.py, m3_summary.py,
                m4_matrix.py, m4_longbench.py, m4_simulate.py,
-               m5_validate.py, m3_gpu_runs.sh, m4_gpu_runs.sh, m5_gpu_runs.sh
+               m5_validate.py, m3_gpu_runs.sh, m4_gpu_runs.sh, m5_gpu_runs.sh;
+               M4.5: prefix_overlap.py (E0), e1_prefix_regression.py (E1),
+               e2_equal_byte.py (E2)
 benchmarks/    M4 long-output GSM8K benchmark
-kivi_sink/     M1 calibration + M2 prototype + M3 matrix/NIAH + M4 decode
-               policy + M5 dual-pool cache/segmented attention/memory accounting
-tests/         unit tests for kivi_sink and the M3-M5 runners (CPU only)
+kivi_sink/     M1 calibration + M2 prototype + M3 matrix/NIAH + M4.5 prefix
+               registry/runtime + M5 dual-pool cache/segmented attention/
+               memory accounting
+tests/         unit tests for kivi_sink and the M2-M5 / M4.5 runners (CPU only)
 docs/          research plan, roadmap, M0-M5 notes, code walkthrough
 example.py, long_context_example.py, mem_spd_test.py
 pred_long_bench.py, eval_long_bench.py, metrics.py

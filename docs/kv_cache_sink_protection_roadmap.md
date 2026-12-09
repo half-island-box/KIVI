@@ -1385,6 +1385,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 5. M4 代码下线：`bench/m4.py` 模式表收缩为静态族；`decode_policy.py` / `dynamic_slots.py` 停止引用；M5 `DynamicOverlay` 停用（**已完成**，仅保留归档模块与历史脚本）。
 6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（**已完成**，含 `tests/test_prefix_overlap.py`）。
 7. 在线 prefill 接入：`kivi_sink/prefix_runtime.py` 校验每条序列的前 `fp` 个 token，batch 全匹配才启用、否则降级 0；`enable_fake_quant` 保存 `m2_base_options` 供逐 batch 重写（**已完成**：m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench）。
+8. E2 等字节 runner：`kivi_sink/bench/e2.py` 定义网格/汇总，`scripts/e2_equal_byte.py` 串行跑 `(R, P_l)` 网格并输出 `summary.{json,csv,md}`（**已实现**；默认 `uniform` 作精确等字节对照，`attention` 可选；GPU 结果待跑）。
 
 ### 验收标准
 
@@ -1392,7 +1393,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - [x] E1 GPU 回归 4/4 通过：default 检出 `fp=2`（29/32 层支持）、no_template / no_bos 检出 `fp=1`、system 检出 `fp=2`，四个用例 bootstrap 均 1000/1000，4 个 registry key 互异；PPL 7.0635 由相同 `fp` 与前缀 token id 等价沿用（显式重跑可选）；
 - [x] 登记表在换模板时不会误用旧值（key 含 `template_hash` / `calibration_hash`；单测与 E1 汇总脚本均检查 key 互异）；
 - [x] 在线接入：batch 内前缀 token id 全部匹配才启用 `fp`，否则降级为 0；`P_l` 不变，plan `force_prefix` 与条目 `fp` 不一致时早失败；
-- [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分；
+- [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分（**runner 已实现**：`scripts/e2_equal_byte.py`，默认 `uniform` 精确等字节；GPU 结果待跑）；
 - [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；
 - [ ] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。
 
@@ -1444,14 +1445,19 @@ python scripts/e1_prefix_regression.py \
     --registry results/sink/m45/e1/registry_system.json \
     --json_out results/sink/m45/e1/summary.json
 
-# GPU：等字节切分（E2），一例；其余格同法替换 R/P
+# GPU：等字节切分（E2）完整网格，串行；输出 summary.{json,csv,md}
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
-    python scripts/m2_oracle.py \
+    python scripts/e2_equal_byte.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 7 --k_bits 2 --v_bits 2 \
-    --residual_length 64 --total_budget 2048 --force_prefix 0 \
-    --residual_side v --windows 8 --decode_length 2048 \
-    --json_out results/sink/m45/r64_p64.json > logs/m45_r64_p64.log 2>&1 &
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --allocations uniform --budgets 32,64,128 \
+    --out_dir results/sink/m45/e2 > logs/e2_grid.log 2>&1 &
+
+# CPU：只重算汇总（不加载模型）
+python scripts/e2_equal_byte.py --summarize_only \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --allocations uniform --out_dir results/sink/m45/e2
 ```
 
 ---

@@ -229,7 +229,7 @@ K 侧按 `r_k = T % R` 扫描（静态索引，`R=128`）：
 - **system prompt 仍是 `fp=2`，但 key 改变**：前两个 token 仍是 BOS + header，检测值不变；`template_hash` 把 system prompt 纳入 key，旧条目不会静默复用，E1 的 4/4 互异断言通过。
 - bootstrap 稳定性只覆盖“同一校准集的抽样波动”（8 个 narrativeqa 样本），不覆盖换数据集/换任务的波动；论文里不宜把它表述为跨校准集稳定。
 - **未直接测 PPL 7.0635 对照**：检出 `fp=2` 且前缀 token id 与手工 `fp=2` 一致，构造出的 plan 相同，因此该行可等价沿用；若要显式记录，需在 GPU 上用同一 plan 重跑一行 `combined_static`。
-- **登记表尚未接入在线 prefill**：当前 plan 的 `force_prefix` 仍来自命令行，`resolve_prefix()` 只在模块/单测与 E1 汇总中使用。端到端“检测 → 登记 → prefill 校验/降级”属于阶段 3 集成，尚未完成。
+- **登记表已接入在线 prefill（阶段 3）**：`prefix_runtime.py` 按 batch 校验前 `fp` 个 token，全匹配才启用、否则降级 0，`P_l` 不变；m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench 已接入。GSM8K 等价验证：manual fp=1 与 registry 的 `combined_static` 均为 77.0%，registry 200/200 匹配、0 降级。
 
 ### E2：`(R, P)` 等字节扫描（GPU，主实验）
 
@@ -243,22 +243,30 @@ K 侧按 `r_k = T % R` 扫描（静态索引，`R=128`）：
 | 64 | (64,0) (32,32) (0→32,64) |
 | 32 | (32,0) (0→32,32) |
 
-**命令**（`scripts/m2_oracle.py` 已支持 `--total_budget` / `--force_prefix` / `--residual_length`）：
+**实现（2026-12-09）**：`kivi_sink/bench/e2.py` 定义网格与汇总，`scripts/e2_equal_byte.py` 串行跑完整网格并输出 `summary.{json,csv,md}`。
+
+- 默认 `--allocations uniform`：每层 `P_l` 精确相等，`B_l = R + P_l` 严格成立，是干净的等字节对照；
+- `--allocations attention` 可额外跑主方法的 `A_l` 分配，此时每层 `B_l` 有异质性，汇总会报告 `B_actual` 的 min–max；
+- `R=0` 用 `R=32` 近似，实际 `B_l` 会多出 32 槽（`approx_zero_r`），汇总中标出并**排除在趋势判定之外**，不把它当作等字节点；
+- `--summarize_only` 可离线重算汇总；每个 cell 的 JSON 保留在 `out_dir/b{B}_r{R}_p{P}_{alloc}.json`。
 
 ```bash
-# 例：R=64, P=64（合计 B_l=128），8 窗口 2048 decode
+# 主曲线：uniform，10 个 cell，串行
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
-    python scripts/m2_oracle.py \
+    python scripts/e2_equal_byte.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 7 --k_bits 2 --v_bits 2 \
-    --residual_length 64 --total_budget 2048 --force_prefix 0 \
-    --windows 8 --decode_length 2048 \
-    --json_out results/sink/m45/r64_p64.json
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --allocations uniform --budgets 32,64,128 \
+    --out_dir results/sink/m45/e2 > logs/e2_grid.log 2>&1 &
+
+# 可选：同时跑主方法的 attention 分配（20 个 cell）
+# --allocations uniform,attention
 ```
 
-> `total_budget` 是全模型合计槽数：`P_total = L · P_l`（`L=32`），`R` 不计入该参数。
+> `total_budget` 是模型级 `P_total = L · P_l`（`L=32`），脚本自动换算；`R` 不计入该参数。
 
-**判读**：画出等 `B_l` 曲线；若曲线在 `R` 中间某处取极小，说明存在最优切分；若单调偏向 `R=0`，说明近端预算不值得。
+**判读**：对每个 `B_l` 画精确等字节点（排除 `R=0` 近似）的 PPL–R 曲线；若极小值落在中间 `R`，说明存在最优切分；若单调偏向 `R=B_l`（全部给残差窗），说明远端保护不值得；若偏向最小 `R`，说明残差窗不值得。`summary.md` 的 `Best split per B_l` 会给出 `residual_favoured` / `protection_favoured` / `interior_optimum`。
 
 ### E3：`R=32` 端点（近似"即时量化"）
 
