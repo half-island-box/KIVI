@@ -756,12 +756,16 @@ Result (2026-12-08, GPU): **4/4 pass** — default `fp=2` (29/32 layers support 
 ```bash
 # LongBench with prefix validation (chat-template tasks use the default entry;
 # the no-build_chat tasks only have BOS, so pair them with the no_template entry).
+# The historical A_l file has no prefix_detection.registry_identity, so pass the
+# E1 key explicitly (see results/sink/m45/e1/summary.md); omit --prefix_key only
+# when --a_l_json itself was produced with --detect-prefix.
 # nohup keeps the GPU job alive after ssh disconnects.
 mkdir -p logs
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m4_longbench.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --prefix_key a6abe0f443bb99fe \
     --device 7 --k_bits 2 --v_bits 2 --residual_length 128 \
     --modes kivi_default,combined_static --tasks multi_news --max_samples 200 \
     --prefix_registry results/sink/m45/e1/registry_default.json \

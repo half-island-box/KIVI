@@ -68,7 +68,8 @@ def load_prefix_entry(
         if not isinstance(identity, dict) or not identity.get("key"):
             raise ValueError(
                 f"{calibration_json} has no prefix_detection.registry_identity; "
-                "rerun calibration with --detect-prefix or pass --prefix_key"
+                "rerun calibration with --detect-prefix or pass --prefix_key. "
+                f"Known registry keys: {sorted(registry.entries)[:8]}"
             )
         resolved_key = str(identity["key"])
 
