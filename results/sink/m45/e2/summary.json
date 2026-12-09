@@ -1,0 +1,547 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-09T12:58:43+00:00",
+  "config": {
+    "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "k_bits": 2,
+    "v_bits": 2,
+    "group_size": 32,
+    "prefill_length": 512,
+    "decode_length": 2048,
+    "windows": 8,
+    "budgets": [
+      32,
+      64,
+      128
+    ],
+    "step": 32,
+    "allocations": [
+      "uniform"
+    ],
+    "num_layers": 32,
+    "a_l_json": "results/sink/calibration/llama31_both_prefix2.json"
+  },
+  "allocations": {
+    "uniform": {
+      "schema_version": 1,
+      "allocation": "uniform",
+      "group_size": 32,
+      "expected": {
+        "k_bits": 2,
+        "v_bits": 2,
+        "group_size": 32,
+        "prefill_length": 512,
+        "decode_length": 2048,
+        "windows": 8
+      },
+      "rows": [
+        {
+          "allocation": "uniform",
+          "B_target": 32,
+          "R": 32,
+          "P_l": 0,
+          "P_total": 0,
+          "approx_zero_r": false,
+          "B_actual_mean": 32.0,
+          "B_actual_min": 32,
+          "B_actual_max": 32,
+          "ppl": 7.463581365743269,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": 0.0
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 32,
+          "R": 32,
+          "P_l": 32,
+          "P_total": 1024,
+          "approx_zero_r": true,
+          "B_actual_mean": 64.0,
+          "B_actual_min": 64,
+          "B_actual_max": 64,
+          "ppl": 7.111549547532263,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.3520318182110058
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 64,
+          "R": 64,
+          "P_l": 0,
+          "P_total": 0,
+          "approx_zero_r": false,
+          "B_actual_mean": 64.0,
+          "B_actual_min": 64,
+          "B_actual_max": 64,
+          "ppl": 7.418692427811086,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": 0.0
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 64,
+          "R": 32,
+          "P_l": 32,
+          "P_total": 1024,
+          "approx_zero_r": false,
+          "B_actual_mean": 64.0,
+          "B_actual_min": 64,
+          "B_actual_max": 64,
+          "ppl": 7.111549547532263,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.30714288027882297
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 64,
+          "R": 32,
+          "P_l": 64,
+          "P_total": 2048,
+          "approx_zero_r": true,
+          "B_actual_mean": 96.0,
+          "B_actual_min": 96,
+          "B_actual_max": 96,
+          "ppl": 7.114080052176694,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.3046123756343926
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 128,
+          "R": 128,
+          "P_l": 0,
+          "P_total": 0,
+          "approx_zero_r": false,
+          "B_actual_mean": 128.0,
+          "B_actual_min": 128,
+          "B_actual_max": 128,
+          "ppl": 7.402687474462058,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": 0.0
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 128,
+          "R": 96,
+          "P_l": 32,
+          "P_total": 1024,
+          "approx_zero_r": false,
+          "B_actual_mean": 128.0,
+          "B_actual_min": 128,
+          "B_actual_max": 128,
+          "ppl": 7.061124954749769,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.3415625197122889
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 128,
+          "R": 64,
+          "P_l": 64,
+          "P_total": 2048,
+          "approx_zero_r": false,
+          "B_actual_mean": 128.0,
+          "B_actual_min": 128,
+          "B_actual_max": 128,
+          "ppl": 7.06557720665707,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.337110267804988
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 128,
+          "R": 32,
+          "P_l": 96,
+          "P_total": 3072,
+          "approx_zero_r": false,
+          "B_actual_mean": 128.0,
+          "B_actual_min": 128,
+          "B_actual_max": 128,
+          "ppl": 7.113644486364359,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.289042988097699
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 128,
+          "R": 32,
+          "P_l": 128,
+          "P_total": 4096,
+          "approx_zero_r": true,
+          "B_actual_mean": 160.0,
+          "B_actual_min": 160,
+          "B_actual_max": 160,
+          "ppl": 7.107241833603204,
+          "seconds": null,
+          "tokens": null,
+          "delta_vs_Rmax": -0.29544564085885394
+        }
+      ],
+      "groups": [
+        {
+          "allocation": "uniform",
+          "B_target": 32,
+          "rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 32,
+              "R": 32,
+              "P_l": 0,
+              "P_total": 0,
+              "approx_zero_r": false,
+              "B_actual_mean": 32.0,
+              "B_actual_min": 32,
+              "B_actual_max": 32,
+              "ppl": 7.463581365743269,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": 0.0
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 32,
+              "R": 32,
+              "P_l": 32,
+              "P_total": 1024,
+              "approx_zero_r": true,
+              "B_actual_mean": 64.0,
+              "B_actual_min": 64,
+              "B_actual_max": 64,
+              "ppl": 7.111549547532263,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.3520318182110058
+            }
+          ],
+          "equal_byte_rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 32,
+              "R": 32,
+              "P_l": 0,
+              "P_total": 0,
+              "approx_zero_r": false,
+              "B_actual_mean": 32.0,
+              "B_actual_min": 32,
+              "B_actual_max": 32,
+              "ppl": 7.463581365743269,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": 0.0
+            }
+          ],
+          "approx_rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 32,
+              "R": 32,
+              "P_l": 32,
+              "P_total": 1024,
+              "approx_zero_r": true,
+              "B_actual_mean": 64.0,
+              "B_actual_min": 64,
+              "B_actual_max": 64,
+              "ppl": 7.111549547532263,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.3520318182110058
+            }
+          ],
+          "baseline_ppl": 7.463581365743269,
+          "best": {
+            "R": 32,
+            "P_l": 0,
+            "ppl": 7.463581365743269
+          },
+          "trend": "no_tradeoff",
+          "trend_note": "no equal-byte trade-off at this B_l"
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 64,
+          "rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 64,
+              "R": 64,
+              "P_l": 0,
+              "P_total": 0,
+              "approx_zero_r": false,
+              "B_actual_mean": 64.0,
+              "B_actual_min": 64,
+              "B_actual_max": 64,
+              "ppl": 7.418692427811086,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": 0.0
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 64,
+              "R": 32,
+              "P_l": 32,
+              "P_total": 1024,
+              "approx_zero_r": false,
+              "B_actual_mean": 64.0,
+              "B_actual_min": 64,
+              "B_actual_max": 64,
+              "ppl": 7.111549547532263,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.30714288027882297
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 64,
+              "R": 32,
+              "P_l": 64,
+              "P_total": 2048,
+              "approx_zero_r": true,
+              "B_actual_mean": 96.0,
+              "B_actual_min": 96,
+              "B_actual_max": 96,
+              "ppl": 7.114080052176694,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.3046123756343926
+            }
+          ],
+          "equal_byte_rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 64,
+              "R": 64,
+              "P_l": 0,
+              "P_total": 0,
+              "approx_zero_r": false,
+              "B_actual_mean": 64.0,
+              "B_actual_min": 64,
+              "B_actual_max": 64,
+              "ppl": 7.418692427811086,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": 0.0
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 64,
+              "R": 32,
+              "P_l": 32,
+              "P_total": 1024,
+              "approx_zero_r": false,
+              "B_actual_mean": 64.0,
+              "B_actual_min": 64,
+              "B_actual_max": 64,
+              "ppl": 7.111549547532263,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.30714288027882297
+            }
+          ],
+          "approx_rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 64,
+              "R": 32,
+              "P_l": 64,
+              "P_total": 2048,
+              "approx_zero_r": true,
+              "B_actual_mean": 96.0,
+              "B_actual_min": 96,
+              "B_actual_max": 96,
+              "ppl": 7.114080052176694,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.3046123756343926
+            }
+          ],
+          "baseline_ppl": 7.418692427811086,
+          "best": {
+            "R": 32,
+            "P_l": 32,
+            "ppl": 7.111549547532263
+          },
+          "trend": "protection_favoured",
+          "trend_note": "best at the smallest R (all bytes to protection)"
+        },
+        {
+          "allocation": "uniform",
+          "B_target": 128,
+          "rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 128,
+              "P_l": 0,
+              "P_total": 0,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.402687474462058,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": 0.0
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 96,
+              "P_l": 32,
+              "P_total": 1024,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.061124954749769,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.3415625197122889
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 64,
+              "P_l": 64,
+              "P_total": 2048,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.06557720665707,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.337110267804988
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 32,
+              "P_l": 96,
+              "P_total": 3072,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.113644486364359,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.289042988097699
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 32,
+              "P_l": 128,
+              "P_total": 4096,
+              "approx_zero_r": true,
+              "B_actual_mean": 160.0,
+              "B_actual_min": 160,
+              "B_actual_max": 160,
+              "ppl": 7.107241833603204,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.29544564085885394
+            }
+          ],
+          "equal_byte_rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 128,
+              "P_l": 0,
+              "P_total": 0,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.402687474462058,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": 0.0
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 96,
+              "P_l": 32,
+              "P_total": 1024,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.061124954749769,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.3415625197122889
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 64,
+              "P_l": 64,
+              "P_total": 2048,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.06557720665707,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.337110267804988
+            },
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 32,
+              "P_l": 96,
+              "P_total": 3072,
+              "approx_zero_r": false,
+              "B_actual_mean": 128.0,
+              "B_actual_min": 128,
+              "B_actual_max": 128,
+              "ppl": 7.113644486364359,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.289042988097699
+            }
+          ],
+          "approx_rows": [
+            {
+              "allocation": "uniform",
+              "B_target": 128,
+              "R": 32,
+              "P_l": 128,
+              "P_total": 4096,
+              "approx_zero_r": true,
+              "B_actual_mean": 160.0,
+              "B_actual_min": 160,
+              "B_actual_max": 160,
+              "ppl": 7.107241833603204,
+              "seconds": null,
+              "tokens": null,
+              "delta_vs_Rmax": -0.29544564085885394
+            }
+          ],
+          "baseline_ppl": 7.402687474462058,
+          "best": {
+            "R": 96,
+            "P_l": 32,
+            "ppl": 7.061124954749769
+          },
+          "trend": "interior_optimum",
+          "trend_note": "interior R optimum"
+        }
+      ]
+    }
+  }
+}
