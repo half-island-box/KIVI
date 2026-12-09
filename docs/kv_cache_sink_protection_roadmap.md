@@ -1386,6 +1386,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 6. `scripts/prefix_overlap.py`：保护槽与残差尾部重叠诊断（**已完成**，含 `tests/test_prefix_overlap.py`）。
 7. 在线 prefill 接入：`kivi_sink/prefix_runtime.py` 校验每条序列的前 `fp` 个 token，batch 全匹配才启用、否则降级 0；`enable_fake_quant` 保存 `m2_base_options` 供逐 batch 重写（**已完成**：m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench）。
 8. E2 等字节 runner：`kivi_sink/bench/e2.py` 定义网格/汇总，`scripts/e2_equal_byte.py` 串行跑 `(R, P_l)` 网格并输出 `summary.{json,csv,md}`（**已实现**；默认 `uniform` 作精确等字节对照，`attention` 可选；GPU 结果待跑）。
+9. E4 长残差窗对照 runner：`kivi_sink/bench/e4.py` 配对统计，`scripts/e4_residual_window.py` 跑 `R=1024, kivi_default` 预测、评分并与 `R=128 + 320` 保护行做逐样本配对比较（**已实现**；GPU 结果待跑）。
 
 ### 验收标准
 
@@ -1394,7 +1395,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - [x] 登记表在换模板时不会误用旧值（key 含 `template_hash` / `calibration_hash`；单测与 E1 汇总脚本均检查 key 互异）；
 - [x] 在线接入：batch 内前缀 token id 全部匹配才启用 `fp`，否则降级为 0；`P_l` 不变，plan `force_prefix` 与条目 `fp` 不一致时早失败；
 - [ ] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分（**runner 已实现**：`scripts/e2_equal_byte.py`，默认 `uniform` 精确等字节；GPU 结果待跑）；
-- [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"；
+- [ ] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"（**runner 已实现**：`scripts/e4_residual_window.py`；GPU 结果待跑）；
 - [ ] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。
 
 ### 验证命令
@@ -1458,6 +1459,13 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 python scripts/e2_equal_byte.py --summarize_only \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --allocations uniform --out_dir results/sink/m45/e2
+
+# GPU：E4 长残差窗对照（R=1024，无保护）+ 评分 + 配对汇总
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/e4_residual_window.py --run \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 2 --k_bits 2 --v_bits 2 --residual_length 1024 \
+    --out_dir results/sink/m45/lb_r1024 > logs/e4_r1024.log 2>&1 &
 ```
 
 ---
