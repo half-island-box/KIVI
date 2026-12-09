@@ -666,6 +666,26 @@ python scripts/e2_equal_byte.py --summarize_only \
 
 Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
 
+### E4 large residual window control
+
+`R=1024` with no protection versus the existing `R=128 + 320 protection` row (multi_news 27.28). This is **not** equal-byte: the residual window gets 8× the near-end budget (1024 vs 128). The runner predicts, scores with `eval_long_bench.py`, and builds a per-sample Rouge-L comparison (bootstrap CI, wins/losses, sign test).
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/e4_residual_window.py --run \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 2 --k_bits 2 --v_bits 2 --residual_length 1024 \
+    --out_dir results/sink/m45/lb_r1024 \
+    > logs/e4_r1024.log 2>&1 &
+
+# Re-summarize existing predictions (CPU):
+python scripts/e4_residual_window.py \
+    --protected_pred pred/<m3-method run>/multi_news.jsonl \
+    --residual_pred pred/<m45-r1024 run>/multi_news.jsonl
+```
+
+Outputs: `results/sink/m45/e4/summary.{json,md}`. Verdict: protection is non-inferior when `mean Δ >= -margin` and the CI lower bound stays above `-margin` (default margin 0).
+
 ### E1 prefix-detection regression
 
 Four calibration runs (GPU, detached with `nohup`) write one registry per case; keys differ because `template_hash` includes the chat-template mode, BOS handling and system prompt. Each run also computes a 1000-draw bootstrap of the detected `fp`. The four cases run **sequentially inside one background wrapper**, so a single GPU is enough; per-case registry files are still used and the summarizer merges them. Change `GPU` to pick the card.

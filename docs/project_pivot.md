@@ -272,19 +272,26 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 
 `R` 必须是 `group_size=32` 的整数倍，`R=32` 是可运行的最小值，用于近似"新 token 立即量化"。若要真正的 `R=0`，需改 `_update_decode_cache` 的分支，作为可选扩展。
 
-### E4：等字节任务侧对照（GPU，一次）
+### E4：长残差窗任务侧对照（GPU，一次）
+
+**实现（2026-12-09）**：`scripts/e4_residual_window.py --run` 会跑 `R=1024, kivi_default` 的 `multi_news` 预测、调用 `eval_long_bench.py` 评分，并与已有的 M3 保护行（`R=128 + 320`，27.28）做逐样本 Rouge-L 配对比较（bootstrap CI、胜负、符号检验），输出 `results/sink/m45/e4/summary.{json,md}`。
 
 ```bash
-# 大残差窗对照：R=1024，无保护（kivi_default 无需 plan）
+# 大残差窗参照；脚本内部串行：m4_longbench -> eval -> 配对汇总
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
-    python scripts/m4_longbench.py \
+    python scripts/e4_residual_window.py --run \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 2 --k_bits 2 --v_bits 2 --residual_length 1024 \
-    --modes kivi_default --tasks multi_news --max_samples 200 \
-    --run_suffix m45-r1024 --out_dir results/sink/m45/lb_r1024 --resume
+    --out_dir results/sink/m45/lb_r1024 \
+    > logs/e4_r1024.log 2>&1 &
+
+# CPU：已有预测时只重算配对比较
+python scripts/e4_residual_window.py \
+    --protected_pred pred/<m3-method run>/multi_news.jsonl \
+    --residual_pred pred/<m45-r1024 run>/multi_news.jsonl
 ```
 
-与已有的 `R=128 + 320 保护`（27.28）对比。判读：若保护仍然不输，则"salience 优于 recency"在任务指标上成立。
+**注意这不是等字节比较**：对照行的残差窗是保护行的 8 倍（1024 vs 128）；E4 检验的是“把近端预算加到 8 倍，能否超过远端保护”。判读：若保护在配对检验中仍然不输（`mean Δ >= -margin` 且 CI 下界不越界），则“salience 优于 recency”在任务指标上成立。
 
 ### E5：M5 兼容性回归（CPU）
 
@@ -298,10 +305,10 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | --- | --- | --- | --- |
 | 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
 | 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | **完成**：400 CPU 单测全绿；`build_plan` 输出 `(fp, R, P_l, B_l)`；M4 decode 路径已下线 |
-| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL 与 GSM8K；batch 全匹配才启用 `fp`，否则降级 0；LongBench 待接 |
+| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench；batch 全匹配才启用 `fp`，否则降级 0；GSM8K 等价验证 77.0% vs 77.0%、0 降级 |
 | 3 | E1 前缀检测回归 | 代码改造 2 | **完成**：默认检出 2；去模板/去 BOS 均检出 1（最低档）；4/4 key 互异；bootstrap 1000/1000 |
-| 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
-| 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |
+| 4 | E2 `(R, P)` 等字节（GPU；`scripts/e2_equal_byte.py` 已实现，默认 uniform） | 无 | 等字节曲线存在清晰趋势 |
+ | 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |
 | 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证**（目前已有 smoke：2 窗口 × 512 decode 的 PPL、每任务 5 条的 LongBench，尚未按 8×2048 / 200 条跑） | 代码改造 5 | 三段 cache 的 PPL 与 dense fake-quant 一致，账本分列 `R`/`P` |
 | 7 | **M6** kernel 原型 | 6 | 见 roadmap M6 验收标准 |
 
