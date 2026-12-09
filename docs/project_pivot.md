@@ -298,9 +298,9 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 | --- | --- | --- | --- |
 | 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
 | 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | **完成**：400 CPU 单测全绿；`build_plan` 输出 `(fp, R, P_l, B_l)`；M4 decode 路径已下线 |
-| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL 与 GSM8K；batch 全匹配才启用 `fp`，否则降级 0；LongBench 待接 |
+| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench；batch 全匹配才启用 `fp`，否则降级 0；GSM8K 等价验证 77.0% vs 77.0%、0 降级 |
 | 3 | E1 前缀检测回归 | 代码改造 2 | **完成**：默认检出 2；去模板/去 BOS 均检出 1（最低档）；4/4 key 互异；bootstrap 1000/1000 |
-| 4 | E2 `(R, P)` 等字节（GPU，现有 `m2_oracle.py` 即可跑，不阻塞 1–3） | 无 | 等字节曲线存在清晰趋势 |
+| 4 | E2 `(R, P)` 等字节（GPU；`scripts/e2_equal_byte.py` 已实现，默认 uniform） | 无 | 等字节曲线存在清晰趋势 |
 | 5 | E4 长任务对照（GPU） | 无 | `R=1024` 不优于 `R=128 + 320 保护` |
 | 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证**（目前已有 smoke：2 窗口 × 512 decode 的 PPL、每任务 5 条的 LongBench，尚未按 8×2048 / 200 条跑） | 代码改造 5 | 三段 cache 的 PPL 与 dense fake-quant 一致，账本分列 `R`/`P` |
 | 7 | **M6** kernel 原型 | 6 | 见 roadmap M6 验收标准 |
