@@ -2,22 +2,21 @@
   "model_name_or_path": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
   "model_source": "modelscope",
   "mode": "combined_static",
-  "plan_fingerprint": "2d3208141b5b50e8",
+  "plan_fingerprint": "e4e1d8a27ade0a61",
+  "prefix_key": "a6abe0f443bb99fe",
   "k_bits": 2,
   "v_bits": 2,
   "group_size": 32,
   "residual_length": 128,
   "max_length": 4096,
   "prefill_chunk": 512,
+  "dual_pool": false,
   "decode_threshold": 0.0,
+  "decode_obs_window": null,
   "decode_score_decay": 1.0,
   "decode_reorder_every": 0,
   "tasks": [
-    "samsum",
-    "multi_news",
-    "qmsum",
-    "lcc",
-    "repobench-p"
+    "multi_news"
   ],
-  "max_samples": 50
+  "max_samples": 200
 }
