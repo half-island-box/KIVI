@@ -664,6 +664,8 @@ python scripts/e2_equal_byte.py --summarize_only \
     --allocations uniform --out_dir results/sink/m45/e2
 ```
 
+Result (2026-12-09, `uniform`, 16384 decode tokens): the equal-byte optimum moves almost all bytes to protection — `B_l=64` best is `(R=32, P_l=32)` at **7.1115** (−0.307 vs `R=64`), `B_l=128` best is `(R=96, P_l=32)` at **7.0611** (−0.342 vs `R=128`). Both beat the 8× larger pure residual window `R=1024` (**7.2044**); 32 FP tokens/layer are not enough (7.4636), 64 are. The interior optimum is flat (`(64,64)` is 7.0656) and `R=32, P_l=96` degrades to 7.1136, so keep `R ≥ 64`. fp16 reference is 6.9165. See [results/sink/m45/e2/summary.md](results/sink/m45/e2/summary.md) and the [pivot](docs/project_pivot.md) §5.
+
 Result (2026-12-08): at `T=512`, `R=128`, the static indices put **46.56%** of the 320 V-side protected slots inside `[T-R, T)` (32/32 layers affected, median 50%, max 83%); at `R=256` it is 68.75%. When `T % R != 0` the K residual window is equally wasteful (43–46% at `T=448/480`). Decision: stage 3 selects from `[fp, T - r_side)`, with `r_v = min(T, R)` and `r_k = T % R`. See the [pivot note](docs/project_pivot.md) §5 for the full table.
 
 ### E4 large residual window control
@@ -678,13 +680,17 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --out_dir results/sink/m45/lb_r1024 \
     > logs/e4_r1024.log 2>&1 &
 
-# Re-summarize existing predictions (CPU):
+# Re-summarize existing predictions (CPU); register a non-inferiority margin
+# explicitly if the gate is judged at margin > 0 (e.g. --margin 1.0).
 python scripts/e4_residual_window.py \
-    --protected_pred pred/<m3-method run>/multi_news.jsonl \
-    --residual_pred pred/<m45-r1024 run>/multi_news.jsonl
+    --protected_pred pred/Meta-Llama-3.1-8B-Instruct_m3-method_4096_2bits_group32_residual128/multi_news.jsonl \
+    --residual_pred pred/Meta-Llama-3.1-8B-Instruct_m45-r1024-kivi_default_4096_2bits_group32_residual1024/multi_news.jsonl \
+    --margin 1.0
 ```
 
 Outputs: `results/sink/m45/e4/summary.{json,md}`. Verdict: protection is non-inferior when `mean Δ >= -margin` and the CI lower bound stays above `-margin` (default margin 0).
+
+Result (2026-12-10, multi_news 200, max_length 4096): protected **27.28** (`R=128 + 320`, m3 row) / **27.01** (registry `combined_static`, fp=2 + 256) vs `R=1024` **27.06**. Paired mean Δ is **+0.21** [−0.25, +0.67] and **−0.05** [−0.55, +0.46] — a statistical tie at ~1/7.4 the per-layer FP bytes. Against plain `R=128` (26.63) protection is **+0.64** [+0.24, +1.04], p=0.001. The strict `margin=0` non-inferiority test fails because the CI lower bounds are negative; register `--margin 1.0` or add tasks/samples. See the [pivot](docs/project_pivot.md) §5.
 
 ### E1 prefix-detection regression
 

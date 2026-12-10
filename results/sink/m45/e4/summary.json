@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-10T03:09:55+00:00",
+  "config": {
+    "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "task": "multi_news",
+    "max_samples": 200,
+    "max_length": 4096,
+    "k_bits": 2,
+    "v_bits": 2,
+    "group_size": 32,
+    "protected_run": "Meta-Llama-3.1-8B-Instruct_m3-method_4096_2bits_group32_residual128",
+    "residual_run": "Meta-Llama-3.1-8B-Instruct_m45-r1024-kivi_default_4096_2bits_group32_residual1024",
+    "protected_pred": "pred/Meta-Llama-3.1-8B-Instruct_m3-method_4096_2bits_group32_residual128/multi_news.jsonl",
+    "residual_pred": "pred/Meta-Llama-3.1-8B-Instruct_m45-r1024-kivi_default_4096_2bits_group32_residual1024/multi_news.jsonl",
+    "protected_label": "R=128 + 320 protection",
+    "residual_label": "R=1024, no protection"
+  },
+  "reported_scores": {
+    "protected": 27.28,
+    "residual": 27.06
+  },
+  "paired": {
+    "samples": 200,
+    "protected_mean": 27.27544358349473,
+    "residual_mean": 27.061244480456658,
+    "mean_delta": 0.21419910303806994,
+    "median_delta": -0.09586109119174857,
+    "ci": 0.95,
+    "ci_low": -0.2486327865175821,
+    "ci_high": 0.673403524266614,
+    "wins": 95,
+    "losses": 105,
+    "ties": 0,
+    "sign_test_p": 0.5246223557223149,
+    "margin": 0.0,
+    "non_inferior": false,
+    "n_boot": 10000,
+    "seed": 0
+  }
+}

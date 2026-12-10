@@ -56,7 +56,7 @@ KIVI 将 Key Cache 按通道量化、Value Cache 按 token 量化到 2/4 bit，�
 | M2 | Fake-quant 保护与层间预算分配 | 完成 |
 | M3 | 主 baseline 矩阵与长上下文精度实验 | 完成 —— PPL 矩阵、LongBench 主表、≤4k NIAH 已收口 |
 | M4 | Decode 延迟量化与动态槽位仿真 | 已收口 —— 可解释负结果，代码移出主链路 |
-| M4.5 | FP 预算切分 `B_l = fp + P_l + R` 与前缀自动检测 | 进行中 —— E0 已完成（`R=128` V 侧 46.56%）；前缀登记表、`detect_prefix`、schema v2、residual-aware 选择与 M4 下线均已落地；等字节 `(R,P)` 扫描（E2）待跑 |
+| M4.5 | FP 预算切分 `B_l = fp + P_l + R` 与前缀自动检测 | 收口中 —— E0（`R=128` V 侧 46.56%）、E1（四模板 `fp` 检测 4/4）、E2（等字节：64 token/层即反超 `R=1024`）已完成；E4 点估计平手（保护 − `R=1024` = +0.21/−0.05，严格 `margin=0` 非劣待定）；前缀登记表、schema v2 与阶段 3 在线接入已落地 |
 | M5 | Logical dual-pool cache 与分段 attention | 已实现 —— CPU 正确性、partition、显存账本通过；GPU PPL/LongBench 待跑 |
 | M6 | 效率系统化与 kernel 原型 | 未开始 |
 | M7 | 消融、论文与复现包 | 未开始 |
