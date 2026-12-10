@@ -1488,7 +1488,7 @@ python scripts/e4_residual_window.py \
 >
 > - `DynamicOverlay` 与动态槽相关路径停用，不再作为第四段；
 > - 显存账本必须把 `R`（每层 `R` 个、层均匀）与 `P_l + fp`（层异质）**分列**，并给出逐层 `B_l`；
-> - `R` 是全局参数，改变它会改变三段比例与分段 attention 的切分点，需在 `scripts/m5_validate.py` 中补 `--residual_length` 扫描（E5）；
+> - `R` 是全局参数，改变它会改变三段比例与分段 attention 的切分点；**E5 已完成（2026-12-10）**：`scripts/m5_validate.py --residual-lengths 32,128,256 --seq-len 512 --steps 300 --budget 32` 三档全部通过，并逐档检查三段 partition、FP/quant/metadata 账本与空 `DynamicOverlay` 的 no-op 性质；
 > - 前缀登记表产出的 `fp` 直接进入 `PROTECTED` 段，不需要额外的 overlay 机制。
 
 ### 任务
@@ -1537,6 +1537,7 @@ tests/test_dual_pool.py
 - [x] 三段 cache 无重复、无遗漏（`SegmentLayout.validate()` + `tests/test_cache_state.py`，2026-12-04）；
 - [x] 多步 decode 后 attention 输出与 dense fake-quant 参考一致（CPU 合成张量，`tests/test_dual_pool.py` + `scripts/m5_validate.py`，decode 误差约 `3e-8`）；
 - [x] 理论显存与实际 tensor 元素数一致（`kivi_sink/memory_accounting.py` + `MemoryAccountingTest`）；
+- [x] E5：`R=32/128/256` 扫描下三段 partition、分段 attention 与账本一致，空 `DynamicOverlay` 为 no-op（2026-12-10，`scripts/m5_validate.py --residual-lengths`）；
 - [ ] 能稳定完成长上下文生成（GPU 命令已给出，待 8B 实机执行）。
 
 ### M5 实现与验证（2026-12-04）
@@ -1551,7 +1552,7 @@ tests/test_dual_pool.py
 | `kivi_sink/segmented_attention.py` | FP / quant 分段 + online softmax 合并、GQA、2D/4D mask、dense 概率输出 |
 | `kivi_sink/memory_accounting.py` | 逐 tensor 字节、scale/min/metadata、effective bits/token、理论打包 payload |
 | `kivi_sink/prototype.py` | `append → 读 → finalize` 时序接入；dense/dual 逐 token 对齐 |
-| `scripts/m5_validate.py` | 合成张量 dense vs dual 正确性 + 显存报告 |
+| `scripts/m5_validate.py` | 合成张量 dense vs dual 正确性 + 显存报告；`--residual-lengths` 做 E5 的 `R` 扫描 |
 | `scripts/m5_gpu_runs.sh` | 单卡 validate → PPL → LongBench，`nohup` 保活 |
 
 关键设计点：
@@ -1559,18 +1560,23 @@ tests/test_dual_pool.py
 - K/V 的 `quant_len` 不同（K 按 `residual_length` 分块，V 每步滑 1 token），因此**每侧独立三段布局**；attention 另用“任一侧 FP 即 FP”的联合分区（`attention_layouts`）保证 K/V 按绝对位置配对。联合 FP 段中另一侧的 value 可能来自反量化；这是计算分组，不代表两侧共享精度边界。
 - decode 必须先 `append` 到 recent、读取、再 `finalize_step`；窗口刚满 `residual_length` 的那一步仍以 FP 读取，与 dense 路径一致。
 - 保护 token 在 recent 时归入 recent，不额外占槽；滑出 recent 时才拷贝进 FP 池并跳过 low-bit code。
-- M4 动态槽以 overlay 方式并入读取：命中时从 quant 段移到 FP 段；被替换后自动回落到原 low-bit code。
+- M4 动态槽 overlay 已在 M4.5 停用：prototype 不再生成 overlay，`segments()` 始终以 `dynamic=None` 读取；归档实现仍保留，E5 用零容量 overlay 验证其 no-op 性质。
 - `memory_accounting` 只统计 dual-pool cache 的 tensor；同时保留的 9 元组 dense cache 不计入，因此**不能据此声称显存节省**。
 
 验证命令（完整说明见 `docs/m5_dual_pool_cache.md`）：
 
 ```bash
-# CPU：静态检查 + 371 项单测（3 skip）+ 合成张量 correctness/账本
+# CPU：静态检查 + 456 项单测（5 skip）+ 合成张量 correctness/账本
 python -m compileall kivi_sink scripts benchmarks tests
 python -m unittest discover -s tests -v
 python scripts/m5_validate.py \
     --seq-len 32 --steps 16 --budget 5 --selection fixed_window \
     --json-out results/sink/m5/validate.json
+
+# CPU：E5 的 R 扫描（partition / 分段 attention / 账本 / 空 overlay no-op）
+python scripts/m5_validate.py --residual-lengths 32,128,256 \
+    --seq-len 512 --steps 300 --budget 32 \
+    --json-out results/sink/m5/e5_residual_scan.json
 
 # GPU：一键 validate → PPL(combined_static, --dual_pool) → LongBench smoke
 mkdir -p logs
@@ -1600,7 +1606,7 @@ run=$(ls -td pred/*_m5-dual-method_* | head -1)
 python eval_long_bench.py --model "$(basename "$run")"
 ```
 
-当前状态：CPU 正确性、partition、账本全部通过；4k 合成上下文（4096 prefill + 128 步 decode）float32 decode 误差约 `9.7e-8`、float16 约 `6.1e-5`；GPU PPL/LongBench 待执行。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
+当前状态：CPU 正确性、partition、账本全部通过；4k 合成上下文（4096 prefill + 128 步 decode）float32 decode 误差约 `9.7e-8`、float16 约 `6.1e-5`；E5（2026-12-10）在 `R=32/128/256` 三档全部通过（decode 最大绝对误差 `7.5e-8`，partition/ledger/no-op 均为 true）。GPU 标准口径（8×2048 PPL + 200 条 LongBench）待执行。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
 
 ---
 

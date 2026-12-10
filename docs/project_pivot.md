@@ -336,7 +336,9 @@ python scripts/e4_residual_window.py \
 
 ### E5：M5 兼容性回归（CPU）
 
-在 `scripts/m5_validate.py` 中增加 `--residual_length` 扫描（32/128/256），确认三段 partition、分段 attention 与账本在 `R` 变化时仍然一致；同时确认 `DynamicOverlay` 停用后数值不变。
+在 `scripts/m5_validate.py` 中增加 `--residual-lengths` 扫描（32/128/256），确认三段 partition、分段 attention 与账本在 `R` 变化时仍然一致；同时确认 `DynamicOverlay` 停用后数值不变。
+
+**结果（2026-12-10）**：`--residual-lengths 32,128,256 --seq-len 512 --steps 300 --budget 32` 三档全部通过。prefill 误差为 0，decode 最大绝对误差 `7.5e-8`；每档 `quant + fp + recent == length`、`fp + quant + metadata == total`，零容量 `DynamicOverlay` 与 `dynamic=None` 的四段读出逐元素相同。长度 812 时 K 最近窗为 `length % R`（12/44/44），V 为 `min(length, R)`（32/128/256）。产物：`results/sink/m5/e5_residual_scan.json`、`tests/test_m5_validate.py`。
 
 ---
 

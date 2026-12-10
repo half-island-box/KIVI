@@ -182,6 +182,13 @@ python scripts/m5_validate.py --seq-len 64 --steps 32 --budget 8 \
 python scripts/m5_validate.py --dtype float16 --seq-len 4096 --steps 128 \
     --budget 16 --selection attention --tolerance 1e-2 \
     --json-out results/sink/m5/validate_4k_fp16.json
+
+# E5：R=32/128/256 扫描（同一 dense-vs-dual harness；每个 R 都检查三段
+# partition、FP/quant/metadata 账本，以及空 DynamicOverlay 是否为 no-op）。
+# 300 步 decode 保证每个 R 至少跨过一个完整 K 块。
+python scripts/m5_validate.py --residual-lengths 32,128,256 \
+    --seq-len 512 --steps 300 --budget 32 \
+    --json-out results/sink/m5/e5_residual_scan.json
 ```
 
 ### GPU（24GB 单卡；`nohup` 保持 ssh 断开后继续）
@@ -229,7 +236,7 @@ python eval_long_bench.py --model "$(basename "$run")"
 
 ## 8. 当前状态与限制
 
-已通过（2026-12-04，CPU）：
+已通过（2026-12-04，CPU；单测计数更新于 2026-12-10）：
 
 - 三段 cache 划分无重复、无遗漏（`test_cache_state.py`）；
 - 分段 attention 与 dense attention 在 FP-only / quant-only / 混合 / causal /
@@ -241,9 +248,8 @@ python eval_long_bench.py --model "$(basename "$run")"
 - 4k 合成长上下文（prefill 4096 + 128 步 decode，budget 16）稳定通过：
   float32 `decode_max_abs_error ≈ 9.7e-8`（`results/sink/m5/validate_4k.json`），
   float16 `≈ 6.1e-5`（`results/sink/m5/validate_4k_fp16.json`）；
-- 全仓 `python -m unittest discover -s tests`：371 项通过（3 项 skip）。
-
-待 GPU：
+- 全仓 `python -m unittest discover -s tests`：456 项通过（5 项 skip）；
+- **E5 `R` 扫描（2026-12-10）**：`R=32/128/256` 三档全部通过。prefill 误差为 0，decode 最大绝对误差 `7.5e-8`；每档的三段 partition 计数闭合（`quant + fp + recent == length`）、账本满足 `fp + quant + metadata == total` 且与真实 tensor 字节一致；零容量 `DynamicOverlay` 与 `dynamic=None` 的四段读出逐元素相同（M4 是否停用不影响数值）。长度 812 时 K 最近窗为 `length % R`（12/44/44），V 为 `min(length, R)`（32/128/256）。产物：`results/sink/m5/e5_residual_scan.json`。
 
 - 真实 8B 模型上的 PPL 与 LongBench 长上下文生成（命令见上）；
 - 更长 decode（>2k）下的稳定性与逻辑显存增长曲线；

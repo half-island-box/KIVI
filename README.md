@@ -71,7 +71,7 @@ Design constraints:
 | M3 | Main baseline matrix and long-context accuracy experiments | Done — PPL matrix + LongBench main rows + ≤4k NIAH closed (see M3 notes) |
 | M4 | Decode-time delayed quantization and dynamic-slot simulation | **Closed with an interpretable negative result** — no measurable gain in PPL / GSM8K / multi_news across obs windows 16/32/64 |
 | M4.5 | FP-budget split and automatic prefix detection | In progress — `B_l = fp + P_l + R`; **E0 overlap diagnostic done** (V 46.56% at `R=128` → exclude per-side residual tail); prefix registry and equal-byte `(R, P)` sweep pending (see [pivot note](docs/project_pivot.md)) |
-| M5 | Logical dual-pool cache and segmented attention | Implemented — CPU correctness, partition and accounting verified; GPU **smoke** committed (2×512 PPL, 5 samples/task), standard 8×2048 PPL and 200-sample LongBench pending |
+| M5 | Logical dual-pool cache and segmented attention | Implemented — CPU correctness, partition and accounting verified; E5 `R=32/128/256` scan passes (partition/ledger/empty-overlay no-op); GPU **smoke** committed (2×512 PPL, 5 samples/task), standard 8×2048 PPL and 200-sample LongBench pending |
 | M6 | Efficiency systematization and kernel prototype | Not started |
 | M7 | Ablations, paper, and reproducibility package | Not started |
 
@@ -856,7 +856,17 @@ python scripts/m5_validate.py --seq-len 64 --steps 32 --budget 8 \
 python scripts/m5_validate.py --seq-len 4096 --steps 128 --budget 16 \
     --selection attention --tolerance 1e-3 \
     --json-out results/sink/m5/validate_4k.json
+
+# E5 (CPU): scan R=32/128/256 over the same dense-vs-dual harness; each case
+# re-checks the three-segment partition, the FP/quant/metadata ledger and that
+# an empty (disabled) dynamic overlay is a no-op. 300 decode steps make every
+# R cross at least one full K block.
+python scripts/m5_validate.py --residual-lengths 32,128,256 \
+    --seq-len 512 --steps 300 --budget 32 \
+    --json-out results/sink/m5/e5_residual_scan.json
 ```
+
+Result (2026-12-10): all three `R` values pass — prefill error `0`, decode max abs error `7.5e-8`, partition/ledger/no-op checks all true. The K recent window follows `length % R` (12/44/44 tokens at length 812) while V keeps `min(length, R)` (32/128/256); the ledger's effective-bits number is synthetic-config dependent, so use it only as a consistency check.
 
 GPU runs on one 24GB card, sequential and detached from ssh (`nohup`):
 
