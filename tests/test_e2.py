@@ -75,9 +75,7 @@ def _record(residual, p_l, ppl, num_layers=2, allocation="uniform"):
         "windows": 8,
         "force_prefix": 0,
         "plans": {allocation: {"P": [p_l] * num_layers}},
-        "results": {allocation: {"ppl": ppl}},
-        "seconds": 1.0,
-        "tokens": 16,
+        "results": {allocation: {"ppl": ppl, "seconds": 1.0, "tokens": 16}},
     }
 
 
@@ -116,6 +114,24 @@ class SummaryTest(unittest.TestCase):
         self.assertAlmostEqual(by_rp[(32, 64)]["delta_vs_Rmax"], -0.20)
         self.assertTrue(by_rp[(32, 64)]["approx_zero_r"])
         self.assertEqual(by_rp[(32, 64)]["B_actual_mean"], 96.0)
+        # m2_oracle nests seconds/tokens under results[allocation]; the summary
+        # must surface them instead of reporting null.
+        self.assertEqual(by_rp[(32, 32)]["seconds"], 1.0)
+        self.assertEqual(by_rp[(32, 32)]["tokens"], 16)
+
+    def test_top_level_seconds_fallback(self):
+        cells = build_grid((32,))
+        records = {}
+        for cell in cells:
+            record = _record(int(cell["R"]), int(cell["P_l"]), 7.5)
+            record["results"]["uniform"].pop("seconds", None)
+            record["results"]["uniform"].pop("tokens", None)
+            record["seconds"] = 2.0
+            record["tokens"] = 32
+            records[cell_filename(cell, "uniform")] = record
+        summary = summarize_records(cells, records, allocation="uniform")
+        self.assertEqual(summary["rows"][0]["seconds"], 2.0)
+        self.assertEqual(summary["rows"][0]["tokens"], 32)
 
     def test_single_equal_byte_cell_is_no_tradeoff(self):
         cells = build_grid((32,))

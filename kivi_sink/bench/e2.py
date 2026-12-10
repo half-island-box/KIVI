@@ -112,12 +112,19 @@ def _plan_layers(record: Dict[str, object], allocation: str) -> List[int]:
     return [int(value) for value in layers]
 
 
-def _ppl(record: Dict[str, object], allocation: str) -> float:
+def _result_entry(record: Dict[str, object], allocation: str) -> Dict[str, object]:
     results = record.get("results")
     if not isinstance(results, dict) or allocation not in results:
         raise ValueError(f"record has no results[{allocation!r}]")
     entry = results[allocation]
-    if not isinstance(entry, dict) or entry.get("ppl") is None:
+    if not isinstance(entry, dict):
+        raise ValueError(f"record results[{allocation!r}] is not an object")
+    return entry
+
+
+def _ppl(record: Dict[str, object], allocation: str) -> float:
+    entry = _result_entry(record, allocation)
+    if entry.get("ppl") is None:
         raise ValueError(f"record results[{allocation!r}] has no ppl")
     return float(entry["ppl"])
 
@@ -164,6 +171,7 @@ def summarize_records(
                 f"{name}: sum(P)={total_p} != P_l*L={expected_total}"
             )
         b_layers = [int(cell["R"]) + value for value in layers]
+        entry = _result_entry(record, allocation)
         rows.append(
             {
                 "allocation": allocation,
@@ -176,8 +184,8 @@ def summarize_records(
                 "B_actual_min": min(b_layers),
                 "B_actual_max": max(b_layers),
                 "ppl": _ppl(record, allocation),
-                "seconds": record.get("seconds"),
-                "tokens": record.get("tokens"),
+                "seconds": entry.get("seconds", record.get("seconds")),
+                "tokens": entry.get("tokens", record.get("tokens")),
             }
         )
 

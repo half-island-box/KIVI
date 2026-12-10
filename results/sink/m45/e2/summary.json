@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "created_at": "2026-12-09T12:58:43+00:00",
+  "created_at": "2026-12-10T03:09:35+00:00",
   "config": {
     "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
     "k_bits": 2,
@@ -46,8 +46,8 @@
           "B_actual_min": 32,
           "B_actual_max": 32,
           "ppl": 7.463581365743269,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 244.63494791276753,
+          "tokens": 16384,
           "delta_vs_Rmax": 0.0
         },
         {
@@ -61,8 +61,8 @@
           "B_actual_min": 64,
           "B_actual_max": 64,
           "ppl": 7.111549547532263,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 381.68548444099724,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.3520318182110058
         },
         {
@@ -76,8 +76,8 @@
           "B_actual_min": 64,
           "B_actual_max": 64,
           "ppl": 7.418692427811086,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 244.59603390656412,
+          "tokens": 16384,
           "delta_vs_Rmax": 0.0
         },
         {
@@ -91,8 +91,8 @@
           "B_actual_min": 64,
           "B_actual_max": 64,
           "ppl": 7.111549547532263,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 395.06241282634437,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.30714288027882297
         },
         {
@@ -106,8 +106,8 @@
           "B_actual_min": 96,
           "B_actual_max": 96,
           "ppl": 7.114080052176694,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 375.8238595817238,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.3046123756343926
         },
         {
@@ -121,8 +121,8 @@
           "B_actual_min": 128,
           "B_actual_max": 128,
           "ppl": 7.402687474462058,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 241.98111384175718,
+          "tokens": 16384,
           "delta_vs_Rmax": 0.0
         },
         {
@@ -136,8 +136,8 @@
           "B_actual_min": 128,
           "B_actual_max": 128,
           "ppl": 7.061124954749769,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 419.71536244452,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.3415625197122889
         },
         {
@@ -151,8 +151,8 @@
           "B_actual_min": 128,
           "B_actual_max": 128,
           "ppl": 7.06557720665707,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 383.7018195874989,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.337110267804988
         },
         {
@@ -166,8 +166,8 @@
           "B_actual_min": 128,
           "B_actual_max": 128,
           "ppl": 7.113644486364359,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 421.051072075963,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.289042988097699
         },
         {
@@ -181,8 +181,8 @@
           "B_actual_min": 160,
           "B_actual_max": 160,
           "ppl": 7.107241833603204,
-          "seconds": null,
-          "tokens": null,
+          "seconds": 406.5767331253737,
+          "tokens": 16384,
           "delta_vs_Rmax": -0.29544564085885394
         }
       ],
@@ -202,8 +202,8 @@
               "B_actual_min": 32,
               "B_actual_max": 32,
               "ppl": 7.463581365743269,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 244.63494791276753,
+              "tokens": 16384,
               "delta_vs_Rmax": 0.0
             },
             {
@@ -217,8 +217,8 @@
               "B_actual_min": 64,
               "B_actual_max": 64,
               "ppl": 7.111549547532263,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 381.68548444099724,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.3520318182110058
             }
           ],
@@ -234,8 +234,8 @@
               "B_actual_min": 32,
               "B_actual_max": 32,
               "ppl": 7.463581365743269,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 244.63494791276753,
+              "tokens": 16384,
               "delta_vs_Rmax": 0.0
             }
           ],
@@ -251,8 +251,8 @@
               "B_actual_min": 64,
               "B_actual_max": 64,
               "ppl": 7.111549547532263,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 381.68548444099724,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.3520318182110058
             }
           ],
@@ -280,8 +280,8 @@
               "B_actual_min": 64,
               "B_actual_max": 64,
               "ppl": 7.418692427811086,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 244.59603390656412,
+              "tokens": 16384,
               "delta_vs_Rmax": 0.0
             },
             {
@@ -295,8 +295,8 @@
               "B_actual_min": 64,
               "B_actual_max": 64,
               "ppl": 7.111549547532263,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 395.06241282634437,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.30714288027882297
             },
             {
@@ -310,8 +310,8 @@
               "B_actual_min": 96,
               "B_actual_max": 96,
               "ppl": 7.114080052176694,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 375.8238595817238,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.3046123756343926
             }
           ],
@@ -327,8 +327,8 @@
               "B_actual_min": 64,
               "B_actual_max": 64,
               "ppl": 7.418692427811086,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 244.59603390656412,
+              "tokens": 16384,
               "delta_vs_Rmax": 0.0
             },
             {
@@ -342,8 +342,8 @@
               "B_actual_min": 64,
               "B_actual_max": 64,
               "ppl": 7.111549547532263,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 395.06241282634437,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.30714288027882297
             }
           ],
@@ -359,8 +359,8 @@
               "B_actual_min": 96,
               "B_actual_max": 96,
               "ppl": 7.114080052176694,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 375.8238595817238,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.3046123756343926
             }
           ],
@@ -388,8 +388,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.402687474462058,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 241.98111384175718,
+              "tokens": 16384,
               "delta_vs_Rmax": 0.0
             },
             {
@@ -403,8 +403,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.061124954749769,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 419.71536244452,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.3415625197122889
             },
             {
@@ -418,8 +418,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.06557720665707,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 383.7018195874989,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.337110267804988
             },
             {
@@ -433,8 +433,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.113644486364359,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 421.051072075963,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.289042988097699
             },
             {
@@ -448,8 +448,8 @@
               "B_actual_min": 160,
               "B_actual_max": 160,
               "ppl": 7.107241833603204,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 406.5767331253737,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.29544564085885394
             }
           ],
@@ -465,8 +465,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.402687474462058,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 241.98111384175718,
+              "tokens": 16384,
               "delta_vs_Rmax": 0.0
             },
             {
@@ -480,8 +480,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.061124954749769,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 419.71536244452,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.3415625197122889
             },
             {
@@ -495,8 +495,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.06557720665707,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 383.7018195874989,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.337110267804988
             },
             {
@@ -510,8 +510,8 @@
               "B_actual_min": 128,
               "B_actual_max": 128,
               "ppl": 7.113644486364359,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 421.051072075963,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.289042988097699
             }
           ],
@@ -527,8 +527,8 @@
               "B_actual_min": 160,
               "B_actual_max": 160,
               "ppl": 7.107241833603204,
-              "seconds": null,
-              "tokens": null,
+              "seconds": 406.5767331253737,
+              "tokens": 16384,
               "delta_vs_Rmax": -0.29544564085885394
             }
           ],
