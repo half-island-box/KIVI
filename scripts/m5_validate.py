@@ -14,6 +14,17 @@ check for M5::
     python scripts/m5_validate.py --seq-len 64 --steps 32 --budget 8
     python scripts/m5_validate.py --json-out results/sink/m5/validate.json
 
+E5 adds a residual-length scan.  Every ``R`` runs the same dense-vs-dual
+harness, validates the three-segment partition and the logical ledger, and
+checks that a disabled (empty) dynamic overlay is a read-only no-op::
+
+    python scripts/m5_validate.py --residual-lengths 32,128,256 \
+        --seq-len 512 --steps 64 --budget 32 \
+        --json-out results/sink/m5/e5_residual_scan.json
+
+The scan payload contains one case per ``R`` plus a summary table; a single
+``--residual-length`` keeps the original flat report.
+
 The script is CPU-first.  ``--device`` can move the tensors to a GPU, but this
 is still a *prototype* correctness check, not an efficiency benchmark.
 """
@@ -34,7 +45,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from kivi_sink.memory_accounting import collect_dual_pool_memory  # noqa: E402
+from kivi_sink.dual_pool_cache import DynamicOverlay  # noqa: E402
+from kivi_sink.memory_accounting import (  # noqa: E402
+    actual_tensor_bytes,
+    collect_dual_pool_memory,
+    dual_pool_memory,
+)
 from kivi_sink.prototype import (  # noqa: E402
     LayerOptions,
     fake_quant_attention_forward,
@@ -107,12 +123,39 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--v-bits", type=int, default=2, choices=(2, 4, 8))
     parser.add_argument("--group-size", type=int, default=8)
     parser.add_argument("--residual-length", type=int, default=8)
+    parser.add_argument(
+        "--residual-lengths",
+        default=None,
+        help="comma-separated R scan for E5 (overrides --residual-length)",
+    )
     parser.add_argument("--dtype", default="float32", choices=("float32", "float16"))
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--json-out", default=None)
     return parser
+
+
+def _residual_values(args) -> list:
+    """Resolve the single R or the E5 scan list, validating each value."""
+    if args.residual_lengths:
+        raw = [piece for piece in str(args.residual_lengths).split(",") if piece.strip()]
+        values = [int(piece) for piece in raw]
+    else:
+        values = [int(args.residual_length)]
+    if not values:
+        raise SystemExit("--residual-lengths selected nothing")
+    if len(values) != len(set(values)):
+        raise SystemExit("--residual-lengths contains duplicate values")
+    for value in values:
+        if value <= 0:
+            raise SystemExit(f"residual length must be positive, got {value}")
+        if value % args.group_size != 0:
+            raise SystemExit(
+                f"residual length {value} must be a multiple of the group size "
+                f"{args.group_size}"
+            )
+    return values
 
 
 def _run_prefill(attention, hidden, position_ids):
@@ -133,20 +176,93 @@ def _run_decode(attention, hidden, position_ids, cache):
         )
 
 
-def main(argv=None) -> int:
-    args = _build_parser().parse_args(argv)
-    if args.residual_length % args.group_size != 0:
-        raise SystemExit("--residual-length must be a multiple of --group-size")
-    if args.budget > args.seq_len:
-        raise SystemExit("--budget must not exceed --seq-len")
+def _partition_report(cache) -> dict:
+    """Explicit three-segment counts plus the invariants E5 checks per R."""
+    length = int(cache.length)
+    batch = int(cache.batch_size)
+    k_recent = 0 if cache.k_recent is None else int(cache.k_recent.shape[2])
+    v_recent = 0 if cache.v_recent is None else int(cache.v_recent.shape[2])
+    k_quant = sum(int(row.num_tokens) for row in cache.k_rows)
+    v_quant = sum(int(row.num_tokens) for row in cache.v_rows)
+    k_fp = sum(int(row.num_tokens) for row in cache.k_fp)
+    v_fp = sum(int(row.num_tokens) for row in cache.v_fp)
+    checks = {
+        "k_recent_matches_quant_len": k_recent == length - int(cache.quant_len_k),
+        "v_recent_matches_quant_len": v_recent == length - int(cache.quant_len_v),
+        "k_partition_complete": k_quant + k_fp + k_recent * batch == length * batch,
+        "v_partition_complete": v_quant + v_fp + v_recent * batch == length * batch,
+        "k_recent_within_r": 0 <= k_recent <= int(cache.residual_length),
+        "v_recent_within_r": 0 <= v_recent <= int(cache.residual_length),
+        "residual_length_matches": int(cache.residual_length) > 0,
+    }
+    return {
+        "length": length,
+        "batch_size": batch,
+        "residual_length": int(cache.residual_length),
+        "k_quant_len": int(cache.quant_len_k),
+        "v_quant_len": int(cache.quant_len_v),
+        "k_quant_tokens": k_quant,
+        "v_quant_tokens": v_quant,
+        "k_fp_tokens": k_fp,
+        "v_fp_tokens": v_fp,
+        "k_recent_tokens": k_recent,
+        "v_recent_tokens": v_recent,
+        "checks": checks,
+        "ok": all(checks.values()),
+    }
 
-    device = torch.device(args.device)
-    dtype = torch.float16 if args.dtype == "float16" else torch.float32
+
+def _empty_overlay(cache) -> DynamicOverlay:
+    """A zero-capacity overlay: the retired M4 path, explicitly disabled."""
+    positions = torch.empty(
+        (cache.batch_size, 0), dtype=torch.long, device=cache.device
+    )
+    mask = torch.zeros(
+        (cache.batch_size, 0), dtype=torch.bool, device=cache.device
+    )
+    shape = (cache.batch_size, cache.num_heads, 0, cache.head_dim)
+    key = torch.zeros(shape, dtype=cache.dtype, device=cache.device)
+    value = torch.zeros(shape, dtype=cache.value_dtype, device=cache.device)
+    return DynamicOverlay(positions=positions, mask=mask, key=key, value=value)
+
+
+def _dynamic_overlay_report(cache) -> dict:
+    """An empty overlay must not change the three segments."""
+    baseline = cache.segments()
+    disabled = cache.segments(dynamic=_empty_overlay(cache))
+    same = True
+    for field in ("k_fp", "k_quant", "v_fp", "v_quant"):
+        left = getattr(baseline, field)
+        right = getattr(disabled, field)
+        same = same and torch.equal(left.values, right.values)
+        same = same and torch.equal(left.positions, right.positions)
+        same = same and torch.equal(left.mask, right.mask)
+    return {"empty_overlay_noop": bool(same)}
+
+
+def _ledger_report(cache) -> dict:
+    """Logical ledger split: FP (P + recent), quantised, metadata."""
+    memory = dual_pool_memory(cache)
+    checks = {
+        "fp_quant_metadata_total": (
+            int(memory["fp_bytes"])
+            + int(memory["quant_bytes"])
+            + int(memory["metadata_bytes"])
+            == int(memory["total_bytes"])
+        ),
+        "tensor_bytes_match": actual_tensor_bytes(cache)
+        == int(memory["tensor_bytes"]),
+        "effective_bits_positive": float(memory["effective_bits_per_token"]) > 0.0,
+    }
+    return {"memory": memory, "checks": checks, "ok": all(checks.values())}
+
+
+def _run_case(args, residual_length: int, device: torch.device, dtype) -> dict:
+    """Run one dense-vs-dual case at a fixed residual length."""
     torch.manual_seed(args.seed)
-
     base = _StubAttention(
         group_size=args.group_size,
-        residual_length=args.residual_length,
+        residual_length=residual_length,
         bits=args.k_bits,
         device=device,
     ).to(dtype)
@@ -179,6 +295,9 @@ def main(argv=None) -> int:
     if dual.m5_cache is None:
         raise SystemExit("dual-pool cache was not built")
     dual.m5_cache.validate()
+    prefill_partition = _partition_report(dual.m5_cache)
+    if not prefill_partition["ok"]:
+        failures.append("prefill partition")
 
     step_errors = []
     for step in range(args.steps):
@@ -203,11 +322,22 @@ def main(argv=None) -> int:
             failures.append(f"decode step {step} error={error:.3e}")
         dual.m5_cache.validate()
 
+    cache = dual.m5_cache
+    partition = _partition_report(cache)
+    ledger = _ledger_report(cache)
+    overlay = _dynamic_overlay_report(cache)
+    if not partition["ok"]:
+        failures.append("final partition")
+    if not ledger["ok"]:
+        failures.append("memory ledger")
+    if not overlay["empty_overlay_noop"]:
+        failures.append("dynamic overlay no-op")
+
     stub_model = SimpleNamespace(
         model=SimpleNamespace(layers=[SimpleNamespace(self_attn=dual)])
     )
     memory = collect_dual_pool_memory(stub_model)
-    report = {
+    return {
         "config": {
             "seq_len": args.seq_len,
             "steps": args.steps,
@@ -218,7 +348,7 @@ def main(argv=None) -> int:
             "k_bits": args.k_bits,
             "v_bits": args.v_bits,
             "group_size": args.group_size,
-            "residual_length": args.residual_length,
+            "residual_length": residual_length,
             "dtype": args.dtype,
             "device": str(device),
             "seed": args.seed,
@@ -230,9 +360,106 @@ def main(argv=None) -> int:
         "cache_length": int(dual_cache[-1]),
         "passed": not failures,
         "failures": failures,
+        "prefill_partition": prefill_partition,
+        "partition": partition,
+        "ledger": ledger,
+        "dynamic_overlay": overlay,
         "dual_pool_memory": memory,
     }
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+def _scan_summary(cases) -> dict:
+    recent = {}
+    bits = {}
+    total_bytes = {}
+    for case in cases:
+        key = str(case["config"]["residual_length"])
+        recent[key] = {
+            "k": case["partition"]["k_recent_tokens"],
+            "v": case["partition"]["v_recent_tokens"],
+        }
+        bits[key] = case["ledger"]["memory"]["effective_bits_per_token"]
+        total_bytes[key] = case["ledger"]["memory"]["total_bytes"]
+    return {
+        "all_passed": all(case["passed"] for case in cases),
+        "residual_lengths": [case["config"]["residual_length"] for case in cases],
+        "max_prefill_abs_error": max(
+            case["prefill_max_abs_error"] for case in cases
+        ),
+        "max_decode_abs_error": max(
+            case["decode_max_abs_error"] or 0.0 for case in cases
+        ),
+        "partition_ok": all(case["partition"]["ok"] for case in cases),
+        "ledger_ok": all(case["ledger"]["ok"] for case in cases),
+        "dynamic_overlay_stable": all(
+            case["dynamic_overlay"]["empty_overlay_noop"] for case in cases
+        ),
+        "recent_tokens": recent,
+        "effective_bits_per_token": bits,
+        "total_bytes": total_bytes,
+    }
+
+
+def _print_scan(cases, summary) -> None:
+    print("[m5] residual-length scan")
+    header = (
+        f"{'R':>6}  {'prefill_err':>12}  {'decode_err':>12}  "
+        f"{'k_recent':>8}  {'v_recent':>8}  {'partition':>9}  "
+        f"{'ledger':>6}  {'dyn_noop':>8}  {'bits/token':>10}"
+    )
+    print(header)
+    for case in cases:
+        config = case["config"]
+        partition = case["partition"]
+        print(
+            f"{config['residual_length']:>6}  "
+            f"{case['prefill_max_abs_error']:>12.3e}  "
+            f"{(case['decode_max_abs_error'] or 0.0):>12.3e}  "
+            f"{partition['k_recent_tokens']:>8}  "
+            f"{partition['v_recent_tokens']:>8}  "
+            f"{str(partition['ok']):>9}  "
+            f"{str(case['ledger']['ok']):>6}  "
+            f"{str(case['dynamic_overlay']['empty_overlay_noop']):>8}  "
+            f"{case['ledger']['memory']['effective_bits_per_token']:>10.2f}"
+        )
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+
+
+def main(argv=None) -> int:
+    args = _build_parser().parse_args(argv)
+    residual_values = _residual_values(args)
+    if args.budget > args.seq_len:
+        raise SystemExit("--budget must not exceed --seq-len")
+
+    device = torch.device(args.device)
+    dtype = torch.float16 if args.dtype == "float16" else torch.float32
+    cases = [
+        _run_case(args, residual_length, device, dtype)
+        for residual_length in residual_values
+    ]
+
+    if len(cases) == 1:
+        report = cases[0]
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        summary = _scan_summary(cases)
+        report = {
+            "schema_version": 1,
+            "scan": {
+                "residual_lengths": residual_values,
+                "group_size": args.group_size,
+                "seq_len": args.seq_len,
+                "steps": args.steps,
+                "budget": args.budget,
+                "force_prefix": args.force_prefix,
+                "selection": args.selection,
+                "tolerance": args.tolerance,
+            },
+            "cases": cases,
+            "summary": summary,
+        }
+        _print_scan(cases, summary)
+
     if args.json_out:
         target = Path(args.json_out)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -241,7 +468,7 @@ def main(argv=None) -> int:
             encoding="utf-8",
         )
         print(f"[m5] wrote {target}")
-    return 0 if not failures else 1
+    return 0 if all(case["passed"] for case in cases) else 1
 
 
 if __name__ == "__main__":
