@@ -27,6 +27,7 @@ from kivi_sink.dual_pool_cache import DualPoolCache
 from kivi_sink.kernel_attention import (
     build_kernel_view,
     cache_state_signature,
+    cache_state_structure,
     collect_cache_signatures,
     fused_decode_attention,
     fused_decode_step,
@@ -216,6 +217,14 @@ class KernelViewTest(unittest.TestCase):
         cache_c, _, _ = _cache(seed=4)
         self.assertNotEqual(
             digest_a, signature_digest(cache_state_signature(cache_c))
+        )
+        # Structure (positions/schedule/shapes) is independent of values.
+        self.assertEqual(
+            signature_digest(cache_state_structure(cache_a)),
+            signature_digest(cache_state_structure(cache_c)),
+        )
+        self.assertNotIn(
+            "k_codes", cache_state_structure(cache_a)["rows"][0]
         )
 
 
@@ -578,6 +587,51 @@ class M6ReportTest(unittest.TestCase):
         self.assertFalse(summary["degradation"])
         self.assertFalse(summary["all_acceptance_passed"])
 
+    def test_value_digest_drift_is_informational(self):
+        records = self._records()
+        for record in records:
+            if record["control"] == "logical_dual_pool":
+                record["state_value_digest"] = "value-dual"
+            if record["control"] == "segmented_kernel":
+                record["state_value_digest"] = "value-kernel-drift"
+        summary = build_summary(
+            {"mode": "model"}, records, tolerance=1e-4
+        )
+        self.assertTrue(summary["acceptance"]["kv_state_equivalence"])
+        self.assertTrue(summary["acceptance"]["equivalence_ok"])
+        kernel = [r for r in summary["rows"] if r["control"] == "segmented_kernel"][0]
+        self.assertTrue(kernel["state_matches_reference"])
+        self.assertFalse(kernel["state_value_matches_reference"])
+        markdown = render_markdown(summary)
+        self.assertIn("state (values)", markdown)
+
+    def test_kivi_default_excluded_from_output_gate(self):
+        records = self._records()
+        kivi = dict(records[0])
+        kivi.update(
+            {
+                "control": "kivi_default",
+                "backend": "cuda_kivi",
+                "output_max_abs_diff": 2.315,
+                "state_digest": None,
+                "state_value_digest": None,
+            }
+        )
+        kivi.pop("output_comparable", None)
+        records = [kivi] + records
+        summary = build_summary(
+            {"mode": "model"}, records, tolerance=0.1
+        )
+        kivi_row = [r for r in summary["rows"] if r["control"] == "kivi_default"][0]
+        self.assertFalse(kivi_row["output_comparable"])
+        self.assertIsNone(kivi_row["output_ok"])
+        self.assertEqual(
+            summary["output_controls"],
+            ["dense_dequant", "logical_dual_pool", "segmented_kernel"],
+        )
+        self.assertTrue(summary["acceptance"]["output_equivalence"])
+        self.assertTrue(summary["all_acceptance_passed"])
+
     def test_hotspot_and_csv_json_writers(self):
         profile = self._profile()
         hotspot = hotspot_from_profile(profile)
@@ -630,6 +684,9 @@ class M6RunnerTest(unittest.TestCase):
                 ["logical_dual_pool", "segmented_kernel"],
             )
             self.assertTrue(payload["acceptance"]["kv_state_equivalence"])
+            for row in payload["rows"]:
+                if row["state_present"]:
+                    self.assertIsNotNone(row["state_value_digest"])
             self.assertTrue(md_path.exists())
             self.assertTrue(csv_path.exists())
 

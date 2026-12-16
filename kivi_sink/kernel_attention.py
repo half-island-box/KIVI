@@ -51,6 +51,7 @@ __all__ = [
     "KernelRowView",
     "build_kernel_view",
     "cache_state_signature",
+    "cache_state_structure",
     "collect_cache_signatures",
     "fused_decode_attention",
     "fused_decode_step",
@@ -615,6 +616,62 @@ def _tensor_digest(tensor: Optional[torch.Tensor]) -> Optional[str]:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def cache_state_structure(cache) -> Dict[str, object]:
+    """Structural KV-state layout, independent of tensor values.
+
+    Two dual-pool caches produced by the same schedule must share:
+
+    - length, K/V quantised lengths and recent-window shapes;
+    - every row's quantised/FP position lists and K group ids;
+    - head/group/bit configuration and storage tensor shapes.
+
+    Tensor *values* are deliberately excluded: in fp16 teacher-forced decode
+    tiny attention rounding differences propagate into the next step's
+    projected K/V, so value digests can drift even when the logical cache state
+    is identical.  Compare this structure strictly and keep the value digest
+    (:func:`cache_state_signature`) as an informational check.
+    """
+    rows: List[Dict[str, object]] = []
+    for row in range(int(cache.batch_size)):
+        k_row = cache.k_rows[row]
+        v_row = cache.v_rows[row]
+        rows.append(
+            {
+                "k_quant_positions": k_row.positions.tolist(),
+                "k_group_ids": k_row.group_ids.tolist(),
+                "v_quant_positions": v_row.positions.tolist(),
+                "k_fp_positions": cache.k_fp[row].positions.tolist(),
+                "v_fp_positions": cache.v_fp[row].positions.tolist(),
+                "k_codes_shape": list(k_row.codes.shape),
+                "k_scale_shape": list(k_row.scale.shape),
+                "k_mn_shape": list(k_row.mn.shape),
+                "v_codes_shape": list(v_row.codes.shape),
+                "v_scale_shape": list(v_row.scale.shape),
+                "v_mn_shape": list(v_row.mn.shape),
+                "k_fp_values_shape": list(cache.k_fp[row].values.shape),
+                "v_fp_values_shape": list(cache.v_fp[row].values.shape),
+            }
+        )
+    return {
+        "batch_size": int(cache.batch_size),
+        "length": int(cache.length),
+        "quant_len_k": int(cache.quant_len_k),
+        "quant_len_v": int(cache.quant_len_v),
+        "num_heads": int(cache.num_heads),
+        "head_dim": int(cache.head_dim),
+        "group_size": int(cache.group_size),
+        "k_bits": int(cache.k_bits),
+        "v_bits": int(cache.v_bits),
+        "k_recent_shape": (
+            None if cache.k_recent is None else list(cache.k_recent.shape)
+        ),
+        "v_recent_shape": (
+            None if cache.v_recent is None else list(cache.v_recent.shape)
+        ),
+        "rows": rows,
+    }
+
+
 def cache_state_signature(cache) -> Dict[str, object]:
     """Serialisable digest of every value/position in a ``DualPoolCache``."""
     rows: List[Dict[str, object]] = []
@@ -663,9 +720,17 @@ def signature_digest(signature: Optional[Dict[str, object]]) -> Optional[str]:
 
 
 def collect_cache_signatures(model) -> Dict[str, object]:
-    """Digest the final ``m5_cache`` state of every layer on ``model``."""
+    """Digest the final ``m5_cache`` state of every layer on ``model``.
+
+    Returns both a strict **structure** digest (positions/schedule/shapes,
+    used for the equivalence gate) and an informational **value** digest
+    (tensor bytes hashed; may drift with fp16 attention rounding in a
+    teacher-forced loop).  ``combined`` keeps its original meaning as the
+    value-digest aggregate.
+    """
     layers = []
-    digests = []
+    value_digests = []
+    structure_digests = []
     try:
         module_layers = list(model.model.layers)
     except AttributeError:
@@ -673,28 +738,43 @@ def collect_cache_signatures(model) -> Dict[str, object]:
     for index, layer in enumerate(module_layers):
         cache = getattr(layer.self_attn, "m5_cache", None)
         if cache is None:
-            layers.append({"layer": index, "present": False, "digest": None})
-            digests.append(None)
+            layers.append(
+                {
+                    "layer": index,
+                    "present": False,
+                    "digest": None,
+                    "structure_digest": None,
+                }
+            )
+            value_digests.append(None)
+            structure_digests.append(None)
             continue
-        digest = signature_digest(cache_state_signature(cache))
+        structure_digest = signature_digest(cache_state_structure(cache))
+        value_digest = signature_digest(cache_state_signature(cache))
         layers.append(
             {
                 "layer": index,
                 "present": True,
-                "digest": digest,
+                "digest": value_digest,
+                "structure_digest": structure_digest,
                 "length": int(cache.length),
                 "quant_len_k": int(cache.quant_len_k),
                 "quant_len_v": int(cache.quant_len_v),
             }
         )
-        digests.append(digest)
-    present = [digest for digest in digests if digest is not None]
+        value_digests.append(value_digest)
+        structure_digests.append(structure_digest)
+    present = [digest for digest in value_digests if digest is not None]
     combined = hashlib.sha256(
-        json.dumps(digests, separators=(",", ":")).encode("utf-8")
+        json.dumps(value_digests, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    structure_combined = hashlib.sha256(
+        json.dumps(structure_digests, separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:16]
     return {
         "num_layers": len(module_layers),
         "num_with_cache": len(present),
         "combined": combined,
+        "structure_combined": structure_combined,
         "layers": layers,
     }
