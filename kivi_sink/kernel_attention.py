@@ -459,12 +459,41 @@ def _validate_query(query: torch.Tensor, cache) -> None:
         )
 
 
-def _mask_is_trivial(attention_mask: Optional[torch.Tensor]) -> bool:
+def _mask_is_trivial(
+    attention_mask: Optional[torch.Tensor], key_length: Optional[int] = None
+) -> bool:
+    """Whether ``attention_mask`` hides no cached token for a single query.
+
+    Supported trivial forms:
+
+    - ``None``;
+    - 2D HF padding mask (0/1) whose relevant tail has no zeros;
+    - 4D additive causal mask for a single query (``shape[-2] == 1``), as
+      ``LlamaModel_KIVI`` builds when ``generate`` passes a 2D attention mask:
+      with no padding every entry is 0 (allowed); masked entries are negative
+      (-inf / min dtype).
+    """
     if attention_mask is None:
         return True
-    if attention_mask.dim() != 2:
-        return False
-    return bool(attention_mask.bool().all())
+    if attention_mask.dim() == 2:
+        view = attention_mask
+        if key_length is not None:
+            if int(view.shape[-1]) < int(key_length):
+                return False
+            view = view[:, -int(key_length) :]
+        return bool((view != 0).all())
+    if attention_mask.dim() == 4:
+        if int(attention_mask.shape[-2]) != 1:
+            return False
+        view = attention_mask
+        if key_length is not None:
+            if int(view.shape[-1]) < int(key_length):
+                return False
+            view = view[:, :, :, -int(key_length) :]
+        if view.dtype == torch.bool:
+            return bool(view.all())
+        return bool((view == 0).all())
+    return False
 
 
 def fused_decode_attention(
@@ -487,8 +516,9 @@ def fused_decode_attention(
         cache: a :class:`kivi_sink.dual_pool_cache.DualPoolCache`.
         kernel: ``"torch"`` (chunked reference) or ``"triton"`` (GPU kernel).
         attention_mask: HF 2D ``[batch, key]`` or 4D mask.  The Triton path
-            supports only no mask or an all-visible 2D mask (decode without
-            padding); other masks must use ``kernel="torch"``.
+            supports no mask, an all-visible 2D mask, or an all-zero 4D
+            additive decode mask (HF ``generate`` with no padding); padded
+            masks must use ``kernel="torch"``.
         causal / query_positions: same semantics as ``segmented_attention``.
         block_size: token tile size of the torch reference.
         profiler: optional :class:`kivi_sink.profiling.SectionProfiler`.
@@ -515,10 +545,11 @@ def fused_decode_attention(
     if kernel == "triton":
         if query.shape[2] != 1:
             raise ValueError("the Triton decode kernel supports query_len == 1")
-        if not _mask_is_trivial(attention_mask):
+        if not _mask_is_trivial(attention_mask, int(cache.length)):
             raise ValueError(
-                "the Triton decode kernel supports only no mask or an "
-                "all-visible 2D mask; use kernel='torch' for padded batches"
+                "the Triton decode kernel supports only no mask, an "
+                "all-visible 2D mask, or an all-zero 4D additive decode mask; "
+                "use kernel='torch' for padded batches"
             )
         if causal:
             raise ValueError("the Triton decode kernel assumes decode visibility")

@@ -123,7 +123,7 @@ tests/
 - 输出 `acc / l`（`l` 向量以 `[1]` 形状保存避免 Triton loop-carried 类型漂移）；
 - 使用显式 stride 参数，避免为 compacted K code 做整块 contiguous 拷贝；`k_codes` 只需 `scale/min/group_ids` 即可寻址。
 
-限制（已在封装中显式报错/回退）：Triton 路径要求 `query_len == 1`、无 causal 特殊查询位置、attention mask 为 None 或全可见 2D mask（decode 无 padding），其它情况请用 `kernel="torch"` 或回退旧路径。Triton 未安装/无 CUDA 时模块可正常 import，`fused_decode_attention(..., kernel="triton")` 抛出明确错误。
+限制（已在封装中显式报错/回退）：Triton 路径要求 `query_len == 1`、无 causal 特殊查询位置、attention mask 为 None、全可见 2D padding mask，或 HF `generate` 在无 padding 时传入的全零 4D additive decode mask（`shape[-2] == 1`）；存在 padding 的 mask 请用 `kernel="torch"`。Triton 未安装/无 CUDA 时模块可正常 import，`fused_decode_attention(..., kernel="triton")` 抛出明确错误。
 
 ### 5.4 等价性门禁
 

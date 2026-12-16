@@ -25,6 +25,7 @@ from kivi_sink.bench.m6 import (
 )
 from kivi_sink.dual_pool_cache import DualPoolCache
 from kivi_sink.kernel_attention import (
+    _mask_is_trivial,
     build_kernel_view,
     cache_state_signature,
     cache_state_structure,
@@ -358,6 +359,38 @@ class FusedKernelTest(unittest.TestCase):
         )
         self.assertLess(float((output - reference).abs().max()), 1e-5)
 
+    def test_mask_triviality(self):
+        self.assertTrue(_mask_is_trivial(None, 10))
+        self.assertTrue(_mask_is_trivial(torch.ones((1, 10), dtype=torch.long), 10))
+        self.assertFalse(
+            _mask_is_trivial(torch.ones((1, 10), dtype=torch.long), 11)
+        )
+        mask = torch.ones((1, 10), dtype=torch.long)
+        mask[0, 2] = 0
+        self.assertFalse(_mask_is_trivial(mask, 10))
+        # HF 4D additive causal mask for a single decode query, no padding.
+        additive = torch.zeros((1, 1, 1, 10), dtype=torch.float16)
+        self.assertTrue(_mask_is_trivial(additive, 10))
+        additive[0, 0, 0, 3] = torch.finfo(torch.float16).min
+        self.assertFalse(_mask_is_trivial(additive, 10))
+        self.assertFalse(_mask_is_trivial(torch.zeros((1, 1, 2, 10)), 10))
+
+    def test_fused_decode_attention_accepts_zero_4d_mask(self):
+        cache, attention, generator = _cache(seq_len=20)
+        query = torch.randn(
+            1,
+            attention.num_heads,
+            1,
+            attention.head_dim,
+            generator=generator,
+        )
+        mask = torch.zeros((1, 1, 1, cache.length), dtype=torch.float32)
+        output = fused_decode_attention(
+            query, cache, kernel="torch", attention_mask=mask
+        )
+        reference = fused_decode_attention(query, cache, kernel="torch")
+        self.assertLess(float((output - reference).abs().max()), 1e-6)
+
     def test_fused_decode_step_matches_manual_sequence(self):
         cache, attention, generator = _cache(seq_len=16)
         query = torch.randn(
@@ -471,6 +504,15 @@ class FusedKernelTest(unittest.TestCase):
         result = fused_decode_attention(query, cache, kernel="triton")
         self.assertEqual(result.shape, reference.shape)
         self.assertLess(float((result.float() - reference.float()).abs().max()), 2e-2)
+        # LlamaModel_KIVI.generate passes a 4D additive mask (all zeros when
+        # there is no padding); the Triton path must accept it.
+        mask4d = torch.zeros(
+            (1, 1, 1, cache.length), dtype=torch.float16, device=device
+        )
+        masked = fused_decode_attention(
+            query, cache, kernel="triton", attention_mask=mask4d
+        )
+        self.assertLess(float((masked.float() - result.float()).abs().max()), 1e-4)
 
 
 class M6ReportTest(unittest.TestCase):
