@@ -1699,7 +1699,7 @@ cp "$run/result.json" "$OUT/longbench_dual_method.json"
 | `scripts/m4_matrix.py`、`scripts/m3_longbench.py`、`scripts/m3_matrix.py`、`scripts/m4_longbench.py`、`kivi_sink/bench/m4.py` | 新增 `--decode_kernel`（需配合 `--dual_pool`），让 PPL / LongBench 走 fused kernel 路径 |
 | `tests/test_m6.py` | profiler、kernel view 分区与取值、torch/Triton 等价（Triton 在无 GPU 时 skip）、报告门禁、synthetic CLI |
 
-CPU 合成结果（`results/sink/m6/profile_cpu.{json,md,csv}`，1 层 stub、float32、512 prefill + 64 decode、10 槽/层）：dense 0.298 ms/step、logical dual-pool 0.795 ms/step、segmented kernel torch reference 1.129 ms/step；两组双池输出差 `2.2e-8`、最终 `DualPoolCache` 摘要完全一致。torch reference 的 `attention` section 包含逐 chunk Python 循环，因此 CPU 上慢于 dual-pool；报告自动进入降级模式（`triton_measured=false`），不发布加速声明。**GPU 真机与 Triton 延迟/显存表待执行。**
+CPU 合成结果（`results/sink/m6/profile_cpu.{json,md,csv}`，1 层 stub、float32、512 prefill + 64 decode、10 槽/层）：dense 0.298 ms/step、logical dual-pool 0.795 ms/step、segmented kernel torch reference 1.129 ms/step；两组双池输出差 `2.2e-8`、最终 `DualPoolCache` 摘要完全一致。torch reference 的 `attention` section 包含逐 chunk Python 循环，因此 CPU 上慢于 dual-pool；报告自动进入降级模式（`triton_measured=false`），不发布加速声明。
 
 验证命令：
 
@@ -1745,7 +1745,12 @@ run=$(ls -td pred/*_m6-triton-method_* | head -1)
 python eval_long_bench.py --model "$(basename "$run")"
 ```
 
-限制与待补：Triton kernel 只融合 decode attention 读取（slot 更新仍在 PyTorch cache schedule），支持 `q_len=1`、无 padding 或全可见 2D mask；GPU 真机编译/数值验证与 4-control（含 `kivi_default`）延迟/显存表待跑；原型仍同时维护 9 元组 dense cache，峰值显存不构成部署收益声明。详见 `docs/m6_kernel_profiling.md`。
+GPU 首轮实测（2026-12-16）：
+- `profile_gpu_torch`（512 prefill + 128 decode，Llama-3.1-8B）：dense 104.2 ms/step、logical dual-pool 194.2 ms/step、torch reference 463.6 ms/step；decode 热点 dense/dual 为 `quantize_dequantize`（45.8%/45.0%），torch reference 为 `attention` 66.1% + `index_maintenance` 17.8%；峰值显存 15.35–15.49 GB（权重主导、9 元组 dense cache 仍在，无显存收益声明）。
+- `ppl_triton`（512+512×2）：Triton kernel PPL 5.05781 vs 同 plan 同协议 M5 dual 5.05404（**+0.00375 / +0.074%**），耗时 160.9 s vs 109.9 s（**1.46× 更慢**）；Triton 端到端跑通且数值近似对齐，但当前实现并行度低、逐 token 循环且每步重建 view，尚不能报告加速。
+- 首轮门禁修复：`kivi_default`（0 保护槽）排除出受保护组输出等价门禁；KV state 以结构摘要严格相等为准，值摘要仅作参考（fp16 下浮点舍入会经 hidden state 传导）。
+
+限制与待补：`profile_gpu_triton` 缺失；Triton kernel 只融合 decode attention 读取（slot 更新仍在 PyTorch cache schedule），支持 `q_len=1`、无 padding 或全可见 2D mask；更大口径 PPL（8×2048）与 LongBench Triton 回归待跑；Triton 性能优化（缓存索引/预分配缓冲/提升并行度/tensor core）待做；原型仍同时维护 9 元组 dense cache，峰值显存不构成部署收益声明。详见 `docs/m6_kernel_profiling.md`。
 
 ---
 
