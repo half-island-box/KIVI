@@ -1,0 +1,570 @@
+{
+  "schema_version": 1,
+  "config": {
+    "mode": "model",
+    "model": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+    "device": "cuda:1",
+    "dtype": "float16",
+    "k_bits": 2,
+    "v_bits": 2,
+    "group_size": 32,
+    "residual_length": 128,
+    "prefill_length": 512,
+    "decode_steps": 128,
+    "warmup_steps": 2,
+    "profile_steps": 32,
+    "batch_size": 1,
+    "slots_per_layer": 10,
+    "force_prefix": 0,
+    "selection": "attention",
+    "query_fraction": 0.25,
+    "kernel_backend": "torch",
+    "block_size": 64,
+    "triton_block_n": 32,
+    "seed": 0,
+    "num_layers": null
+  },
+  "tolerance": 0.1,
+  "rows": [
+    {
+      "control": "kivi_default",
+      "label": "KIVI original path (CUDA fused kernel)",
+      "backend": "cuda_kivi",
+      "profile_sections": false,
+      "timed_steps": 128,
+      "tokens": 128,
+      "output_length": 642,
+      "seconds": 15.519445203244686,
+      "ms_per_step": 121.24566565034911,
+      "tokens_per_s": 8.24771751333216,
+      "speedup_vs_dense": 0.8596144938032249,
+      "speedup_vs_logical": 1.602021010188181,
+      "peak_mem_gb": 15.35522174835205,
+      "peak_mem_decode_gb": 15.319661617279053,
+      "output_max_abs_diff": 2.31494140625,
+      "output_diff_reference": "dense_dequant",
+      "output_ok": false,
+      "state_present": false,
+      "state_digest": null,
+      "state_matches_reference": null,
+      "logical_cache_bytes": null,
+      "profile": null,
+      "hotspot": null,
+      "prefill_profile": null,
+      "prefill_hotspot": null,
+      "profile_steps": 0
+    },
+    {
+      "control": "dense_dequant",
+      "label": "Dense dequantize path (M2 fake-quant prototype)",
+      "backend": "torch",
+      "profile_sections": true,
+      "timed_steps": 128,
+      "tokens": 128,
+      "output_length": 642,
+      "seconds": 13.340740032494068,
+      "ms_per_step": 104.22453150385991,
+      "tokens_per_s": 9.594670137355958,
+      "speedup_vs_dense": 1.0,
+      "speedup_vs_logical": 1.8636505337413507,
+      "peak_mem_gb": 15.45011854171753,
+      "peak_mem_decode_gb": 15.45011854171753,
+      "output_max_abs_diff": 0.0,
+      "output_diff_reference": "dense_dequant",
+      "output_ok": true,
+      "state_present": false,
+      "state_digest": null,
+      "state_matches_reference": null,
+      "logical_cache_bytes": null,
+      "profile": {
+        "schema_version": 1,
+        "sections": [
+          "attention",
+          "score_update",
+          "index_maintenance",
+          "quantize_dequantize",
+          "python_overhead"
+        ],
+        "phases": {
+          "prefill": {
+            "sections_seconds": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "fractions": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "forward_seconds": 0.0,
+            "measured_seconds": 0.0,
+            "forward_calls": 0,
+            "forward_tokens": 0,
+            "steps": 0,
+            "step_tokens": 0
+          },
+          "decode": {
+            "sections_seconds": {
+              "attention": 0.39184674248099327,
+              "score_update": 0.0,
+              "index_maintenance": 0.06455959007143974,
+              "quantize_dequantize": 1.2826736364513636,
+              "python_overhead": 1.0617262106388807
+            },
+            "fractions": {
+              "attention": 0.13990498354691022,
+              "score_update": 0.0,
+              "index_maintenance": 0.023050359764514715,
+              "quantize_dequantize": 0.457965869175212,
+              "python_overhead": 0.3790787875133631
+            },
+            "forward_seconds": 2.8008061796426773,
+            "measured_seconds": 1.7390799690037966,
+            "forward_calls": 1088,
+            "forward_tokens": 1088,
+            "steps": 32,
+            "step_tokens": 32
+          }
+        },
+        "sync_cuda": true
+      },
+      "hotspot": {
+        "phase": "decode",
+        "section": "quantize_dequantize",
+        "seconds": 1.2826736364513636,
+        "fraction": 0.457965869175212,
+        "forward_seconds": 2.8008061796426773
+      },
+      "prefill_profile": {
+        "schema_version": 1,
+        "sections": [
+          "attention",
+          "score_update",
+          "index_maintenance",
+          "quantize_dequantize",
+          "python_overhead"
+        ],
+        "phases": {
+          "prefill": {
+            "sections_seconds": {
+              "attention": 0.021463055163621902,
+              "score_update": 0.043633366003632545,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.044203976169228554,
+              "python_overhead": 0.057958826422691345
+            },
+            "fractions": {
+              "attention": 0.12832210195190882,
+              "score_update": 0.26087270419512043,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.2642842360244059,
+              "python_overhead": 0.34652095782856485
+            },
+            "forward_seconds": 0.16725922375917435,
+            "measured_seconds": 0.109300397336483,
+            "forward_calls": 32,
+            "forward_tokens": 16384,
+            "steps": 1,
+            "step_tokens": 512
+          },
+          "decode": {
+            "sections_seconds": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "fractions": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "forward_seconds": 0.0,
+            "measured_seconds": 0.0,
+            "forward_calls": 0,
+            "forward_tokens": 0,
+            "steps": 0,
+            "step_tokens": 0
+          }
+        },
+        "sync_cuda": true
+      },
+      "prefill_hotspot": {
+        "phase": "prefill",
+        "section": "python_overhead",
+        "seconds": 0.057958826422691345,
+        "fraction": 0.34652095782856485,
+        "forward_seconds": 0.16725922375917435
+      },
+      "profile_steps": 32
+    },
+    {
+      "control": "logical_dual_pool",
+      "label": "Logical dual-pool (M5 segments + segmented_attention)",
+      "backend": "torch",
+      "profile_sections": true,
+      "timed_steps": 128,
+      "tokens": 128,
+      "output_length": 642,
+      "seconds": 24.862477282062173,
+      "ms_per_step": 194.23810376611073,
+      "tokens_per_s": 5.14832044079331,
+      "speedup_vs_dense": 0.5365812859734284,
+      "speedup_vs_logical": 1.0,
+      "peak_mem_gb": 15.49073600769043,
+      "peak_mem_decode_gb": 15.49073600769043,
+      "output_max_abs_diff": 0.04296875,
+      "output_diff_reference": "dense_dequant",
+      "output_ok": true,
+      "state_present": true,
+      "state_digest": "1adc76070776dd9f",
+      "state_matches_reference": true,
+      "logical_cache_bytes": 52134400,
+      "profile": {
+        "schema_version": 1,
+        "sections": [
+          "attention",
+          "score_update",
+          "index_maintenance",
+          "quantize_dequantize",
+          "python_overhead"
+        ],
+        "phases": {
+          "prefill": {
+            "sections_seconds": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "fractions": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "forward_seconds": 0.0,
+            "measured_seconds": 0.0,
+            "forward_calls": 0,
+            "forward_tokens": 0,
+            "steps": 0,
+            "step_tokens": 0
+          },
+          "decode": {
+            "sections_seconds": {
+              "attention": 2.12787614390254,
+              "score_update": 0.0,
+              "index_maintenance": 0.1151511836796999,
+              "quantize_dequantize": 2.7827250380069017,
+              "python_overhead": 1.155574293807149
+            },
+            "fractions": {
+              "attention": 0.34424262964131436,
+              "score_update": 0.0,
+              "index_maintenance": 0.01862887856034231,
+              "quantize_dequantize": 0.4501824917757511,
+              "python_overhead": 0.18694600002259223
+            },
+            "forward_seconds": 6.181326659396291,
+            "measured_seconds": 5.025752365589142,
+            "forward_calls": 1088,
+            "forward_tokens": 1088,
+            "steps": 32,
+            "step_tokens": 32
+          }
+        },
+        "sync_cuda": true
+      },
+      "hotspot": {
+        "phase": "decode",
+        "section": "quantize_dequantize",
+        "seconds": 2.7827250380069017,
+        "fraction": 0.4501824917757511,
+        "forward_seconds": 6.181326659396291
+      },
+      "prefill_profile": {
+        "schema_version": 1,
+        "sections": [
+          "attention",
+          "score_update",
+          "index_maintenance",
+          "quantize_dequantize",
+          "python_overhead"
+        ],
+        "phases": {
+          "prefill": {
+            "sections_seconds": {
+              "attention": 0.021067487075924873,
+              "score_update": 0.040343206375837326,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.23095032945275307,
+              "python_overhead": 0.054247014224529266
+            },
+            "fractions": {
+              "attention": 0.06078187698827452,
+              "score_update": 0.11639431881037794,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.6663155631523013,
+              "python_overhead": 0.15650824104904623
+            },
+            "forward_seconds": 0.34660803712904453,
+            "measured_seconds": 0.29236102290451527,
+            "forward_calls": 32,
+            "forward_tokens": 16384,
+            "steps": 1,
+            "step_tokens": 512
+          },
+          "decode": {
+            "sections_seconds": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "fractions": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "forward_seconds": 0.0,
+            "measured_seconds": 0.0,
+            "forward_calls": 0,
+            "forward_tokens": 0,
+            "steps": 0,
+            "step_tokens": 0
+          }
+        },
+        "sync_cuda": true
+      },
+      "prefill_hotspot": {
+        "phase": "prefill",
+        "section": "quantize_dequantize",
+        "seconds": 0.23095032945275307,
+        "fraction": 0.6663155631523013,
+        "forward_seconds": 0.34660803712904453
+      },
+      "profile_steps": 32
+    },
+    {
+      "control": "segmented_kernel",
+      "label": "Segmented kernel prototype (M6 compact read)",
+      "backend": "torch",
+      "profile_sections": true,
+      "timed_steps": 128,
+      "tokens": 128,
+      "output_length": 642,
+      "seconds": 59.33461303450167,
+      "ms_per_step": 463.5516643320443,
+      "tokens_per_s": 2.157256843076924,
+      "speedup_vs_dense": 0.22483908380318826,
+      "speedup_vs_logical": 0.4190214785357281,
+      "peak_mem_gb": 15.479721546173096,
+      "peak_mem_decode_gb": 15.479721546173096,
+      "output_max_abs_diff": 0.033203125,
+      "output_diff_reference": "dense_dequant",
+      "output_ok": true,
+      "state_present": true,
+      "state_digest": "5ec2448707b1d089",
+      "state_matches_reference": false,
+      "logical_cache_bytes": 52134400,
+      "profile": {
+        "schema_version": 1,
+        "sections": [
+          "attention",
+          "score_update",
+          "index_maintenance",
+          "quantize_dequantize",
+          "python_overhead"
+        ],
+        "phases": {
+          "prefill": {
+            "sections_seconds": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "fractions": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "forward_seconds": 0.0,
+            "measured_seconds": 0.0,
+            "forward_calls": 0,
+            "forward_tokens": 0,
+            "steps": 0,
+            "step_tokens": 0
+          },
+          "decode": {
+            "sections_seconds": {
+              "attention": 9.138001948595047,
+              "score_update": 0.0,
+              "index_maintenance": 2.452895550057292,
+              "quantize_dequantize": 1.1253597810864449,
+              "python_overhead": 1.1010561287403107
+            },
+            "fractions": {
+              "attention": 0.6613443350707704,
+              "score_update": 0.0,
+              "index_maintenance": 0.1775233344965639,
+              "quantize_dequantize": 0.0814456289596688,
+              "python_overhead": 0.07968670147299689
+            },
+            "forward_seconds": 13.817313408479095,
+            "measured_seconds": 12.716257279738784,
+            "forward_calls": 1088,
+            "forward_tokens": 1088,
+            "steps": 32,
+            "step_tokens": 32
+          }
+        },
+        "sync_cuda": true
+      },
+      "hotspot": {
+        "phase": "decode",
+        "section": "attention",
+        "seconds": 9.138001948595047,
+        "fraction": 0.6613443350707704,
+        "forward_seconds": 13.817313408479095
+      },
+      "prefill_profile": {
+        "schema_version": 1,
+        "sections": [
+          "attention",
+          "score_update",
+          "index_maintenance",
+          "quantize_dequantize",
+          "python_overhead"
+        ],
+        "phases": {
+          "prefill": {
+            "sections_seconds": {
+              "attention": 0.02032196708023548,
+              "score_update": 0.03669854626059532,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.21964197792112827,
+              "python_overhead": 0.047810470685362816
+            },
+            "fractions": {
+              "attention": 0.06263069489141208,
+              "score_update": 0.11310201639097843,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.676919200302388,
+              "python_overhead": 0.1473480884152216
+            },
+            "forward_seconds": 0.3244729619473219,
+            "measured_seconds": 0.2766624912619591,
+            "forward_calls": 32,
+            "forward_tokens": 16384,
+            "steps": 1,
+            "step_tokens": 512
+          },
+          "decode": {
+            "sections_seconds": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "fractions": {
+              "attention": 0.0,
+              "score_update": 0.0,
+              "index_maintenance": 0.0,
+              "quantize_dequantize": 0.0,
+              "python_overhead": 0.0
+            },
+            "forward_seconds": 0.0,
+            "measured_seconds": 0.0,
+            "forward_calls": 0,
+            "forward_tokens": 0,
+            "steps": 0,
+            "step_tokens": 0
+          }
+        },
+        "sync_cuda": true
+      },
+      "prefill_hotspot": {
+        "phase": "prefill",
+        "section": "quantize_dequantize",
+        "seconds": 0.21964197792112827,
+        "fraction": 0.676919200302388,
+        "forward_seconds": 0.3244729619473219
+      },
+      "profile_steps": 32
+    }
+  ],
+  "missing_controls": [],
+  "state_reference_control": "logical_dual_pool",
+  "state_controls": [
+    "logical_dual_pool",
+    "segmented_kernel"
+  ],
+  "profile_hotspot": {
+    "phase": "decode",
+    "section": "attention",
+    "seconds": 9.138001948595047,
+    "fraction": 0.6613443350707704,
+    "forward_seconds": 13.817313408479095
+  },
+  "profile_hotspots_by_control": {
+    "kivi_default": null,
+    "dense_dequant": {
+      "phase": "decode",
+      "section": "quantize_dequantize",
+      "seconds": 1.2826736364513636,
+      "fraction": 0.457965869175212,
+      "forward_seconds": 2.8008061796426773
+    },
+    "logical_dual_pool": {
+      "phase": "decode",
+      "section": "quantize_dequantize",
+      "seconds": 2.7827250380069017,
+      "fraction": 0.4501824917757511,
+      "forward_seconds": 6.181326659396291
+    },
+    "segmented_kernel": {
+      "phase": "decode",
+      "section": "attention",
+      "seconds": 9.138001948595047,
+      "fraction": 0.6613443350707704,
+      "forward_seconds": 13.817313408479095
+    }
+  },
+  "kernel_backend": "torch",
+  "triton_measured": false,
+  "claim_scope": "prototype comparison / profiling only (no Triton kernel measured)",
+  "degradation": [
+    "fake-quant accuracy (M2-M4.5)",
+    "logical dual-pool correctness (M5)",
+    "theoretical memory accounting (M5)",
+    "profiling bottleneck analysis (M6)"
+  ],
+  "acceptance": {
+    "profile_hotspot_identified": true,
+    "same_output_length": true,
+    "same_timed_tokens": true,
+    "output_equivalence": false,
+    "kv_state_equivalence": false,
+    "speedup_requires_same_state": true,
+    "equivalence_ok": false
+  },
+  "all_acceptance_passed": false
+}
