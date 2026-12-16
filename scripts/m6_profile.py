@@ -73,6 +73,7 @@ from kivi_sink.bench.m6 import (  # noqa: E402
 )
 from kivi_sink.kernel_attention import (  # noqa: E402
     cache_state_signature,
+    cache_state_structure,
     collect_cache_signatures,
     signature_digest,
 )
@@ -364,11 +365,13 @@ def _run_synthetic(args, controls: Sequence[str], device):
             attention, args, prefill_hidden, decode_hidden, device
         )
         state = timing["state"]
-        state_digest = (
-            None
-            if state is None
-            else signature_digest(cache_state_signature(state))
-        )
+        state_digest = None
+        state_value_digest = None
+        if state is not None:
+            state_digest = signature_digest(cache_state_structure(state))
+            state_value_digest = signature_digest(
+                cache_state_signature(state)
+            )
         if key == reference_key:
             reference_prefill = timing["prefill_output"]
             reference_decode = timing["decode_output"]
@@ -412,7 +415,9 @@ def _run_synthetic(args, controls: Sequence[str], device):
             "peak_mem_decode_gb": None,
             "output_max_abs_diff": diff,
             "output_diff_reference": reference_key,
+            "output_comparable": True,
             "state_digest": state_digest,
+            "state_value_digest": state_value_digest,
             "state_matches_reference": (
                 None
                 if state_digest is None or reference_state is None
@@ -534,10 +539,12 @@ def _run_model_control(model, args, prefill_ids, decode_ids, control, device):
         torch.cuda.empty_cache()
 
     state_digest = None
+    state_value_digest = None
     if options is not None and any(option.dual_pool for option in options):
         signature = collect_cache_signatures(model)
         if int(signature["num_with_cache"]) > 0:
-            state_digest = signature["combined"]
+            state_digest = signature["structure_combined"]
+            state_value_digest = signature["combined"]
     logical_bytes = _logical_cache_bytes(model)
 
     # ---- pass 2: profiling pass (fresh cache, profiler attached) ----
@@ -579,6 +586,7 @@ def _run_model_control(model, args, prefill_ids, decode_ids, control, device):
         "peak_mem_gb": peak_total,
         "peak_mem_decode_gb": peak_decode,
         "state_digest": state_digest,
+        "state_value_digest": state_value_digest,
         "logical_cache_bytes": logical_bytes,
         "profile": decode_snapshot,
         "prefill_profile": prefill_snapshot,
@@ -633,7 +641,9 @@ def _run_model(args, controls: Sequence[str], device):
             "peak_mem_decode_gb": result["peak_mem_decode_gb"],
             "output_max_abs_diff": diff,
             "output_diff_reference": reference_key,
+            "output_comparable": key != "kivi_default",
             "state_digest": state_digest,
+            "state_value_digest": result["state_value_digest"],
             "state_matches_reference": state_matches,
             "logical_cache_bytes": result["logical_cache_bytes"],
             "profile": result["profile"],

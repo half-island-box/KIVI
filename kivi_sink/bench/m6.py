@@ -233,6 +233,7 @@ def build_summary(
     # first record that carries a state digest.
     reference_state = None
     reference_state_control = None
+    reference_value_state = None
     state_controls = []
     for key in ("logical_dual_pool", "segmented_kernel"):
         record = by_key.get(key)
@@ -246,6 +247,16 @@ def build_summary(
                 reference_state = record["state_digest"]
                 reference_state_control = key
                 break
+    for key in ("logical_dual_pool", "segmented_kernel"):
+        record = by_key.get(key)
+        if record is not None and record.get("state_value_digest") is not None:
+            reference_value_state = record["state_value_digest"]
+            break
+    if reference_value_state is None:
+        for record in by_key.values():
+            if record.get("state_value_digest") is not None:
+                reference_value_state = record["state_value_digest"]
+                break
 
     rows = []
     for key in ("kivi_default", "dense_dequant", "logical_dual_pool", "segmented_kernel"):
@@ -255,12 +266,26 @@ def build_summary(
         spec = get_control(key)
         output_diff = record.get("output_max_abs_diff")
         output_diff = None if output_diff is None else float(output_diff)
-        output_ok = None if output_diff is None else output_diff <= tolerance
+        output_comparable = bool(
+            record.get("output_comparable", key != "kivi_default")
+        )
+        output_ok = (
+            None
+            if (not output_comparable or output_diff is None)
+            else output_diff <= tolerance
+        )
         state_digest = record.get("state_digest")
+        state_value_digest = record.get("state_value_digest")
         state_matches = None
         if state_digest is not None and reference_state is not None:
             state_matches = state_digest == reference_state
             state_controls.append(key)
+        state_value_matches = None
+        if (
+            state_value_digest is not None
+            and reference_value_state is not None
+        ):
+            state_value_matches = state_value_digest == reference_value_state
         tokens_per_s = record.get("tokens_per_s")
         rows.append(
             {
@@ -280,10 +305,13 @@ def build_summary(
                 "peak_mem_decode_gb": record.get("peak_mem_decode_gb"),
                 "output_max_abs_diff": output_diff,
                 "output_diff_reference": record.get("output_diff_reference"),
+                "output_comparable": output_comparable,
                 "output_ok": output_ok,
                 "state_present": state_digest is not None,
                 "state_digest": state_digest,
                 "state_matches_reference": state_matches,
+                "state_value_digest": state_value_digest,
+                "state_value_matches_reference": state_value_matches,
                 "logical_cache_bytes": record.get("logical_cache_bytes"),
                 "profile": record.get("profile"),
                 "hotspot": hotspot_from_profile(record.get("profile"), "decode"),
@@ -365,6 +393,7 @@ def build_summary(
         ],
         "state_reference_control": reference_state_control,
         "state_controls": state_controls,
+        "output_controls": [row["control"] for row in output_checks],
         "profile_hotspot": profile_hotspot,
         "profile_hotspots_by_control": {
             row["control"]: row["hotspot"] for row in rows
@@ -420,13 +449,18 @@ def render_markdown(summary: Dict[str, object]) -> str:
         "reference control.",
         "",
         "| control | backend | steps | tokens | ms/step | tokens/s | "
-        "× vs dense | × vs dual | peak mem (GB) | max diff | state match |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
+        "× vs dense | × vs dual | peak mem (GB) | max diff | "
+        "state (struct) | state (values) |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+        ":---: | :---: |",
     ]
     for row in summary["rows"]:
+        diff_text = _fmt(row["output_max_abs_diff"], ".3e")
+        if not row.get("output_comparable", True) and row["output_max_abs_diff"] is not None:
+            diff_text = f"{diff_text} (info)"
         lines.append(
             "| {control} | {backend} | {steps} | {tokens} | {ms} | {tps} | "
-            "{sd} | {sl} | {mem} | {diff} | {state} |".format(
+            "{sd} | {sl} | {mem} | {diff} | {state} | {values} |".format(
                 control=row["control"],
                 backend=row["backend"] or "-",
                 steps=_fmt(row["timed_steps"]),
@@ -436,10 +470,19 @@ def render_markdown(summary: Dict[str, object]) -> str:
                 sd=_fmt(row["speedup_vs_dense"], ".2f"),
                 sl=_fmt(row["speedup_vs_logical"], ".2f"),
                 mem=_fmt(row["peak_mem_gb"], ".3f"),
-                diff=_fmt(row["output_max_abs_diff"], ".3e"),
+                diff=diff_text,
                 state=_fmt(row["state_matches_reference"]),
+                values=_fmt(row.get("state_value_matches_reference")),
             )
         )
+    lines += [
+        "",
+        "`kivi_default` uses no protection slots, so its diff against the "
+        "protected dense reference is informational and excluded from the "
+        "output-equivalence gate. `state (struct)` compares logical layout / "
+        "schedule strictly; `state (values)` is a tensor-byte digest and may "
+        "drift under fp16 rounding in a teacher-forced loop.",
+    ]
 
     lines += [
         "",
@@ -559,8 +602,10 @@ def write_summary_csv(summary: Dict[str, object], path: Union[str, Path]) -> Pat
         "speedup_vs_logical",
         "peak_mem_gb",
         "output_max_abs_diff",
+        "output_comparable",
         "output_ok",
         "state_matches_reference",
+        "state_value_matches_reference",
         "hotspot_section",
         "hotspot_fraction",
     ]
@@ -580,8 +625,12 @@ def write_summary_csv(summary: Dict[str, object], path: Union[str, Path]) -> Pat
                     "speedup_vs_logical": row["speedup_vs_logical"],
                     "peak_mem_gb": row["peak_mem_gb"],
                     "output_max_abs_diff": row["output_max_abs_diff"],
+                    "output_comparable": row.get("output_comparable"),
                     "output_ok": row["output_ok"],
                     "state_matches_reference": row["state_matches_reference"],
+                    "state_value_matches_reference": row.get(
+                        "state_value_matches_reference"
+                    ),
                     "hotspot_section": (
                         row["hotspot"]["section"] if row["hotspot"] else None
                     ),

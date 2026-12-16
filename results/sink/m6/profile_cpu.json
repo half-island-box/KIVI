@@ -34,19 +34,22 @@
       "timed_steps": 64,
       "tokens": 64,
       "output_length": 578,
-      "seconds": 0.02357983309775591,
-      "ms_per_step": 0.3684348921524361,
-      "tokens_per_s": 2714.183757564038,
+      "seconds": 0.018725832924246788,
+      "ms_per_step": 0.29259113944135606,
+      "tokens_per_s": 3417.7384930702237,
       "speedup_vs_dense": 1.0,
-      "speedup_vs_logical": 2.391185285409931,
+      "speedup_vs_logical": 2.723708378944144,
       "peak_mem_gb": null,
       "peak_mem_decode_gb": null,
       "output_max_abs_diff": 0.0,
       "output_diff_reference": "dense_dequant",
+      "output_comparable": true,
       "output_ok": true,
       "state_present": false,
       "state_digest": null,
       "state_matches_reference": null,
+      "state_value_digest": null,
+      "state_value_matches_reference": null,
       "logical_cache_bytes": null,
       "profile": {
         "schema_version": 1,
@@ -82,21 +85,21 @@
           },
           "decode": {
             "sections_seconds": {
-              "attention": 0.003585414495319128,
+              "attention": 0.002846501301974058,
               "score_update": 0.0,
-              "index_maintenance": 0.0001561224926263094,
-              "quantize_dequantize": 0.0063370466232299805,
-              "python_overhead": 0.0021321221720427275
+              "index_maintenance": 0.00010854215361177921,
+              "quantize_dequantize": 0.00515841506421566,
+              "python_overhead": 0.0015651285648345947
             },
             "fractions": {
-              "attention": 0.29362876798217213,
+              "attention": 0.2941029798133066,
               "score_update": 0.0,
-              "index_maintenance": 0.012785705871390109,
-              "quantize_dequantize": 0.5189746387910957,
-              "python_overhead": 0.17461088735534205
+              "index_maintenance": 0.011214669317185807,
+              "quantize_dequantize": 0.5329719120267246,
+              "python_overhead": 0.16171043884278305
             },
-            "forward_seconds": 0.012210705783218145,
-            "measured_seconds": 0.010078583611175418,
+            "forward_seconds": 0.009678587084636092,
+            "measured_seconds": 0.008113458519801497,
             "forward_calls": 34,
             "forward_tokens": 34,
             "steps": 32,
@@ -108,9 +111,9 @@
       "hotspot": {
         "phase": "decode",
         "section": "quantize_dequantize",
-        "seconds": 0.0063370466232299805,
-        "fraction": 0.5189746387910957,
-        "forward_seconds": 0.012210705783218145
+        "seconds": 0.00515841506421566,
+        "fraction": 0.5329719120267246,
+        "forward_seconds": 0.009678587084636092
       },
       "prefill_profile": {
         "schema_version": 1,
@@ -124,21 +127,21 @@
         "phases": {
           "prefill": {
             "sections_seconds": {
-              "attention": 0.0026835829485207796,
-              "score_update": 0.00020883302204310894,
+              "attention": 0.0020458330400288105,
+              "score_update": 0.00015341700054705143,
               "index_maintenance": 0.0,
-              "quantize_dequantize": 0.0007607920560985804,
-              "python_overhead": 0.0012400420382618904
+              "quantize_dequantize": 0.0006841251160949469,
+              "python_overhead": 0.0010264997836202383
             },
             "fractions": {
-              "attention": 0.548425466288174,
-              "score_update": 0.04267777433654152,
+              "attention": 0.5232476923869388,
+              "score_update": 0.03923833956071015,
               "index_maintenance": 0.0,
-              "quantize_dequantize": 0.15547786154483825,
-              "python_overhead": 0.2534188978304462
+              "quantize_dequantize": 0.17497365684131608,
+              "python_overhead": 0.262540311211035
             },
-            "forward_seconds": 0.004893250064924359,
-            "measured_seconds": 0.003653208026662469,
+            "forward_seconds": 0.003909874940291047,
+            "measured_seconds": 0.002883375156670809,
             "forward_calls": 1,
             "forward_tokens": 512,
             "steps": 1,
@@ -172,9 +175,9 @@
       "prefill_hotspot": {
         "phase": "prefill",
         "section": "attention",
-        "seconds": 0.0026835829485207796,
-        "fraction": 0.548425466288174,
-        "forward_seconds": 0.004893250064924359
+        "seconds": 0.0020458330400288105,
+        "fraction": 0.5232476923869388,
+        "forward_seconds": 0.003909874940291047
       },
       "profile_steps": 32
     },
@@ -186,19 +189,22 @@
       "timed_steps": 64,
       "tokens": 64,
       "output_length": 578,
-      "seconds": 0.056383749935775995,
-      "ms_per_step": 0.8809960927464999,
-      "tokens_per_s": 1135.0788138940618,
-      "speedup_vs_dense": 0.41820264038157373,
+      "seconds": 0.05100370803847909,
+      "ms_per_step": 0.7969329381012358,
+      "tokens_per_s": 1254.8107277164245,
+      "speedup_vs_dense": 0.36714650060578585,
       "speedup_vs_logical": 1.0,
       "peak_mem_gb": null,
       "peak_mem_decode_gb": null,
       "output_max_abs_diff": 2.2351741790771484e-08,
       "output_diff_reference": "dense_dequant",
+      "output_comparable": true,
       "output_ok": true,
       "state_present": true,
-      "state_digest": "dc6d73b26d9fd9c1",
+      "state_digest": "d0e666ef7e31ea23",
       "state_matches_reference": true,
+      "state_value_digest": "dc6d73b26d9fd9c1",
+      "state_value_matches_reference": true,
       "logical_cache_bytes": 272400,
       "profile": {
         "schema_version": 1,
@@ -234,21 +240,21 @@
           },
           "decode": {
             "sections_seconds": {
-              "attention": 0.007861956488341093,
+              "attention": 0.011356918141245842,
               "score_update": 0.0,
-              "index_maintenance": 0.00025228760205209255,
-              "quantize_dequantize": 0.019694418413564563,
-              "python_overhead": 0.001851875800639391
+              "index_maintenance": 0.0003088314551860094,
+              "quantize_dequantize": 0.023054629797115922,
+              "python_overhead": 0.0029296185821294785
             },
             "fractions": {
-              "attention": 0.26506452470967307,
+              "attention": 0.30164458836312996,
               "score_update": 0.0,
-              "index_maintenance": 0.008505833557747334,
-              "quantize_dequantize": 0.6639939643479799,
-              "python_overhead": 0.06243567738459978
+              "index_maintenance": 0.008202695133888759,
+              "quantize_dequantize": 0.6123407977872862,
+              "python_overhead": 0.07781191871569497
             },
-            "forward_seconds": 0.02966053830459714,
-            "measured_seconds": 0.02780866250395775,
+            "forward_seconds": 0.03764999797567725,
+            "measured_seconds": 0.03472037939354777,
             "forward_calls": 34,
             "forward_tokens": 34,
             "steps": 32,
@@ -260,9 +266,9 @@
       "hotspot": {
         "phase": "decode",
         "section": "quantize_dequantize",
-        "seconds": 0.019694418413564563,
-        "fraction": 0.6639939643479799,
-        "forward_seconds": 0.02966053830459714
+        "seconds": 0.023054629797115922,
+        "fraction": 0.6123407977872862,
+        "forward_seconds": 0.03764999797567725
       },
       "prefill_profile": {
         "schema_version": 1,
@@ -276,21 +282,21 @@
         "phases": {
           "prefill": {
             "sections_seconds": {
-              "attention": 0.002028707880526781,
-              "score_update": 0.00017441692762076855,
+              "attention": 0.0021008329931646585,
+              "score_update": 0.0001489170826971531,
               "index_maintenance": 0.0,
-              "quantize_dequantize": 0.002123416867107153,
-              "python_overhead": 0.0008868742734193802
+              "quantize_dequantize": 0.001661958172917366,
+              "python_overhead": 0.0008948326576501131
             },
             "fractions": {
-              "attention": 0.3891321737032584,
-              "score_update": 0.0334554022425791,
+              "attention": 0.4370779390131804,
+              "score_update": 0.03098217316697746,
               "index_maintenance": 0.0,
-              "quantize_dequantize": 0.4072985712270277,
-              "python_overhead": 0.1701138528271348
+              "quantize_dequantize": 0.34577010895596655,
+              "python_overhead": 0.18616977886387556
             },
-            "forward_seconds": 0.005213415948674083,
-            "measured_seconds": 0.004326541675254703,
+            "forward_seconds": 0.004806540906429291,
+            "measured_seconds": 0.003911708248779178,
             "forward_calls": 1,
             "forward_tokens": 512,
             "steps": 1,
@@ -323,10 +329,10 @@
       },
       "prefill_hotspot": {
         "phase": "prefill",
-        "section": "quantize_dequantize",
-        "seconds": 0.002123416867107153,
-        "fraction": 0.4072985712270277,
-        "forward_seconds": 0.005213415948674083
+        "section": "attention",
+        "seconds": 0.0021008329931646585,
+        "fraction": 0.4370779390131804,
+        "forward_seconds": 0.004806540906429291
       },
       "profile_steps": 32
     },
@@ -338,19 +344,22 @@
       "timed_steps": 64,
       "tokens": 64,
       "output_length": 578,
-      "seconds": 0.07277849991805851,
-      "ms_per_step": 1.1371640612196643,
-      "tokens_per_s": 879.380587289622,
-      "speedup_vs_dense": 0.32399449183899776,
-      "speedup_vs_logical": 0.7747308614392794,
+      "seconds": 0.07042425009422004,
+      "ms_per_step": 1.1003789077221882,
+      "tokens_per_s": 908.7778700429882,
+      "speedup_vs_dense": 0.2659003524949665,
+      "speedup_vs_logical": 0.7242350180547417,
       "peak_mem_gb": null,
       "peak_mem_decode_gb": null,
       "output_max_abs_diff": 2.2351741790771484e-08,
       "output_diff_reference": "dense_dequant",
+      "output_comparable": true,
       "output_ok": true,
       "state_present": true,
-      "state_digest": "dc6d73b26d9fd9c1",
+      "state_digest": "d0e666ef7e31ea23",
       "state_matches_reference": true,
+      "state_value_digest": "dc6d73b26d9fd9c1",
+      "state_value_matches_reference": true,
       "logical_cache_bytes": 272400,
       "profile": {
         "schema_version": 1,
@@ -386,21 +395,21 @@
           },
           "decode": {
             "sections_seconds": {
-              "attention": 0.026579583063721657,
+              "attention": 0.025245420169085264,
               "score_update": 0.0,
-              "index_maintenance": 0.00636100210249424,
-              "quantize_dequantize": 0.003268040018156171,
-              "python_overhead": 0.0017215420957654715
+              "index_maintenance": 0.005875214468687773,
+              "quantize_dequantize": 0.0029479614458978176,
+              "python_overhead": 0.001637530978769064
             },
             "fractions": {
-              "attention": 0.7007504835772314,
+              "attention": 0.7070332810091154,
               "score_update": 0.0,
-              "index_maintenance": 0.1677029804670868,
-              "quantize_dequantize": 0.08615938848937026,
-              "python_overhead": 0.045387147466311645
+              "index_maintenance": 0.16454359383233258,
+              "quantize_dequantize": 0.0825617810843127,
+              "python_overhead": 0.04586134407423929
             },
-            "forward_seconds": 0.03793016728013754,
-            "measured_seconds": 0.03620862518437207,
+            "forward_seconds": 0.03570612706243992,
+            "measured_seconds": 0.034068596083670855,
             "forward_calls": 34,
             "forward_tokens": 34,
             "steps": 32,
@@ -412,9 +421,9 @@
       "hotspot": {
         "phase": "decode",
         "section": "attention",
-        "seconds": 0.026579583063721657,
-        "fraction": 0.7007504835772314,
-        "forward_seconds": 0.03793016728013754
+        "seconds": 0.025245420169085264,
+        "fraction": 0.7070332810091154,
+        "forward_seconds": 0.03570612706243992
       },
       "prefill_profile": {
         "schema_version": 1,
@@ -428,21 +437,21 @@
         "phases": {
           "prefill": {
             "sections_seconds": {
-              "attention": 0.0019838749431073666,
-              "score_update": 0.00013145804405212402,
+              "attention": 0.001989583019167185,
+              "score_update": 0.00011308398097753525,
               "index_maintenance": 0.0,
-              "quantize_dequantize": 0.00197683391161263,
-              "python_overhead": 0.0008855410851538181
+              "quantize_dequantize": 0.001670708181336522,
+              "python_overhead": 0.0008601667359471321
             },
             "fractions": {
-              "attention": 0.3985518936654609,
-              "score_update": 0.02640935235185141,
+              "attention": 0.42938707680266497,
+              "score_update": 0.024405515908291837,
               "index_maintenance": 0.0,
-              "quantize_dequantize": 0.39713738089824485,
-              "python_overhead": 0.17790137308444282
+              "quantize_dequantize": 0.36056826745268095,
+              "python_overhead": 0.18563913983636227
             },
-            "forward_seconds": 0.004977707983925939,
-            "measured_seconds": 0.0040921668987721205,
+            "forward_seconds": 0.004633541917428374,
+            "measured_seconds": 0.003773375181481242,
             "forward_calls": 1,
             "forward_tokens": 512,
             "steps": 1,
@@ -476,9 +485,9 @@
       "prefill_hotspot": {
         "phase": "prefill",
         "section": "attention",
-        "seconds": 0.0019838749431073666,
-        "fraction": 0.3985518936654609,
-        "forward_seconds": 0.004977707983925939
+        "seconds": 0.001989583019167185,
+        "fraction": 0.42938707680266497,
+        "forward_seconds": 0.004633541917428374
       },
       "profile_steps": 32
     }
@@ -491,34 +500,39 @@
     "logical_dual_pool",
     "segmented_kernel"
   ],
+  "output_controls": [
+    "dense_dequant",
+    "logical_dual_pool",
+    "segmented_kernel"
+  ],
   "profile_hotspot": {
     "phase": "decode",
     "section": "attention",
-    "seconds": 0.026579583063721657,
-    "fraction": 0.7007504835772314,
-    "forward_seconds": 0.03793016728013754
+    "seconds": 0.025245420169085264,
+    "fraction": 0.7070332810091154,
+    "forward_seconds": 0.03570612706243992
   },
   "profile_hotspots_by_control": {
     "dense_dequant": {
       "phase": "decode",
       "section": "quantize_dequantize",
-      "seconds": 0.0063370466232299805,
-      "fraction": 0.5189746387910957,
-      "forward_seconds": 0.012210705783218145
+      "seconds": 0.00515841506421566,
+      "fraction": 0.5329719120267246,
+      "forward_seconds": 0.009678587084636092
     },
     "logical_dual_pool": {
       "phase": "decode",
       "section": "quantize_dequantize",
-      "seconds": 0.019694418413564563,
-      "fraction": 0.6639939643479799,
-      "forward_seconds": 0.02966053830459714
+      "seconds": 0.023054629797115922,
+      "fraction": 0.6123407977872862,
+      "forward_seconds": 0.03764999797567725
     },
     "segmented_kernel": {
       "phase": "decode",
       "section": "attention",
-      "seconds": 0.026579583063721657,
-      "fraction": 0.7007504835772314,
-      "forward_seconds": 0.03793016728013754
+      "seconds": 0.025245420169085264,
+      "fraction": 0.7070332810091154,
+      "forward_seconds": 0.03570612706243992
     }
   },
   "kernel_backend": "torch",
