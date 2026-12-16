@@ -156,6 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
+    parser.add_argument("--decode_kernel", default=None,
+                        choices=("torch", "triton"),
+                        help="M6 fused segmented decode kernel (requires --dual_pool)")
 
     parser.add_argument("--tasks", default=",".join(DEFAULT_TASKS))
     parser.add_argument("--max_samples", type=int, default=None)
@@ -349,6 +352,8 @@ def main(argv=None) -> int:
             "tasks": tasks,
             "max_samples": args.max_samples,
         }
+        if getattr(args, "decode_kernel", None) is not None:
+            meta["decode_kernel"] = args.decode_kernel
         try:
             load_or_write_meta(
                 str(pred_dir / "run_meta.json"), meta, resume=args.resume

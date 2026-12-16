@@ -129,6 +129,7 @@ def build_layer_options(
     seed: int = 0,
     static_positions: Optional[Sequence[Sequence[int]]] = None,
     dual_pool: bool = False,
+    decode_kernel: Optional[str] = None,
     residual_side: str = "v",
 ) -> List[LayerOptions]:
     """Build one :class:`LayerOptions` per layer for a static M4 row.
@@ -170,6 +171,7 @@ def build_layer_options(
             static_positions=positions,
             prefill_chunk=prefill_chunk,
             dual_pool=dual_pool,
+            decode_kernel=decode_kernel,
             residual_side=residual_side,
         )
         option.validate()
@@ -185,6 +187,7 @@ def no_plan_options(
     prefill_chunk: int = 0,
     seed: int = 0,
     dual_pool: bool = False,
+    decode_kernel: Optional[str] = None,
 ) -> List[LayerOptions]:
     """Zero-budget options for the plan-less ``kivi_default`` reference."""
     if isinstance(mode, str):
@@ -198,6 +201,7 @@ def no_plan_options(
             seed=seed + layer,
             prefill_chunk=prefill_chunk,
             dual_pool=dual_pool,
+            decode_kernel=decode_kernel,
         ).validate()
         for layer in range(num_layers)
     ]

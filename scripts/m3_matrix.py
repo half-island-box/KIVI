@@ -145,6 +145,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "use 256-512 for 4k LongBench/NIAH runs)")
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
+    parser.add_argument("--decode_kernel", default=None,
+                        choices=("torch", "triton"),
+                        help="M6 fused segmented decode kernel (requires --dual_pool)")
 
     parser.add_argument("--calibration_jsonl", default=None)
     parser.add_argument("--longbench_task", default="narrativeqa")
@@ -257,9 +260,13 @@ def _options_for_spec(
     from kivi_sink.prototype import LayerOptions
 
     dual_pool = bool(getattr(args, "dual_pool", False))
+    decode_kernel = getattr(args, "decode_kernel", None)
     if spec.special == "kivi_default":
         return [
-            LayerOptions(budget=0, dual_pool=dual_pool) for _ in range(num_layers)
+            LayerOptions(
+                budget=0, dual_pool=dual_pool, decode_kernel=decode_kernel
+            )
+            for _ in range(num_layers)
         ]
     if spec.special == "all_prefill":
         return [
@@ -271,6 +278,7 @@ def _options_for_spec(
                 seed=seed + layer,
                 prefill_chunk=args.prefill_chunk,
                 dual_pool=dual_pool,
+                decode_kernel=decode_kernel,
                 residual_side="none",
             )
             for layer in range(num_layers)
@@ -290,6 +298,7 @@ def _options_for_spec(
                 seed=seed + layer,
                 prefill_chunk=args.prefill_chunk,
                 dual_pool=dual_pool,
+                decode_kernel=decode_kernel,
                 residual_side="none",
             )
             for layer in range(num_layers)
@@ -316,6 +325,7 @@ def _options_for_spec(
             static_positions=positions,
             prefill_chunk=args.prefill_chunk,
             dual_pool=dual_pool,
+            decode_kernel=decode_kernel,
             residual_side=getattr(args, "residual_side", "v"),
         )
         option.validate()
@@ -598,6 +608,7 @@ _MATCH_FIELDS = (
     "score_mode",
     "prefill_chunk",
     "dual_pool",
+    "decode_kernel",
     "a_l_json",
     "static_selection_json",
     "a_l_fingerprint",
@@ -925,6 +936,7 @@ def main(argv=None) -> int:
                         "score_mode": args.score_mode,
                         "prefill_chunk": args.prefill_chunk,
                         "dual_pool": bool(getattr(args, "dual_pool", False)),
+                        "decode_kernel": getattr(args, "decode_kernel", None),
                         "a_l_json": args.a_l_json,
                         "static_selection_json": args.static_selection_json,
                         "a_l_fingerprint": args.a_l_fingerprint,

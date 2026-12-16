@@ -146,6 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefix_key", default=None)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
+    parser.add_argument("--decode_kernel", default=None,
+                        choices=("torch", "triton"),
+                        help="M6 fused segmented decode kernel (requires --dual_pool)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--data_source", default=None, choices=(None, "modelscope", "hf"))
     parser.add_argument("--data_dir", default=None)
@@ -208,6 +211,7 @@ def _options_for_method(method: str, plan, args, num_layers: int, static_positio
         prefill_chunk=args.prefill_chunk,
         selection_offset=spec.selection_offset,
         dual_pool=getattr(args, "dual_pool", False),
+        decode_kernel=getattr(args, "decode_kernel", None),
         residual_side=getattr(args, "residual_side", "v"),
     )
     return matrix._options_for_spec(
@@ -394,6 +398,9 @@ def main(argv=None) -> int:
         "tasks": tasks,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if getattr(args, "decode_kernel", None) is not None:
+        meta["decode_kernel"] = args.decode_kernel
+
     from utils.resume import load_or_write_meta, read_valid_jsonl_count
 
     meta_path = pred_dir / "run_meta.json"

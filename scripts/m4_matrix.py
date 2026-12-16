@@ -143,6 +143,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefill_chunk", type=int, default=512)
     parser.add_argument("--dual_pool", action="store_true",
                         help="use the M5 logical dual-pool cache + segmented attention")
+    parser.add_argument("--decode_kernel", default=None,
+                        choices=("torch", "triton"),
+                        help="M6 fused segmented decode kernel (requires --dual_pool)")
     parser.add_argument("--seed", type=int, default=0)
 
     parser.add_argument("--fp16_json", default=None,
@@ -228,6 +231,7 @@ def _options_for_mode(mode, plan, args, num_layers):
             prefill_chunk=args.prefill_chunk,
             seed=args.seed,
             dual_pool=getattr(args, "dual_pool", False),
+            decode_kernel=getattr(args, "decode_kernel", None),
         )
     return build_layer_options(
         plan,
@@ -237,6 +241,7 @@ def _options_for_mode(mode, plan, args, num_layers):
         selection="attention",
         seed=args.seed,
         dual_pool=getattr(args, "dual_pool", False),
+        decode_kernel=getattr(args, "decode_kernel", None),
         residual_side=getattr(args, "residual_side", "v"),
     )
 
@@ -271,6 +276,7 @@ _MATCH_FIELDS = (
     "decode_reorder_every",
     "plan_fingerprint",
     "dual_pool",
+    "decode_kernel",
     "prefix_key",
 )
 
@@ -580,6 +586,7 @@ def main(argv=None) -> int:
                     "decode_score_decay": args.decode_score_decay,
                     "decode_reorder_every": args.decode_reorder_every,
                     "dual_pool": bool(getattr(args, "dual_pool", False)),
+                    "decode_kernel": getattr(args, "decode_kernel", None),
                     "plan_fingerprint": fingerprint,
                     "prefix_key": (
                         args.prefix_entry.key
@@ -623,6 +630,7 @@ def main(argv=None) -> int:
                 "decode_length": args.decode_length,
                 "windows": args.windows,
                 "dual_pool": bool(getattr(args, "dual_pool", False)),
+                "decode_kernel": getattr(args, "decode_kernel", None),
             },
             "plan": plan.to_dict(),
             "plan_fingerprint": fingerprint,
