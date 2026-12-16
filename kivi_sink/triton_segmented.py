@@ -213,7 +213,7 @@ if HAS_TRITON:  # pragma: no cover - requires Triton/CUDA to run
         out = acc * tl.sum(inv_l, axis=0)
         tl.store(
             out_ptr + pid * out_stride_h + offs_d * out_stride_d,
-            out.to(out_ptr.dtype.element_ty),
+            out,
             mask=mask_d,
         )
 
@@ -261,7 +261,10 @@ def triton_segmented_attention(
         float(head_dim) ** -0.5 if scale is None else float(scale)
     )
 
-    output = torch.empty_like(query)
+    # Compute in float32 and cast in the wrapper, matching the torch reference.
+    output = torch.empty(
+        query.shape, dtype=torch.float32, device=query.device
+    )
     block_d = triton.next_power_of_2(head_dim)
 
     # Make the small FP tensors contiguous; the (large) K code slice keeps its

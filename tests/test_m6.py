@@ -432,20 +432,18 @@ class FusedKernelTest(unittest.TestCase):
         attention = _StubAttention(num_kv_heads=2, num_heads=4, head_dim=16)
         device = torch.device("cuda")
         attention = attention.to(device=device, dtype=torch.float16)
-        cache, _, generator = _cache(
-            attention=attention,
-            seq_len=40,
-            protected=(0, 1, 5, 17, 25),
-            seed=1,
-        )
-        # _cache builds float32 tensors; rebuild on CUDA via prefill instead.
+        # Generate on CPU with an explicit CPU generator, then move to CUDA:
+        # torch.Generator() defaults to CPU and cannot back a CUDA randn call.
         key = torch.randn(
             (1, attention.num_key_value_heads, 40, attention.head_dim),
             generator=torch.Generator().manual_seed(2),
-            device=device,
-            dtype=torch.float16,
-        )
-        value = torch.randn_like(key)
+            dtype=torch.float32,
+        ).to(device=device, dtype=torch.float16)
+        value = torch.randn(
+            (1, attention.num_key_value_heads, 40, attention.head_dim),
+            generator=torch.Generator().manual_seed(3),
+            dtype=torch.float32,
+        ).to(device=device, dtype=torch.float16)
         cache = DualPoolCache.from_prefill(
             key,
             value,
@@ -457,10 +455,9 @@ class FusedKernelTest(unittest.TestCase):
         )
         query = torch.randn(
             (1, attention.num_heads, 1, attention.head_dim),
-            generator=torch.Generator().manual_seed(3),
-            device=device,
-            dtype=torch.float16,
-        )
+            generator=torch.Generator().manual_seed(4),
+            dtype=torch.float32,
+        ).to(device=device, dtype=torch.float16)
         reference = fused_decode_attention(query, cache, kernel="torch")
         result = fused_decode_attention(query, cache, kernel="triton")
         self.assertEqual(result.shape, reference.shape)
