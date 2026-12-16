@@ -1,0 +1,10 @@
+{
+    "lcc": 61.06,
+    "samsum": 43.72,
+    "triviaqa": 90.34,
+    "qmsum": 21.38,
+    "qasper": 41.76,
+    "repobench-p": 52.96,
+    "trec": 68.5,
+    "multi_news": 27.09
+}
