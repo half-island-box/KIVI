@@ -1,0 +1,4 @@
+control,backend,timed_steps,tokens,ms_per_step,tokens_per_s,speedup_vs_dense,speedup_vs_logical,peak_mem_gb,output_max_abs_diff,output_ok,state_matches_reference,hotspot_section,hotspot_fraction
+dense_dequant,torch,64,64,0.3684348921524361,2714.183757564038,1.0,2.391185285409931,,0.0,True,,quantize_dequantize,0.5189746387910957
+logical_dual_pool,torch,64,64,0.8809960927464999,1135.0788138940618,0.41820264038157373,1.0,,2.2351741790771484e-08,True,True,quantize_dequantize,0.6639939643479799
+segmented_kernel,torch,64,64,1.1371640612196643,879.380587289622,0.32399449183899776,0.7747308614392794,,2.2351741790771484e-08,True,True,attention,0.7007504835772314
