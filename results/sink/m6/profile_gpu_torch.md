@@ -37,10 +37,10 @@ All rows use the same output length, decode step count and timed token count; `m
 
 | control | backend | steps | tokens | ms/step | tokens/s | × vs dense | × vs dual | peak mem (GB) | max diff | state match |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| kivi_default | cuda_kivi | 128 | 128 | 121.246 | 8.2 | 0.86 | 1.60 | 15.355 | 2.315e+00 | - |
-| dense_dequant | torch | 128 | 128 | 104.225 | 9.6 | 1.00 | 1.86 | 15.450 | 0.000e+00 | - |
-| logical_dual_pool | torch | 128 | 128 | 194.238 | 5.1 | 0.54 | 1.00 | 15.491 | 4.297e-02 | yes |
-| segmented_kernel | torch | 128 | 128 | 463.552 | 2.2 | 0.22 | 0.42 | 15.480 | 3.320e-02 | no |
+| kivi_default | cuda_kivi | 128 | 128 | 77.705 | 12.9 | 1.11 | 2.21 | 15.355 | 2.315e+00 | - |
+| dense_dequant | torch | 128 | 128 | 86.495 | 11.6 | 1.00 | 1.98 | 15.450 | 0.000e+00 | - |
+| logical_dual_pool | torch | 128 | 128 | 171.463 | 5.8 | 0.50 | 1.00 | 15.491 | 4.297e-02 | yes |
+| segmented_kernel | torch | 128 | 128 | 440.529 | 2.3 | 0.20 | 0.39 | 15.480 | 3.320e-02 | no |
 
 ## Section profile (decode)
 
@@ -48,45 +48,45 @@ Section shares are measured with the profiling pass; absolute latency above come
 
 | control | section | seconds | ms/step | fraction | hotspot |
 | --- | --- | ---: | ---: | ---: | :---: |
-| dense_dequant | attention | 0.3918 | 12.2452 | 0.140 |  |
+| dense_dequant | attention | 0.3720 | 11.6260 | 0.142 |  |
 | dense_dequant | score_update | 0.0000 | 0.0000 | 0.000 |  |
-| dense_dequant | index_maintenance | 0.0646 | 2.0175 | 0.023 |  |
-| dense_dequant | quantize_dequantize | 1.2827 | 40.0836 | 0.458 | * |
-| dense_dequant | python_overhead | 1.0617 | 33.1789 | 0.379 |  |
-| logical_dual_pool | attention | 2.1279 | 66.4961 | 0.344 |  |
+| dense_dequant | index_maintenance | 0.0631 | 1.9723 | 0.024 |  |
+| dense_dequant | quantize_dequantize | 1.1914 | 37.2326 | 0.454 | * |
+| dense_dequant | python_overhead | 0.9987 | 31.2085 | 0.380 |  |
+| logical_dual_pool | attention | 1.9560 | 61.1261 | 0.343 |  |
 | logical_dual_pool | score_update | 0.0000 | 0.0000 | 0.000 |  |
-| logical_dual_pool | index_maintenance | 0.1152 | 3.5985 | 0.019 |  |
-| logical_dual_pool | quantize_dequantize | 2.7827 | 86.9602 | 0.450 | * |
-| logical_dual_pool | python_overhead | 1.1556 | 36.1117 | 0.187 |  |
-| segmented_kernel | attention | 9.1380 | 285.5626 | 0.661 | * |
+| logical_dual_pool | index_maintenance | 0.1095 | 3.4224 | 0.019 |  |
+| logical_dual_pool | quantize_dequantize | 2.5724 | 80.3873 | 0.451 | * |
+| logical_dual_pool | python_overhead | 1.0695 | 33.4223 | 0.187 |  |
+| segmented_kernel | attention | 8.8383 | 276.1982 | 0.661 | * |
 | segmented_kernel | score_update | 0.0000 | 0.0000 | 0.000 |  |
-| segmented_kernel | index_maintenance | 2.4529 | 76.6530 | 0.178 |  |
-| segmented_kernel | quantize_dequantize | 1.1254 | 35.1675 | 0.081 |  |
-| segmented_kernel | python_overhead | 1.1011 | 34.4080 | 0.080 |  |
+| segmented_kernel | index_maintenance | 2.3674 | 73.9828 | 0.177 |  |
+| segmented_kernel | quantize_dequantize | 1.0884 | 34.0132 | 0.081 |  |
+| segmented_kernel | python_overhead | 1.0758 | 33.6188 | 0.080 |  |
 
 ## Section profile (prefill)
 
 | control | section | seconds | fraction | hotspot |
 | --- | --- | ---: | ---: | :---: |
-| dense_dequant | attention | 0.0215 | 0.128 |  |
-| dense_dequant | score_update | 0.0436 | 0.261 |  |
+| dense_dequant | attention | 0.0207 | 0.147 |  |
+| dense_dequant | score_update | 0.0344 | 0.245 |  |
 | dense_dequant | index_maintenance | 0.0000 | 0.000 |  |
-| dense_dequant | quantize_dequantize | 0.0442 | 0.264 |  |
-| dense_dequant | python_overhead | 0.0580 | 0.347 | * |
-| logical_dual_pool | attention | 0.0211 | 0.061 |  |
-| logical_dual_pool | score_update | 0.0403 | 0.116 |  |
+| dense_dequant | quantize_dequantize | 0.0364 | 0.259 |  |
+| dense_dequant | python_overhead | 0.0489 | 0.348 | * |
+| logical_dual_pool | attention | 0.0204 | 0.066 |  |
+| logical_dual_pool | score_update | 0.0348 | 0.113 |  |
 | logical_dual_pool | index_maintenance | 0.0000 | 0.000 |  |
-| logical_dual_pool | quantize_dequantize | 0.2310 | 0.666 | * |
-| logical_dual_pool | python_overhead | 0.0542 | 0.157 |  |
-| segmented_kernel | attention | 0.0203 | 0.063 |  |
-| segmented_kernel | score_update | 0.0367 | 0.113 |  |
+| logical_dual_pool | quantize_dequantize | 0.2057 | 0.667 | * |
+| logical_dual_pool | python_overhead | 0.0473 | 0.153 |  |
+| segmented_kernel | attention | 0.0203 | 0.066 |  |
+| segmented_kernel | score_update | 0.0349 | 0.114 |  |
 | segmented_kernel | index_maintenance | 0.0000 | 0.000 |  |
-| segmented_kernel | quantize_dequantize | 0.2196 | 0.677 | * |
-| segmented_kernel | python_overhead | 0.0478 | 0.147 |  |
+| segmented_kernel | quantize_dequantize | 0.2054 | 0.668 | * |
+| segmented_kernel | python_overhead | 0.0468 | 0.152 |  |
 
 ## Acceptance checks
 
-- Profile hotspot: **attention** (66.1% of attention-forward time; 9.1380 s)
+- Profile hotspot: **attention** (66.1% of attention-forward time; 8.8383 s)
 - [x] profile_hotspot_identified
 - [x] same_output_length
 - [x] same_timed_tokens
