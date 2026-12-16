@@ -45,6 +45,8 @@ from kivi_sink.attention_stats import (
 )
 from kivi_sink.dual_pool_cache import DualPoolCache
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
+from kivi_sink.kernel_attention import fused_decode_attention
+from kivi_sink.profiling import profile_section
 from kivi_sink.segmented_attention import segmented_attention
 from kivi_sink.selection import (
     residual_upper_bound,
@@ -95,10 +97,22 @@ class LayerOptions:
     # recent window as separate segments and merge them with segmented
     # attention.  Off by default so M3/M4 numerics are untouched.
     dual_pool: bool = False
+    # M6 fused segmented decode kernel: read the dual-pool cache directly
+    # ("torch" chunked reference, or "triton" on GPU) instead of rebuilding
+    # dense segments through DualPoolCache.segments().  Requires dual_pool.
+    decode_kernel: Optional[str] = None
 
     def validate(self) -> "LayerOptions":
         if not isinstance(self.dual_pool, bool):
             raise ValueError(f"dual_pool must be a bool, got {self.dual_pool!r}")
+        if self.decode_kernel is not None:
+            if self.decode_kernel not in ("torch", "triton"):
+                raise ValueError(
+                    "decode_kernel must be None, 'torch' or 'triton', got "
+                    f"{self.decode_kernel!r}"
+                )
+            if not self.dual_pool:
+                raise ValueError("decode_kernel requires dual_pool=True")
         if self.budget < 0:
             raise ValueError(f"budget must be >= 0, got {self.budget}")
         if self.force_prefix < 0:
@@ -663,6 +677,12 @@ def fake_quant_attention_forward(
 ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[Tuple]]:
     """Drop-in replacement for ``LlamaAttention_KIVI.forward``."""
     batch, query_len, _ = hidden_states.size()
+    profiler = getattr(self, "m6_profiler", None)
+    if profiler is not None:
+        profiler.begin_forward(
+            "prefill" if past_key_value is None else "decode",
+            tokens=batch * query_len,
+        )
     query_raw, key_raw, value_raw = _project(self, hidden_states)
 
     query = query_raw.view(
@@ -695,32 +715,35 @@ def fake_quant_attention_forward(
         prefill_chunk = options.prefill_chunk if options is not None else 0
 
         # 拿到attention输出，以及[B, T]，代表每个token被多少注意力质量打到
-        output, attention_scores = _prefill_attend(
-            query,
-            key_rep,
-            value_rep,
-            attention_mask,
-            query_fraction,
-            prefill_chunk,
-        )
+        with profile_section(profiler, "attention"):
+            output, attention_scores = _prefill_attend(
+                query,
+                key_rep,
+                value_rep,
+                attention_mask,
+                query_fraction,
+                prefill_chunk,
+            )
         # 在线选保护的token
-        selection = _select_for_layer(self, options, attention_scores, key, value)
-        _record_stats(self, options, attention_scores, key, value)
+        with profile_section(profiler, "score_update"):
+            selection = _select_for_layer(self, options, attention_scores, key, value)
+            _record_stats(self, options, attention_scores, key, value)
         self.m2_last_selection = selection
         # 建立cache
-        cache = _prefill_cache(self, key, value, selection)
-        # M5: build the logical dual-pool cache from the same prefill tensors.
-        self.m5_cache = None
-        if options is not None and options.dual_pool:
-            self.m5_cache = DualPoolCache.from_prefill(
-                key,
-                value,
-                selection,
-                group_size=int(self.group_size),
-                k_bits=int(self.k_bits),
-                v_bits=int(self.v_bits),
-                residual_length=int(self.residual_length),
-            )
+        with profile_section(profiler, "quantize_dequantize"):
+            cache = _prefill_cache(self, key, value, selection)
+            # M5: build the logical dual-pool cache from the same prefill tensors.
+            self.m5_cache = None
+            if options is not None and options.dual_pool:
+                self.m5_cache = DualPoolCache.from_prefill(
+                    key,
+                    value,
+                    selection,
+                    group_size=int(self.group_size),
+                    k_bits=int(self.k_bits),
+                    v_bits=int(self.v_bits),
+                    residual_length=int(self.residual_length),
+                )
     # decode分支
     else:
         (
@@ -735,54 +758,71 @@ def fake_quant_attention_forward(
             _,
         ) = past_key_value
         dual_cache = getattr(self, "m5_cache", None)
-        if dual_cache is not None:
-            # Append before reading: the dense KIVI path also lets the new token
-            # attend as FP before finalize_step() quantises it.
-            dual_cache.append(key, value)
-            if int(dual_cache.length) != int(kv_seq_len):
-                raise RuntimeError(
-                    f"M5 dual-pool cache length {dual_cache.length} does not "
-                    f"match kv_seq_len {kv_seq_len}; the cache is out of sync"
-                )
-        key_full = (
-            key if key_full is None else torch.cat([key_full, key], dim=2)
+        with profile_section(profiler, "index_maintenance"):
+            if dual_cache is not None:
+                # Append before reading: the dense KIVI path also lets the new token
+                # attend as FP before finalize_step() quantises it.
+                dual_cache.append(key, value)
+                if int(dual_cache.length) != int(kv_seq_len):
+                    raise RuntimeError(
+                        f"M5 dual-pool cache length {dual_cache.length} does not "
+                        f"match kv_seq_len {kv_seq_len}; the cache is out of sync"
+                    )
+            key_full = (
+                key if key_full is None else torch.cat([key_full, key], dim=2)
+            )
+            value_full = (
+                value if value_full is None else torch.cat([value_full, value], dim=2)
+            )
+        decode_kernel = (
+            getattr(options, "decode_kernel", None) if options is not None else None
         )
-        value_full = (
-            value if value_full is None else torch.cat([value_full, value], dim=2)
-        )
-        if dual_cache is not None:
-            segments = dual_cache.segments()
-            output, _ = segmented_attention(
+        if dual_cache is not None and decode_kernel:
+            output = fused_decode_attention(
                 query,
-                segments.k_fp,
-                segments.v_fp,
-                segments.k_quant,
-                segments.v_quant,
-                causal=False,
+                dual_cache,
+                kernel=decode_kernel,
                 attention_mask=attention_mask,
-                return_probabilities=False,
-                key_length=int(kv_seq_len),
+                profiler=profiler,
             )
+        elif dual_cache is not None:
+            with profile_section(profiler, "quantize_dequantize"):
+                segments = dual_cache.segments()
+            with profile_section(profiler, "attention"):
+                output, _ = segmented_attention(
+                    query,
+                    segments.k_fp,
+                    segments.v_fp,
+                    segments.k_quant,
+                    segments.v_quant,
+                    causal=False,
+                    attention_mask=attention_mask,
+                    return_probabilities=False,
+                    key_length=int(kv_seq_len),
+                )
         else:
-            key_read = _read_cache(
-                key_quant, key_full, key_prot, protect_idx, protect_mask
-            )
-            value_read = _read_cache(
-                value_quant, value_full, value_prot, protect_idx, protect_mask
-            )
-            output, _ = _attend(
-                query,
-                repeat_kv(key_read, num_groups),
-                repeat_kv(value_read, num_groups),
-                attention_mask,
-                causal=False,
-            )
+            with profile_section(profiler, "quantize_dequantize"):
+                key_read = _read_cache(
+                    key_quant, key_full, key_prot, protect_idx, protect_mask
+                )
+                value_read = _read_cache(
+                    value_quant, value_full, value_prot, protect_idx, protect_mask
+                )
+            with profile_section(profiler, "attention"):
+                output, _ = _attend(
+                    query,
+                    repeat_kv(key_read, num_groups),
+                    repeat_kv(value_read, num_groups),
+                    attention_mask,
+                    causal=False,
+                )
         # 更新调度
-        key_quant, key_full, value_quant, value_full = _update_decode_cache(
-            self, key_quant, key_full, value_quant, value_full
-        )
-        if dual_cache is not None:
-            dual_cache.finalize_step()
+        with profile_section(profiler, "quantize_dequantize"):
+            key_quant, key_full, value_quant, value_full = _update_decode_cache(
+                self, key_quant, key_full, value_quant, value_full
+            )
+            if dual_cache is not None:
+                dual_cache.finalize_step()
         cache = (
             key_quant,
             key_full,
@@ -807,6 +847,8 @@ def fake_quant_attention_forward(
         output = sum(F.linear(output[i], slices[i]) for i in range(pretraining_tp))
     else:
         output = self.o_proj(output)
+    if profiler is not None:
+        profiler.end_forward()
     return output, None, cache if use_cache else None
 
 
