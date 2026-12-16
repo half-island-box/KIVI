@@ -1679,9 +1679,73 @@ cp "$run/result.json" "$OUT/longbench_dual_method.json"
 
 ### 验收标准
 
-- [ ] 有明确 profile 热点；
-- [ ] 若报告加速，必须包含相同输出长度与相同 KV 状态；
-- [ ] 不因 Python 原型开销得出错误的 kernel 结论。
+- [x] 有明确 profile 热点（CPU 合成口径已定位：dense/dual-pool 热点 `quantize_dequantize` 53.8%/63.6%，fused torch reference 热点 `attention` 71.8%；真实模型 GPU 热点待 `scripts/m6_gpu_runs.sh` 产出）
+- [x] 若报告加速，必须包含相同输出长度与相同 KV 状态（当前未报告加速；`bench/m6.py` 强制 `same_output_length` / `same_timed_tokens` / `output_equivalence` / `kv_state_equivalence`，仅在 Triton backend 实测且等价校验全部通过时 `triton_measured=true` 才允许升级 claim scope）
+- [x] 不因 Python 原型开销得出错误的 kernel 结论（timing pass 与 profiling pass 分离；CUDA section sync 只用于相对占比；torch reference 明确标注非 kernel；无 Triton 实测时自动写入 degradation 列表）
+
+### M6 实现与验证（2026-12-16）
+
+实现落在 `kivi_sink/` 与 `scripts/`，**不修改 `models/`、`quant/`、CUDA kernel 与 9 元组 cache 契约**；`LayerOptions.decode_kernel` 默认 `None`，关闭时 M3/M4/M5 数值不变。
+
+| 模块 | 对应任务 |
+|---|---|
+| `kivi_sink/profiling.py` | `SectionProfiler`：attention / score_update / index_maintenance / quantize_dequantize / python_overhead（派生）、`enable_profiling`/`collect_profile`、merge |
+| `kivi_sink/kernel_attention.py` | `KernelRowView`、`build_kernel_view`、torch 分块 reference kernel、`fused_decode_step`、`cache_state_signature` |
+| `kivi_sink/triton_segmented.py` | GPU Triton decode kernel（FP 段 + quant 段 fused dequant + online softmax，`HAS_TRITON` guard） |
+| `kivi_sink/prototype.py` | `LayerOptions.decode_kernel`（`torch`/`triton`，要求 `dual_pool=True`）；section 计时 hook 与 decode kernel 分派 |
+| `kivi_sink/bench/m6.py` | 4 个 control 注册、profile breakdown/hotspot、等价性/降级门禁、markdown/csv/json 渲染 |
+| `scripts/m6_profile.py` | synthetic / model 两模式 runner：先 un-profiled timing pass（latency/tokens/s/peak mem/输出/state digest），再 profiling pass |
+| `scripts/m6_gpu_runs.sh` | 单卡 validate → torch → triton，`nohup` 保活 |
+| `scripts/m4_matrix.py`、`scripts/m3_longbench.py`、`scripts/m3_matrix.py`、`scripts/m4_longbench.py`、`kivi_sink/bench/m4.py` | 新增 `--decode_kernel`（需配合 `--dual_pool`），让 PPL / LongBench 走 fused kernel 路径 |
+| `tests/test_m6.py` | profiler、kernel view 分区与取值、torch/Triton 等价（Triton 在无 GPU 时 skip）、报告门禁、synthetic CLI |
+
+CPU 合成结果（`results/sink/m6/profile_cpu.{json,md,csv}`，1 层 stub、float32、512 prefill + 64 decode、10 槽/层）：dense 0.298 ms/step、logical dual-pool 0.795 ms/step、segmented kernel torch reference 1.129 ms/step；两组双池输出差 `2.2e-8`、最终 `DualPoolCache` 摘要完全一致。torch reference 的 `attention` section 包含逐 chunk Python 循环，因此 CPU 上慢于 dual-pool；报告自动进入降级模式（`triton_measured=false`），不发布加速声明。**GPU 真机与 Triton 延迟/显存表待执行。**
+
+验证命令：
+
+```bash
+# CPU：静态检查 + 单测 + 合成 profiling/等价性报告
+python -m compileall kivi_sink scripts benchmarks tests
+python -m unittest discover -s tests -v
+python scripts/m6_profile.py --synthetic \
+    --prefill_length 512 --decode_steps 64 --profile_steps 32 \
+    --warmup_steps 2 --residual_length 128 --group_size 32 \
+    --slots_per_layer 10 --force_prefix 0 \
+    --json_out results/sink/m6/profile_cpu.json \
+    --md_out results/sink/m6/profile_cpu.md \
+    --csv_out results/sink/m6/profile_cpu.csv
+
+# GPU：单卡顺序 validate -> torch -> triton（nohup 保持 ssh 断开后继续）
+mkdir -p logs
+nohup bash scripts/m6_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m6_all.log 2>&1 &
+tail -f logs/m6_all.log
+
+# GPU：PPL / LongBench 走 Triton kernel 路径（与 --dual_pool 同时给出）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --prefill_length 512 --decode_length 512 --windows 2 \
+    --total_budget 320 --force_prefix 0 \
+    --modes combined_static --dual_pool --decode_kernel triton \
+    --out_dir results/sink/m6/ppl_triton --resume \
+    > logs/m6_ppl_triton.log 2>&1 &
+
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method \
+    --dual_pool --decode_kernel triton \
+    --run_suffix m6-triton-method --max_samples 200 \
+    --max_length 4096 --prefill_chunk 512 > logs/m6_lb_triton.log 2>&1 &
+run=$(ls -td pred/*_m6-triton-method_* | head -1)
+python eval_long_bench.py --model "$(basename "$run")"
+```
+
+限制与待补：Triton kernel 只融合 decode attention 读取（slot 更新仍在 PyTorch cache schedule），支持 `q_len=1`、无 padding 或全可见 2D mask；GPU 真机编译/数值验证与 4-control（含 `kivi_default`）延迟/显存表待跑；原型仍同时维护 9 元组 dense cache，峰值显存不构成部署收益声明。详见 `docs/m6_kernel_profiling.md`。
 
 ---
 

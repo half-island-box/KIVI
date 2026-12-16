@@ -128,7 +128,7 @@ B_l      = fp + P_l + R
 | M4 decode 延迟量化 | **收口** | 负结果归档，代码移出主链路 |
 | **M4.5（新）** | 未开始 | 前缀登记表 + residual-aware 选择 + `(R, P)` 等字节实验 |
 | M5 dual-pool cache | 完成 | 三段结构不变；`DynamicOverlay` 停用；账本分列 `R` 与 `P`；标准 GPU 验证通过（PPL +0.0015，LongBench −0.09） |
-| M6 kernel 原型 | 未开始 | 无结构性变化 |
+| M6 kernel 原型 | 实现完成（CPU 合成验证；GPU/Triton 待跑） | 新增 section profiler 与 compact fused decode kernel（`decode_kernel` 默认关闭；torch reference + Triton），未改变精度链路 |
 
 ### 4.1 M4.5 的具体工作项
 
@@ -354,6 +354,12 @@ python scripts/e4_residual_window.py \
 
 ---
 
+### M6：Profiling 与 fused decode kernel 原型（2026-12-16）
+
+`kivi_sink/profiling.py` 提供按 `prefill`/`decode` 分 phase 的 section profiler（attention / score_update / index_maintenance / quantize_dequantize / 派生 python_overhead）。`scripts/m6_profile.py` 对每个 control 先跑未挂 profiler 的 timing pass（latency、tokens/s、CUDA peak memory、输出差与 `DualPoolCache` state digest），再跑 separate profiling pass（避免 CUDA sync 放大延迟）。`kivi_sink/kernel_attention.py` 的 `KernelRowView` 直接从 M5 compact 存储构造联合 FP 段与 quant 段，不重建长度 `T` 的稠密读张量；torch 分块 reference 与 M5 `segmented_attention` 数值对齐；`kivi_sink/triton_segmented.py` 提供 GPU Triton decode kernel（可选 import）。`LayerOptions.decode_kernel` 默认 `None`，`--decode_kernel` 已接入 PPL/LongBench runner（需配合 `--dual_pool`）。
+
+CPU 合成结果（`results/sink/m6/profile_cpu.md`）：dense 0.298 / dual-pool 0.795 / segmented kernel torch reference 1.129 ms/step；输出差 `2.2e-8`，两组双池 final state digest 相同；decode 热点 dense/dual 为 `quantize_dequantize`（53.8%/63.6%），torch reference 为 `attention`（71.8%，含逐 chunk Python 循环）。因为未测 Triton backend，报告按 roadmap 降级口径输出，不声称加速；GPU 真机与 Triton 延迟/显存表待补（`bash scripts/m6_gpu_runs.sh`，nohup 保活）。详见 `docs/m6_kernel_profiling.md`。
+
 ## 5.1 推荐执行顺序与门禁
 
 | # | 动作 | 依赖 | 门禁（通过条件） |
@@ -365,7 +371,7 @@ python scripts/e4_residual_window.py \
 | 4 | E2 `(R, P)` 等字节（GPU；`scripts/e2_equal_byte.py` 已实现，默认 uniform） | 无 | **完成（2026-12-09）**：B=64/128 等字节改善 0.307/0.342；64 token/层即反超 `R=1024`；B=128 内部最优很平 |
 | 5 | E4 长任务对照（GPU） | 无 | **点估计完成（2026-12-10）**：`R=1024` 未超过保护（+0.21 / −0.05，符号检验不显著）；严格 margin=0 非劣未通过，需登记 margin（建议 1.0）或补样本 |
 | 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证** | 代码改造 5 | **完成（2026-12-10）**：同 plan PPL dual 7.0557 vs dense 7.0542（+0.0015，0.02%）；LongBench 200 条均值 50.85 vs 50.94（−0.09，CI 跨 0）；账本分列 `R`/`P`；E5 `R` 扫描通过 |
-| 7 | **M6** kernel 原型 | 6 | 见 roadmap M6 验收标准 |
+| 7 | **M6** kernel 原型 | 6 | **实现完成（2026-12-16）**：CPU 合成口径 hotspot/等价性/state digest 通过（`results/sink/m6/profile_cpu.*`）；torch reference 慢于 dual-pool 且不发布加速声明；GPU 真机与 Triton 延迟/显存表待 `scripts/m6_gpu_runs.sh` 执行 |
 
 要点：
 

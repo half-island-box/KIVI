@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Project status (2026-12-10):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M3 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection, main matrix). M4 (decode-time delayed quantization) is **closed with an interpretable negative result**: PPL, GSM8K and the 200-sample `multi_news` sweep all show no measurable gain, including an explicit 16/32/64 observation-window sweep; the per-sample paired test is 6/6 negative at −0.23 ROUGE-L (p=0.43, CI [−0.47, +0.01]). The project focus has therefore shifted to a **fixed FP-budget split**: `B_l = fp + P_l + R`, with an automatically detected model-level prefix `fp`, a layer-heterogeneous sink budget `P_l`, and the near/far trade-off against KIVI's residual window `R` (stage **M4.5**, E0–E5 complete). M5's logical dual-pool cache passes the standard GPU validation: same-plan PPL is 7.0557 vs dense fake-quant 7.0542 (+0.02%), and 200-sample LongBench is within −0.09 of the aligned fake-quant slice. All accuracy runs use fake-quant prototypes; no memory or latency claims yet. See the [pivot note](docs/project_pivot.md), the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md), the [M4 notes](docs/m4_decode_policy.md) and the [M5 notes](docs/m5_dual_pool_cache.md).
+> **Project status (2026-12-16):** SinkBudget is a research fork of [KIVI](https://github.com/jy-yuan/KIVI). M0–M3 are complete on Llama-3.1-8B (baselines, calibration, fake-quant protection, main matrix). M4 (decode-time delayed quantization) is **closed with an interpretable negative result**: PPL, GSM8K and the 200-sample `multi_news` sweep all show no measurable gain, including an explicit 16/32/64 observation-window sweep; the per-sample paired test is 6/6 negative at −0.23 ROUGE-L (p=0.43, CI [−0.47, +0.01]). The project focus has therefore shifted to a **fixed FP-budget split**: `B_l = fp + P_l + R`, with an automatically detected model-level prefix `fp`, a layer-heterogeneous sink budget `P_l`, and the near/far trade-off against KIVI's residual window `R` (stage **M4.5**, E0–E5 complete). M5's logical dual-pool cache passes the standard GPU validation: same-plan PPL is 7.0557 vs dense fake-quant 7.0542 (+0.02%), and 200-sample LongBench is within −0.09 of the aligned fake-quant slice. All accuracy runs use fake-quant prototypes; no memory or latency claims yet. M6 adds the efficiency layer: a two-pass section profiler (attention / score update / index maintenance / quantize-dequantize / Python overhead) and a fused segmented decode kernel prototype with a CPU/GPU torch reference plus an optional Triton GPU kernel; the CPU synthetic profiling report passes, while GPU/Triton measurements remain to be run (see the [M6 notes](docs/m6_kernel_profiling.md)). See the [pivot note](docs/project_pivot.md), the [roadmap](docs/kv_cache_sink_protection_roadmap.md), the [M0 baseline record](docs/m0_llama_baseline.md), the [M2 notes](docs/m2_fake_quant_protection.md), the [M3 notes](docs/m3_main_matrix.md), the [M4 notes](docs/m4_decode_policy.md), the [M5 notes](docs/m5_dual_pool_cache.md) and the [M6 notes](docs/m6_kernel_profiling.md).
 
 ## Overview
 
@@ -72,7 +72,7 @@ Design constraints:
 | M4 | Decode-time delayed quantization and dynamic-slot simulation | **Closed with an interpretable negative result** — no measurable gain in PPL / GSM8K / multi_news across obs windows 16/32/64 |
 | M4.5 | FP-budget split and automatic prefix detection | Done — `B_l = fp + P_l + R`; E0 overlap (V 46.56% at `R=128`), E1 prefix regression (4/4), E2 equal-byte grid, E4 `R=1024` control (tie), E5 `R` scan, registry/stage-3 online validation |
 | M5 | Logical dual-pool cache and segmented attention | Done — CPU correctness/partition/accounting and E5 `R=32/128/256` scan pass; standard GPU validation: same-plan PPL 7.0557 vs dense 7.0542 (+0.02%), LongBench 200/task mean 50.85 vs aligned fake-quant 50.94 (−0.09); no memory/latency claim (prototype) |
-| M6 | Efficiency systematization and kernel prototype | Not started |
+| M6 | Efficiency systematization and kernel prototype | Implemented — section profiler, compact fused decode kernel (torch reference + Triton kernel), 4-control report and equivalence/state gates; CPU synthetic report passes (`results/sink/m6/profile_cpu.*`); GPU/Triton measurement commands provided and pending |
 | M7 | Ablations, paper, and reproducibility package | Not started |
 
 M0.2 is settled: **L1** was confirmed with the user — M1–M5 run on `Llama-3.1-8B-Instruct` as the only model, Qwen2.5 is deferred to M5.5, and the `Llama-2-7b` MHA regression was paused on 2026-11-26. M0.1/M0.3 are partially done: the static check passes, the Llama configs and `scripts/m0_baseline.py` are in place, and the Llama-3.1-8B LongBench baselines (FP16 51.32 / KIVI-2bit 50.73 / KIVI-4bit 51.18) have been predicted and scored and frozen as **`baseline_v1`** — see the [M0 Llama baseline record](docs/m0_llama_baseline.md) for the per-task numbers and caveats. Still open: the example scripts, peak-memory measurement, and a re-run with three repeats (`baseline_v2`).
@@ -913,6 +913,106 @@ Outputs: `results/sink/m5/validate.json`, `results/sink/m5/ppl/{matrix.json,plan
 
 Standard GPU result (2026-12-10, Llama-3.1-8B, 2-bit, `R=128`, `fp=0`, `B=320`, plan `de3a3ab60a7b89ac`): the same-plan dense / dual PPL at 8×2048 is **7.05423 / 7.05570** (Δ **+0.00147**, +0.02%; fp16 6.9165); the dual run is 2.48× slower (939 s vs 379 s, pure-PyTorch prototype). On LongBench (200 samples/task) the dual-pool mean is **50.85** vs **50.94** for the aligned first-200 `m3-method` slice (Δ **−0.09**; paired 1600 samples: mean −0.090, 95% CI [−0.221, +0.023], sign test p=0.116; only `multi_news` is nominally p=0.040). The current-code dense PPL baseline is 7.0542 rather than the M3-era 7.0635 (−0.0093), attributed to the residual-aware selection interval fix. See [results/sink/m5/standard/](results/sink/m5/standard/) and the [results note](docs/sink_protection_results.md).
 
+### M6 efficiency profiling and fused segmented decode kernel (prototype)
+
+M6 profiles the decode/prefill path and prototypes a fused decode kernel that reads the M5 compact cache storage directly instead of rebuilding dense `[length]` segments:
+
+```mermaid
+flowchart LR
+    CACHE["DualPoolCache<br/>quant codes + FP pool<br/>+ recent window"] --> VIEW["kernel_attention.py<br/>KernelRowView<br/>FP segment + compact quant segment"]
+    VIEW --> TORCH["torch reference<br/>chunked dequant +<br/>online softmax"]
+    VIEW --> TRITON["triton_segmented.py<br/>fused dequant +<br/>online softmax (GPU)"]
+    PROT["prototype.py<br/>LayerOptions.decode_kernel<br/>(requires dual_pool=True)"] --> VIEW
+    PROT --> PROF["profiling.py<br/>SectionProfiler<br/>attention / score_update /<br/>index_maintenance /<br/>quantize_dequantize /<br/>python_overhead"]
+    PROF --> PROF_RUN["scripts/m6_profile.py<br/>timing pass + profiling pass"]
+    TORCH --> PROF_RUN
+    TRITON --> PROF_RUN
+    PROF_RUN --> REPORT["bench/m6.py<br/>latency / tokens/s / peak mem<br/>profile.json/.csv/.md"]
+    REPORT --> PPL["m4_matrix.py --dual_pool<br/>--decode_kernel triton (PPL)"]
+    REPORT --> LB["m3_longbench.py --dual_pool<br/>--decode_kernel triton (LongBench)"]
+```
+
+Control groups (same output length, timed token count and KV state): `kivi_default` (native KIVI path, end-to-end metrics only), `dense_dequant` (M2 dense fake-quant), `logical_dual_pool` (M5 `segments()` + `segmented_attention`), `segmented_kernel` (M6 compact read; `--kernel_backend torch|triton`). The torch reference is **not** a CUDA kernel: with no Triton measurement the report records the roadmap's degraded mode (profiling hotspot + logical dual-pool correctness + theoretical accounting) and never claims a speedup.
+
+CPU checks (no GPU or model weights):
+
+```bash
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+python -m unittest tests.test_m6 -v
+
+# Synthetic 4-control-equivalent smoke: timing, tokens/s, section profile,
+# output equivalence and KV-state digest (~1 s on CPU).
+python scripts/m6_profile.py --synthetic \
+    --prefill_length 512 --decode_steps 64 --profile_steps 32 \
+    --warmup_steps 2 --residual_length 128 --group_size 32 \
+    --slots_per_layer 10 --force_prefix 0 \
+    --json_out results/sink/m6/profile_cpu.json \
+    --md_out results/sink/m6/profile_cpu.md \
+    --csv_out results/sink/m6/profile_cpu.csv
+```
+
+The CPU synthetic report (`results/sink/m6/profile_cpu.md`, float32 stub, 512 prefill + 64 decode) shows: dense 0.298 ms/step, logical dual-pool 0.795 ms/step, segmented kernel (torch reference) 1.129 ms/step; max output diff 2.2e-8 and identical final `DualPoolCache` digests for both dual-pool rows. Decode hotspots differ by implementation: `quantize_dequantize` 53.8%/63.6% for dense/dual-pool vs `attention` 71.8% for the torch reference (its chunked Python loop), which is why the torch backend is never used for a speedup claim.
+
+GPU model benchmark, detached from ssh with `nohup` (single 24GB card, serial stages):
+
+```bash
+mkdir -p logs
+# validate (unit tests incl. Triton equivalence on GPU) -> torch -> triton
+nohup bash scripts/m6_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m6_all.log 2>&1 &
+tail -f logs/m6_all.log
+
+# Individual stages: validate | torch | triton
+bash scripts/m6_gpu_runs.sh 4 LLM-Research/Meta-Llama-3.1-8B-Instruct triton
+```
+
+Direct runner invocation (same as the script for the Triton backend):
+
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m6_profile.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --group_size 32 --residual_length 128 \
+    --prefill_length 512 --decode_steps 128 --profile_steps 32 \
+    --slots_per_layer 10 --force_prefix 0 \
+    --kernel_backend triton \
+    --json_out results/sink/m6/profile_gpu.json \
+    --md_out results/sink/m6/profile_gpu.md \
+    --csv_out results/sink/m6/profile_gpu.csv \
+    > logs/m6_profile.log 2>&1 &
+```
+
+Accuracy regression with the fused kernel path (existing PPL and LongBench runners accept `--decode_kernel torch|triton`, which requires `--dual_pool`; default `None` keeps prior behaviour identical):
+
+```bash
+# PPL (512 prefill + 512 decode smoke; then score/LongBench)
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --prefill_length 512 --decode_length 512 --windows 2 \
+    --total_budget 320 --force_prefix 0 \
+    --modes combined_static --dual_pool --decode_kernel triton \
+    --out_dir results/sink/m6/ppl_triton --resume \
+    > logs/m6_ppl_triton.log 2>&1 &
+
+# LongBench (200 samples/task, then the unchanged M0 scorer)
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 4 --k_bits 2 --v_bits 2 --method method \
+    --dual_pool --decode_kernel triton \
+    --run_suffix m6-triton-method --max_samples 200 \
+    --max_length 4096 --prefill_chunk 512 > logs/m6_lb_triton.log 2>&1 &
+run=$(ls -td pred/*_m6-triton-method_* | head -1)
+python eval_long_bench.py --model "$(basename "$run")"
+```
+
+Outputs: `results/sink/m6/profile_{cpu,gpu}.{json,md,csv}`; GPU jobs land in `logs/m6_*.log`. See the [M6 notes](docs/m6_kernel_profiling.md) (Chinese) for the section definitions, `KernelRowView` contract, Triton limitations and pending GPU checklist.
+
 ## Repository layout
 
 ```text
@@ -920,18 +1020,19 @@ models/        KIVI implementations for Llama and Mistral (*_kivi.py)
 quant/         Triton quantization/packing + CUDA extension (kivi_gemv)
 utils/         argument parsing and data helpers
 config/        model paths, max lengths, and LongBench prompts
-scripts/       M0-M5 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
+scripts/       M0-M6 runners: m0_baseline.py, m2_oracle.py, m3_matrix.py,
                m3_longbench.py, niah_eval.py, m3_summary.py,
                m4_matrix.py, m4_longbench.py, m4_simulate.py,
-               m5_validate.py, m3_gpu_runs.sh, m4_gpu_runs.sh, m5_gpu_runs.sh;
+               m5_validate.py, m6_profile.py, m3_gpu_runs.sh,
+               m4_gpu_runs.sh, m5_gpu_runs.sh, m6_gpu_runs.sh;
                M4.5: prefix_overlap.py (E0), e1_prefix_regression.py (E1),
                e2_equal_byte.py (E2)
 benchmarks/    M4 long-output GSM8K benchmark
 kivi_sink/     M1 calibration + M2 prototype + M3 matrix/NIAH + M4.5 prefix
                registry/runtime + M5 dual-pool cache/segmented attention/
-               memory accounting
-tests/         unit tests for kivi_sink and the M2-M5 / M4.5 runners (CPU only)
-docs/          research plan, roadmap, M0-M5 notes, code walkthrough
+               memory accounting + M6 profiling/kernel_attention/triton_segmented
+tests/         unit tests for kivi_sink and the M2-M6 / M4.5 runners (CPU only)
+docs/          research plan, roadmap, M0-M6 notes, code walkthrough
 example.py, long_context_example.py, mem_spd_test.py
 pred_long_bench.py, eval_long_bench.py, metrics.py
 ```
@@ -955,6 +1056,8 @@ Accuracy and efficiency will be compared under identical model, tokenization, ge
 - [M2 fake-quant protection notes (Chinese)](docs/m2_fake_quant_protection.md) — fake-quant contract, budget plan, online selection, oracle PPL runner, acceptance status.
 - [M3 main-matrix notes (Chinese)](docs/m3_main_matrix.md) — frozen matrix, multi-seed rules, static top-k ablation, LongBench/NIAH runners, GPU checklist.
 - [M4 decode-policy notes (Chinese)](docs/m4_decode_policy.md) — observation window, dynamic slots, one-way rules, threshold/rank policies, counters, CPU/GPU commands and limitations. **Closed as a negative result on 2026-12-08.**
+- [M5 dual-pool notes (Chinese)](docs/m5_dual_pool_cache.md) — three-segment cache, segmented attention, logical memory ledger and validation commands.
+- [M6 profiling and kernel notes (Chinese)](docs/m6_kernel_profiling.md) — section profiler, fused segmented decode kernel (torch reference + Triton), control groups, equivalence gates, CPU results and GPU commands.
 - [Project pivot note (Chinese)](docs/project_pivot.md) — why the focus moved from decode-time delayed quantization to the fixed FP-budget split, the updated four-stage pipeline, the staged migration plan and the benchmarks still to run.
 - [Code walkthrough (Chinese)](docs/KIVI_项目结构与代码链路分析.md) — cache state machine, kernel layout, and extension points.
 - [LongBench results](docs/long_bench.md) — upstream KIVI results for LongChat and Mistral.

@@ -662,3 +662,38 @@ batch=8、最终长度 2559、32 层汇总：
 
 - M5 标准口径验证通过：同 plan PPL 差 0.0015（0.02%），LongBench 200 条对齐均值 −0.09（CI 跨 0），partition / 账本 / 空 overlay 检查通过。
 - 待补：当前代码的 200 条 LongBench dual-off 对照（隔离代码版本，现有 `m3-method` 为旧口径）；>2k decode 稳定性与显存增长曲线。
+
+---
+
+## M6：Profiling 与 fused decode kernel 原型（2026-12-16，CPU 合成口径）
+
+**数据**：`results/sink/m6/profile_cpu.{json,md,csv}`；`scripts/m6_profile.py --synthetic --prefill_length 512 --decode_steps 64 --profile_steps 32 --residual_length 128 --group_size 32 --slots_per_layer 10 --force_prefix 0`。
+**配置**：单层 stub（8 query heads / 2 KV heads / head_dim 64）、float32、KIVI 2-bit、`group_size=32`、`R=128`、prefill 512 + decode 64（warmup 2）、每层 10 个散落槽、attention 在线选择。
+
+### 1. 四/三对照延迟与等价性（synthetic，仅 torch backend）
+
+| control | ms/step | tokens/s | 相对 dense | 相对 dual | max diff | KV state |
+| --- | ---: | ---: | ---: | ---: | ---: | :---: |
+| dense_dequant | 0.298 | 3355.4 | 1.00× | 2.67× | 0 | - |
+| logical_dual_pool | 0.795 | 1257.6 | 0.37× | 1.00× | 2.2e-8 | ref |
+| segmented_kernel (torch) | 1.129 | 885.8 | 0.26× | 0.70× | 2.2e-8 | 一致 |
+
+- 两条双池路径（logical dual-pool 与 fused torch reference）`DualPoolCache` 最终摘要完全一致（positions / codes / scale / min / FP values / recent 全部逐 tensor SHA-256 一致）；输出差仅 float32 舍入。
+- `kivi_default` 不可在 CPU 合成 stub 下测量；其端到端延迟/显存需在 GPU model 模式（`scripts/m6_gpu_runs.sh`）补齐。
+
+### 2. Decode section 占比（profiling pass，32 步）
+
+| control | attention | index_maintenance | quantize_dequantize | python_overhead | 热点 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| dense_dequant | 28.8% | 1.3% | 53.8% | 16.1% | quantize_dequantize |
+| logical_dual_pool | 28.8% | 1.0% | 63.6% | 6.6% | quantize_dequantize |
+| segmented_kernel (torch) | 71.8% | 15.7% | 7.9% | 4.6% | attention |
+
+判读：M2/M5 路径的 decode 热点在稠密重建/反量化；fused view 把它降到 7.9%，但 torch reference 的逐 chunk Python 循环使 `attention` 占比升到 71.8%（CPU 上慢于 dual-pool）。这正是「不因 Python 原型开销得出错误 kernel 结论」的门禁场景：未测 Triton backend 时报告自动标记 `degraded`（`triton_measured=false`），不发布加速声明。
+
+### 3. 待补
+
+- GPU model 4 对照（`kivi_default` / `dense_dequant` / `logical_dual_pool` / `segmented_kernel`，`torch` 与 `triton` backend）的延迟、tokens/s、CUDA peak memory；
+- Triton kernel 真机编译与数值等价（`tests/test_m6.py::test_triton_matches_torch` 在 CUDA+Triton 环境自动启用，容差 2e-2 fp16）；
+- `--decode_kernel triton` 下的 PPL / LongBench 精度回归；
+- 真实模型的 section 热点将替换本节的 synthetic 口径。
