@@ -1538,7 +1538,7 @@ tests/test_dual_pool.py
 - [x] 多步 decode 后 attention 输出与 dense fake-quant 参考一致（CPU 合成张量，`tests/test_dual_pool.py` + `scripts/m5_validate.py`，decode 误差约 `3e-8`）；
 - [x] 理论显存与实际 tensor 元素数一致（`kivi_sink/memory_accounting.py` + `MemoryAccountingTest`）；
 - [x] E5：`R=32/128/256` 扫描下三段 partition、分段 attention 与账本一致，空 `DynamicOverlay` 为 no-op（2026-12-10，`scripts/m5_validate.py --residual-lengths`）；
-- [ ] 能稳定完成长上下文生成（GPU 命令已给出，待 8B 实机执行）。
+- [x] 能稳定完成长上下文生成（2026-12-10，标准口径 GPU 验证：同 plan PPL dual 7.0557 vs dense 7.0542（+0.0015，0.02%）；LongBench 200 条/任务均值 50.85 vs 对齐 fake-quant 50.94（−0.09，1600 条配对 CI [−0.221,+0.023]，p=0.116）；`results/sink/m5/standard/`）。
 
 ### M5 实现与验证（2026-12-04）
 
@@ -1604,9 +1604,33 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --prefill_chunk 512 > logs/m5_longbench.log 2>&1 &
 run=$(ls -td pred/*_m5-dual-method_* | head -1)
 python eval_long_bench.py --model "$(basename "$run")"
+
+# GPU：标准口径（8×2048 PPL dual on/off + 200 条/任务 LongBench）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID bash -c '
+set -euo pipefail
+GPU=4; MODEL=LLM-Research/Meta-Llama-3.1-8B-Instruct; OUT=results/sink/m5/standard
+mkdir -p logs "$OUT"
+COMMON="--model_name_or_path $MODEL --device $GPU --k_bits 2 --v_bits 2 --group_size 32 --residual_length 128 --a_l_json results/sink/calibration/llama31_both_prefix2.json --fp16_json results/sink/ppl/llama31_fp16.json --prefill_length 512 --decode_length 2048 --windows 8 --total_budget 320 --force_prefix 0 --modes combined_static --resume"
+python scripts/m4_matrix.py $COMMON --dual_pool --out_dir "$OUT/ppl_dual"
+python scripts/m4_matrix.py $COMMON --out_dir "$OUT/ppl_dense"
+python scripts/m3_longbench.py --model_name_or_path "$MODEL" --device "$GPU" \
+    --k_bits 2 --v_bits 2 --group_size 32 --residual_length 128 \
+    --method method --dual_pool --run_suffix m5-dual-method-200 \
+    --max_samples 200 --max_length 4096 --prefill_chunk 512 --resume
+run=$(ls -td pred/*_m5-dual-method-200_* | head -1)
+python eval_long_bench.py --model "$(basename "$run")"
+cp "$run/result.json" "$OUT/longbench_dual_method.json"
+' > logs/m5_standard.log 2>&1 &
 ```
 
-当前状态：CPU 正确性、partition、账本全部通过；4k 合成上下文（4096 prefill + 128 步 decode）float32 decode 误差约 `9.7e-8`、float16 约 `6.1e-5`；E5（2026-12-10）在 `R=32/128/256` 三档全部通过（decode 最大绝对误差 `7.5e-8`，partition/ledger/no-op 均为 true）。GPU 标准口径（8×2048 PPL + 200 条 LongBench）待执行。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
+标准口径结果（2026-12-10，`results/sink/m5/standard/`）：
+
+- **PPL（8×2048）**：dense 7.05423 vs dual 7.05570，Δ +0.00147（+0.02%）；距 fp16 0.13776 / 0.13923；耗时 378.6 s vs 939.1 s（2.48×，原型开销）。
+- **当前 dense 基准 7.0542** 比 M3 记录的 7.0635 低 0.0093（同 plan；差异来自 residual-aware 选择区间修复，M3 的 `selection_offset=2` 对 attention 不生效）。
+- **LongBench 200 条/任务**：M5 dual 均值 50.85 vs `m3-method` 前 200 条 50.94（Δ −0.09）；1600 条配对 Δ −0.090，95% CI [−0.221, +0.023]，符号检验 p=0.116；仅 `multi_news` 名义 p=0.040。`m3-method` 为 12-04 旧代码，纯 dual-pool 对齐证据以 PPL on/off 为准；待补当前代码的 200 条 dual-off 行。
+- **账本**：protected FP 10.49 MB（= metadata×8）、recent FP 133.69 MB、quant codes 1.27 GB（uint8 未打包）、metadata 14.94 MB，合计 1.59 GB；`effective_bits_per_token ≈ 19,389` vs fp16 32,768（约 59%）。9 元组 dense cache 仍同时维护，不能据此声称显存节省。
+
+当前状态：CPU 正确性、partition、账本、E5 `R` 扫描与标准口径 GPU 验证全部通过。M5 完成后进入 **M5.5（Qwen2.5 移植与跨模型复跑）**，详见第 10 节；M5.5 不阻塞 M6/M7 的 Llama 结果整理。
 
 ---
 

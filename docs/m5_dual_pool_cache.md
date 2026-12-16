@@ -251,13 +251,29 @@ python eval_long_bench.py --model "$(basename "$run")"
 - 全仓 `python -m unittest discover -s tests`：456 项通过（5 项 skip）；
 - **E5 `R` 扫描（2026-12-10）**：`R=32/128/256` 三档全部通过。prefill 误差为 0，decode 最大绝对误差 `7.5e-8`；每档的三段 partition 计数闭合（`quant + fp + recent == length`）、账本满足 `fp + quant + metadata == total` 且与真实 tensor 字节一致；零容量 `DynamicOverlay` 与 `dynamic=None` 的四段读出逐元素相同（M4 是否停用不影响数值）。长度 812 时 K 最近窗为 `length % R`（12/44/44），V 为 `min(length, R)`（32/128/256）。产物：`results/sink/m5/e5_residual_scan.json`。
 
-- 真实 8B 模型上的 PPL 与 LongBench 长上下文生成（命令见上）；
+标准口径 GPU 验证（2026-12-10，`results/sink/m5/standard/`；Llama-3.1-8B-Instruct，KIVI 2-bit，group 32，`R=128`，`fp=0`，`B=320`，plan `de3a3ab60a7b89ac`）：
+
+| 项 | dense fake-quant | dual-pool | 差异 |
+| --- | ---: | ---: | ---: |
+| PPL（8×2048，16384 token） | 7.05423 | 7.05570 | **+0.00147 (+0.02%)** |
+| 距 fp16 (6.9165) | 0.13776 | 0.13923 | +0.00147 |
+| 耗时 | 378.6 s | 939.1 s | 2.48× |
+| GPU validate | — | passed（prefill 0 / decode 2.98e-8；partition/ledger/no-op 均为 true） | — |
+
+- 两行同 plan、同 seed、同代码，只差 `dual_pool`；差值来自分段 attention/fp16 累加顺序，量化参数与选择完全相同。
+- 当前 dense 基准是 **7.0542**，比 M3 记录里的 7.0635 低 0.0093：两行 plan 相同，差异来自 12-08 之后的 residual-aware 选择区间修复（M3 的 `selection_offset=2` 对 attention 模式不生效）。
+- LongBench（每任务 200 条，`pred/..._m5-dual-method-200_...`）：M5 dual 均值 **50.85**，`m3-method` 前 200 条为 **50.94**，Δ = **−0.09**。逐样本配对 1600 条：平均差 −0.090，95% CI [−0.221, +0.023]，胜/负/平 = 95/119/1386，符号检验 `p=0.116`；只有 `multi_news` 名义 `p=0.040`（67/94/39），8 任务多重比较后不稳健。注意 `m3-method` 是 12-04 旧代码预测，因此这一对比混杂了代码版本；纯粹的 dual-pool 对齐证据是上表的 PPL on/off。
+- 逻辑账本（batch=8，最终长度 2559，32 层汇总）：protected FP `10,485,760 B`（与 metadata `protected_bytes_total × 8` 一致）、recent FP `133,693,440 B`、quant codes `1,269,563,392 B`、quant scale/min `159,023,104 B`、metadata `14,940,160 B`，合计 `1,587,705,856 B`；bit-packed 理论 payload `317,390,848 B`；`effective_bits_per_token ≈ 19,389`（fp16 为 32,768，约 59%）。
+
+仍待补：
+
+- 当前代码的 200 条 LongBench dual-off 对照，用于把 dual-pool 与代码版本分开（现有 `m3-method` 只能作旧口径参照）；
 - 更长 decode（>2k）下的稳定性与逻辑显存增长曲线；
-- 将 `collect_dual_pool_memory` 的统计写入正式结果表。
+- 正式结果表中的账本展示（PPL record 已写入 `dual_pool_memory`）。
 
 限制：
 
 - 逻辑原型同时维护 9 元组 dense cache，不能据此声称显存节省；
-- uint8 code 未做 bit packing；`theoretical_payload_bytes` 只是 kernel 布局参考；
+- uint8 code 未做 bit packing（比 2-bit 理论值大 4×）；`theoretical_payload_bytes` 只是 kernel 布局参考；
 - 联合分区为计算分组，FP 段内另一侧可能已量化；
-- 动态槽 overlay 会保留一条不再读取的 low-bit code（与 M4 一致）。
+- 动态槽 overlay 已停用；空 overlay 为 no-op，但归档代码仍保留。

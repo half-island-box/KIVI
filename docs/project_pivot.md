@@ -127,7 +127,7 @@ B_l      = fp + P_l + R
 | M3 主矩阵 | 完成 | 无（结果继续作为 prefill 保护主表） |
 | M4 decode 延迟量化 | **收口** | 负结果归档，代码移出主链路 |
 | **M4.5（新）** | 未开始 | 前缀登记表 + residual-aware 选择 + `(R, P)` 等字节实验 |
-| M5 dual-pool cache | 实现中 | 三段结构不变；`DynamicOverlay` 停用；账本分列 `R` 与 `P` |
+| M5 dual-pool cache | 完成 | 三段结构不变；`DynamicOverlay` 停用；账本分列 `R` 与 `P`；标准 GPU 验证通过（PPL +0.0015，LongBench −0.09） |
 | M6 kernel 原型 | 未开始 | 无结构性变化 |
 
 ### 4.1 M4.5 的具体工作项
@@ -340,6 +340,18 @@ python scripts/e4_residual_window.py \
 
 **结果（2026-12-10）**：`--residual-lengths 32,128,256 --seq-len 512 --steps 300 --budget 32` 三档全部通过。prefill 误差为 0，decode 最大绝对误差 `7.5e-8`；每档 `quant + fp + recent == length`、`fp + quant + metadata == total`，零容量 `DynamicOverlay` 与 `dynamic=None` 的四段读出逐元素相同。长度 812 时 K 最近窗为 `length % R`（12/44/44），V 为 `min(length, R)`（32/128/256）。产物：`results/sink/m5/e5_residual_scan.json`、`tests/test_m5_validate.py`。
 
+### M5：标准口径 GPU 验证（2026-12-10）
+
+`results/sink/m5/standard/`；Llama-3.1-8B-Instruct，2-bit，group 32，`R=128`，`fp=0`，`B=320`，plan `de3a3ab60a7b89ac`。
+
+- **PPL（8×2048）**：同 plan、同代码，只差 `dual_pool` → dense **7.05423** vs dual **7.05570**，Δ **+0.00147（+0.02%）**；距 fp16（6.9165）为 0.13776 / 0.13923；耗时 378.6 s vs 939.1 s（2.48×，纯 PyTorch 原型开销）。
+- **当前 dense 基准为 7.0542**，比 M3 记录的 7.0635 低 0.0093：同 plan 下差异来自 12-08 之后的 residual-aware 选择区间修复（M3 的 `selection_offset=2` 对 attention 模式不生效）。
+- **LongBench（200 条/任务）**：M5 dual 均值 **50.85** vs `m3-method` 前 200 条 **50.94**，Δ **−0.09**；1600 条逐样本配对 Δ −0.090，95% CI [−0.221, +0.023]，胜/负/平 95/119/1386，符号检验 `p=0.116`；仅 `multi_news` 名义 `p=0.040`（多重比较后不稳健）。`m3-method` 为 12-04 旧代码，纯 dual-pool 对齐证据仍是上面的 PPL on/off。
+- **账本**：`protected_fp_bytes = 10.49 MB`（= `metadata.protected_bytes_total × 8`）、`recent_fp_bytes = 133.69 MB`、`quant_codes = 1.27 GB`（uint8 未打包）、`metadata = 14.94 MB`，合计 `1.59 GB`；`effective_bits_per_token ≈ 19,389` vs fp16 32,768（约 59%）。9 元组 dense cache 仍同时维护，不能据此声称显存节省。
+- **待补**：当前代码的 200 条 LongBench dual-off 对照（隔离代码版本）；>2k decode 稳定性与显存增长曲线。
+
+产物：`results/sink/m5/standard/`、`pred/Meta-Llama-3.1-8B-Instruct_m5-dual-method-200_4096_2bits_group32_residual128/`。
+
 ---
 
 ## 5.1 推荐执行顺序与门禁
@@ -352,12 +364,12 @@ python scripts/e4_residual_window.py \
 | 3 | E1 前缀检测回归 | 代码改造 2 | **完成**：默认检出 2；去模板/去 BOS 均检出 1（最低档）；4/4 key 互异；bootstrap 1000/1000 |
 | 4 | E2 `(R, P)` 等字节（GPU；`scripts/e2_equal_byte.py` 已实现，默认 uniform） | 无 | **完成（2026-12-09）**：B=64/128 等字节改善 0.307/0.342；64 token/层即反超 `R=1024`；B=128 内部最优很平 |
 | 5 | E4 长任务对照（GPU） | 无 | **点估计完成（2026-12-10）**：`R=1024` 未超过保护（+0.21 / −0.05，符号检验不显著）；严格 margin=0 非劣未通过，需登记 margin（建议 1.0）或补样本 |
-| 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证**（目前已有 smoke：2 窗口 × 512 decode 的 PPL、每任务 5 条的 LongBench，尚未按 8×2048 / 200 条跑） | 代码改造 5 | 三段 cache 的 PPL 与 dense fake-quant 一致，账本分列 `R`/`P` |
+| 6 | M5 对齐 + E5 + **M5 的标准口径 GPU 验证** | 代码改造 5 | **完成（2026-12-10）**：同 plan PPL dual 7.0557 vs dense 7.0542（+0.0015，0.02%）；LongBench 200 条均值 50.85 vs 50.94（−0.09，CI 跨 0）；账本分列 `R`/`P`；E5 `R` 扫描通过 |
 | 7 | **M6** kernel 原型 | 6 | 见 roadmap M6 验收标准 |
 
 要点：
 
-- **不要直接跳到 M6**。M6 的验收标准依赖 M5 的真实显存/逻辑账本，而 M5 的 GPU 精度验证目前仍是空缺——`README` 里 M5 的状态是 "CPU correctness verified; GPU PPL/LongBench pending"。
+- **不要直接跳到 M6**。M6 的验收标准依赖 M5 的真实显存/逻辑账本；M5 的标准口径 GPU 验证已于 2026-12-10 补齐（PPL 对齐、LongBench 200 条、`dual_pool_memory` 账本），但 9 元组 dense cache 仍同时维护，显存结论只能按逻辑账本口径表述。
 - E2 与代码改造可以并行：`scripts/m2_oracle.py` 直接消费 `plan.P`，不创建 decode policy（`--eta` 对其无影响），因此今天就能跑，不需要等 schema 改造。
 - `--total_budget` 是全模型合计，`P_l = total_budget / L`；例如 `P_l=64` → `--total_budget 2048`。`R` 不计入该参数。
 - E4 的 `R=1024` 参照行用 `--modes kivi_default`（无 plan），与已测的 `R=128 + 320` 保护行（27.28）对比。

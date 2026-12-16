@@ -600,3 +600,65 @@ K 侧（静态索引，`R=128`）：`T=320/384/448/480/512` 对应 `r_k=64/0/64/
 
 - `pred/Meta-Llama-3.1-8B-Instruct_m4-combined_static_4096_2bits_group32_residual128/result.json` 原先停留在 12-05 的 50 条口径（multi_news 26.5）；用当前 200 条预测重新评分后为 **27.01**，其余 4 个任务仍为 50 条口径，数值不变。
 - E2 的 `summary.{json,csv,md}` 已重新汇总，`seconds/tokens` 从 `results[allocation]` 读取（此前为 null）；10 个 cell 共约 58.6 分钟。
+
+---
+
+## M5：逻辑双池标准口径验证（2026-12-10）
+
+**数据**：`results/sink/m5/standard/`（`validate.json`、`ppl_dual/`、`ppl_dense/`、`longbench_dual_method.json`）；200 条 LongBench 预测在 `pred/Meta-Llama-3.1-8B-Instruct_m5-dual-method-200_4096_2bits_group32_residual128/`。
+**配置**：Llama-3.1-8B-Instruct，KIVI 2-bit，group 32，`R=128`，`fp=0`，`B=320`，plan fingerprint `de3a3ab60a7b89ac`（`B_total=4416`）；PPL 为 8 窗口 ×（512 prefill + 2048 decode）= 16384 token。
+
+### 1. PPL：同 plan dense vs dual-pool
+
+| 行 | PPL | 距 fp16 (6.9165) | 耗时 | 相对 dense |
+| --- | ---: | ---: | ---: | ---: |
+| dense fake-quant（`dual_pool=false`） | 7.05423 | 0.13776 | 378.6 s | — |
+| dual-pool（`dual_pool=true`） | 7.05570 | 0.13923 | 939.1 s | **+0.00147 (+0.02%)** |
+
+- 两行同 plan、同 seed、同代码，只差 `dual_pool`；差值来自分段 attention / fp16 累加顺序，量化参数与选择完全相同。
+- **当前 dense 基准为 7.0542**，比 M3 记录的 7.0635 低 0.0093；两行 plan 相同，差异来自 12-08 之后的 residual-aware 选择区间修复（M3 记录的 `selection_offset=2` 对 attention 模式不生效）。引用旧 7.0635 时需注明是旧选择口径。
+- 2.48× 耗时是纯 PyTorch 原型开销，不是性能结论。
+- GPU `validate.json`（默认小尺寸 `seq_len=32`、16 步、`R=8`）：`passed=true`，prefill 误差 0、decode 最大绝对误差 `2.98e-8`，partition / ledger / 空 overlay no-op 均为 true。
+
+### 2. LongBench：200 条/任务的逐样本配对
+
+M5 dual 与 `m3-method` 的前 200 条逐样本 `answers` 全部对齐（8/8 任务）；`m3-method` 是 12-04 旧代码（E0 按侧排除修复之前），因此该对比混杂代码版本，纯 dual-pool 对齐证据以上面的 PPL on/off 为准。
+
+| 任务 | M3 (200) | M5 dual (200) | Δ (M5−M3) | 95% CI | M5 胜/负/平 | sign p |
+| --- | ---: | ---: | ---: | --- | --- | ---: |
+| lcc | 61.24 | 61.06 | −0.18 | [−0.62, +0.07] | 2/2/196 | 1.000 |
+| multi_news | 27.28 | 27.09 | −0.19 | [−0.44, +0.08] | 67/94/39 | 0.040 |
+| qasper | 42.22 | 41.76 | −0.46 | [−1.28, +0.00] | 0/2/198 | 0.500 |
+| qmsum | 21.47 | 21.38 | −0.09 | [−0.29, +0.11] | 13/13/174 | 1.000 |
+| repobench-p | 52.87 | 52.96 | +0.09 | [−0.16, +0.38] | 3/1/196 | 0.625 |
+| samsum | 43.61 | 43.72 | +0.11 | [−0.21, +0.49] | 10/7/183 | 0.629 |
+| trec | 68.50 | 68.50 | 0.00 | [0, 0] | 0/0/200 | 1.000 |
+| triviaqa | 90.34 | 90.34 | 0.00 | [0, 0] | 0/0/200 | 1.000 |
+| **pooled (n=1600)** | **50.94** | **50.85** | **−0.090** | [−0.221, +0.023] | 95/119/1386 | 0.116 |
+
+判读：
+
+- 整体无显著差异（pooled CI 跨 0，符号检验 p=0.116）；按 M3 全量 `result.json` 均值 51.12 去比会得到 −0.27，但 `lcc`/`repobench-p` 是 500 条 vs 200 条，不能用。
+- 只有 `multi_news` 名义 p=0.040（67 胜 / 94 负 / 39 平）；8 任务多重比较后不稳健，且 CI 跨 0。按长度分桶（<1024 / 1024–2048 / 2048–4096 / >4096）差值为 −0.04 / −0.07 / −0.43 / −0.22，无集中趋势。
+- 多数任务的差异由极少数样本驱动：`qasper` 只有 2/200 条预测文本不同（两条 QA-F1 分别 33.3→13.3、94.1→22.2），`lcc` 4 条、`repobench-p` 4 条、`trec`/`triviaqa` 0 条；`multi_news` 161/200 条文本变化但变化样本平均分差仅 −0.23，符合长输出贪心解码对微小数值差异敏感的特征。
+
+### 3. 逻辑账本（PPL dual 记录的 `dual_pool_memory`）
+
+batch=8、最终长度 2559、32 层汇总：
+
+| 项 | 字节 |
+| --- | ---: |
+| protected FP | 10,485,760（= metadata `protected_bytes_total` × 8） |
+| recent FP | 133,693,440 |
+| quant codes（uint8 未打包） | 1,269,563,392 |
+| quant scale/min | 159,023,104 |
+| metadata | 14,940,160 |
+| **total** | **1,587,705,856** |
+| bit-packed 理论 payload | 317,390,848 |
+
+`effective_bits_per_token ≈ 19,389`，对比 fp16 的 32,768（约 59%）。限制：prototype 同时维护 9 元组 dense cache，不能据此声称显存节省；uint8 codes 比 2-bit 理论值大 4×；`theoretical_payload_bytes` 只是 kernel 布局参考。
+
+### 4. 结论与待补
+
+- M5 标准口径验证通过：同 plan PPL 差 0.0015（0.02%），LongBench 200 条对齐均值 −0.09（CI 跨 0），partition / 账本 / 空 overlay 检查通过。
+- 待补：当前代码的 200 条 LongBench dual-off 对照（隔离代码版本，现有 `m3-method` 为旧口径）；>2k decode 稳定性与显存增长曲线。
