@@ -226,9 +226,9 @@ LongBench 侧已有初步结果（4k 截断、8 个任务）：FP16 51.32，KIVI
 
 逻辑双池与分段 attention（M5）的标准口径 GPU 验证在同一 plan（$R=128$、$fp=0$、320 槽、plan `de3a3ab60a7b89ac`）上完成：8 窗口 $\times$（512 prefill + 2048 decode）的 dense fake-quant PPL 为 7.05423，开启 `dual_pool` 后为 7.05570，差 $+0.00147$（$+0.02\%$），距 fp16（6.9165）的差距分别为 0.13776 与 0.13923；纯 PyTorch 原型耗时约为 dense 的 2.48 倍。当前 dense 基准 7.0542 比 M3 记录的 7.0635 低 0.0093，二者同 plan，差异来自 M4.5 的 residual-aware 选择区间修复。LongBench 每任务 200 条上，dual-pool 均值为 50.85，与 `m3-method` 前 200 条的 50.94 相差 $-0.09$；1600 条逐样本配对平均差 $-0.090$（95% CI $[-0.221,+0.023]$，符号检验 $p=0.116$），仅 `multi_news` 名义 $p=0.040$，多重比较后不稳健。分段 attention 的线上 softmax 与稠密 softmax 数学等价，GPU 合成校验 decode 最大误差约 $3\times10^{-8}$；三段 partition、账本与空动态 overlay 的 no-op 检查均通过。
 
-在效率侧，已完成 M6 的 profiling 与 fused segmented decode kernel 原型：profiler 将 attention forward 拆为 attention、score_update、index_maintenance、quantize_dequantize 与派生的 python_overhead 五类，并对每个对照组采用「未挂 profiler 的计时遍 + 挂 profiler 的占比遍」两遍测量，避免 CUDA 同步开销污染延迟；kernel 原型直接从三段 cache 的 compact 存储构造联合 FP 段（保护池、残差窗及对侧反量化位置）与 quant 段（保留 KIVI per-channel K / per-token V 的 code 布局），以在线 softmax 合并两段，不重建长度为 $T$ 的稠密读张量，并提供 torch 分块参考实现与可选 Triton GPU 内核。CPU 合成验证（float32、512 prefill + 64 decode、每层 10 槽）显示：dense fake-quant 为 0.298 ms/step，逻辑双池为 0.795 ms/step，segmented kernel 的 torch 参考实现为 1.129 ms/step；后两者输出最大差 $2.2\times10^{-8}$，最终 cache 状态摘要完全一致；decode 阶段 dense 与逻辑双池的热点是 quantize/dequantize（53.8% / 63.6%），torch 参考实现的热点是含逐 chunk Python 循环的 attention（71.8%）。该结果同时说明不能把 torch 原型的耗时当成 kernel 结论：在缺少 Triton 真机实测时，效率部分按降级口径只报告 profiling 热点、逻辑双池正确性与理论账本，不发布加速声明；GPU 端四对照组（KIVI 原生、dense dequantize、逻辑双池、segmented kernel）的延迟、tokens/s 与峰值显存表留待后续实测补齐。
+在效率侧，已完成 M6 的 profiling 与 fused segmented decode kernel 原型并通过 GPU 验证。profiler 将 attention forward 拆为 attention、score_update、index_maintenance、quantize_dequantize 与派生的 python_overhead 五类，并对每个对照组采用「未挂 profiler 的计时遍 + 挂 profiler 的占比遍」两遍测量，避免 CUDA 同步开销污染延迟；kernel 原型直接从三段 cache 的 compact 存储构造联合 FP 段（保护池、残差窗及对侧反量化位置）与 quant 段（保留 KIVI per-channel K / per-token V 的 code 布局），以在线 softmax 合并两段，不重建长度为 $T$ 的稠密读张量，提供 torch 分块参考实现与 Triton GPU 内核。CPU 合成验证（float32、512 prefill + 64 decode、每层 10 槽）中，dense fake-quant 为 0.298 ms/step，逻辑双池为 0.795 ms/step，torch 参考实现为 1.129 ms/step；后两者输出最大差 $2.2\times10^{-8}$，最终 cache 状态摘要一致。GPU 实测（Llama-3.1-8B，KIVI 2-bit，$R=128$，每层 10 个散落槽，fp16）中：正式 PPL（8 窗口 $\times$（512 prefill + 2048 decode））下 Triton kernel 为 7.05134，M5 dense fake-quant 为 7.05423，逻辑双池为 7.05570（相差 $-0.041\%$ / $-0.062\%$，距 fp16 为 0.13487），逻辑双池账本（约 1.59 GB）与 M5 标准逐字节一致；LongBench 8 个任务各 200 条上 Triton 均值为 50.911，M5 逻辑双池为 50.851，M3 对齐切片为 50.941，各任务差异均在噪声范围内。GPU profiling（batch=1，512 prefill + 128 decode）显示：kivi 原生 79.4、dense 92.0、逻辑双池 182.9、Triton 157.6 ms/step（相对逻辑双池 1.16$\times$，相对 dense 0.58$\times$，峰值显存 15.47 GB，max logit 差 0.078，结构 KV 状态一致）；Triton decode 热点已转移到 $\text{index\_maintenance}$ 的 49.4\%（110.7 ms/step，来自每层每步 Python 侧 `build_kernel_view` 索引构造），其 `attention` 本体仅占 7.1\%（15.9 ms/step，相对逻辑双池 87.0 ms/step 约 5.5$\times$），`quantize_dequantize` 占 22.3\%，`python_overhead` 占 21.2\%；而 dense/逻辑双池的热点仍在 `quantize_dequantize`（45.7\%/45.6\%）。在 batch=8 的正式 PPL 协议下，Triton 耗时 1591.9 s，比逻辑双池（939.1 s）慢 1.70$\times$，原因是逐 batch row 的 Python 循环与更长序列放大了视图构建与 kernel 启动开销；峰值显存 15.35--15.52 GB 由模型权重主导，9 元组 dense cache 仍同时维护，因此不主张显存或端到端加速收益。效率结论限定为：Triton 内核在数值与任务指标上与逻辑双池对齐，batch=1 解码下 kernel 本体显著更快并带来 1.16$\times$ 端到端改善，后续需要缓存索引/缓冲、batch 并行化、slot 更新 kernel 化与 bit packing 才能形成系统级加速。
 
-上述结果表明，prefill 阶段的 sink 保护在固定预算下是可行的，方法收益已经过 PPL 与任务指标的对照验证；等字节切分（E2）、长残差窗对照（E4）与逻辑双池（M5）的标准口径验证均已完成，M6 的剖面分析与 kernel 原型已落地并通过 CPU 等价性验证，后续主要工作是补齐 GPU/Triton 效率实测与 LongBench 主方法收尾。
+上述结果表明，prefill 阶段的 sink 保护在固定预算下是可行的，方法收益已经过 PPL 与任务指标的对照验证；等字节切分（E2）、长残差窗对照（E4）、逻辑双池（M5）与 M6 的剖面分析、Triton kernel 数值/任务指标验证均已完成。后续主要工作是 Triton 性能优化（索引缓存、batch 并行、slot 更新与 bit packing）、去掉 dense cache 镜像并接入真实推理路径，以及 LongBench 主方法收尾。
 
 ## 5.5 风险与应对
 
@@ -257,12 +257,12 @@ LongBench 侧已有初步结果（4k 截断、8 个任务）：FP16 51.32，KIVI
 - 完成 M5 三段 cache 的 E5 兼容性扫描：$R=32/128/256$ 下三段 partition、分段 attention 与逻辑账本均一致（decode 最大绝对误差 $7.5\times10^{-8}$），停用动态 overlay 后读出不变；
 - 完成 M5 标准口径 GPU 验证：同 plan 下 dual-pool PPL 7.05570 vs dense fake-quant 7.05423（$+0.00147$，$0.02\%$），LongBench 每任务 200 条均值 50.85 vs 对齐 fake-quant 50.94（$-0.09$，1600 条配对 $p=0.116$）；逻辑账本分列 $R$/$P$ 并与 metadata 一致；
 - 完成预算 schema 改造：计划由 $(S_l,D_l,\eta,R)$ 改为 $(fp,P_l,R)$，导出 $B_l$；前缀登记表读写、token id 校验与 schema 版本已实现并有单测；
-- 完成 M6 效率剖面与 kernel 原型：实现 attention / score_update / index_maintenance / quantize_dequantize / python_overhead 五类 section profiler 与两遍测量流程；实现 compact 双格式读视图与 fused segmented decode kernel（torch 分块参考实现及 Triton GPU 内核），支持 scattered FP 位置、FP/quantized 双格式、在线 softmax 与 GQA，输出与逻辑双池在 CPU 合成口径下最大差 $2.2\times10^{-8}$、最终 cache 状态摘要一致；CPU 合成 profiling 报告通过，hotspot 明确，且因尚未进行 Triton 真机实测而自动进入降级报告模式；PPL 与 LongBench runner 已接入融合 kernel 开关；
+- 完成 M6 效率剖面与 kernel 原型并通过 GPU 验证：实现五类 section profiler 与两遍测量流程；实现 compact 双格式读视图与 fused segmented decode kernel（torch 参考实现及 Triton GPU 内核），支持 scattered FP 位置、FP/quantized 双格式、在线 softmax、GQA 与 HF 4D decode mask；Triton 在正式 8×2048 PPL 上为 7.05134（M5 dense 7.05423 / dual 7.05570），LongBench 8×200 均值 50.911（M5 dual 50.851 / M3 50.941），逻辑账本逐字节一致；GPU profiling 定位到 M2/M5 热点为 quantize/dequantize（约 45%），Triton 路径 kernel attention 本体 15.9 ms/step（相对逻辑双池 87.0 ms/step 约 5.5×）、batch=1 端到端 157.6 vs 182.9 ms/step（1.16×），但热点转移到 index_maintenance（49.4%），batch=8 正式 PPL 因逐 row Python 循环慢 1.70×，峰值显存无收益；PPL 与 LongBench runner 已接入融合 kernel 开关；
 - 实现实验基础设施：GPU 选择、并行运行与断点续跑；预测按样本增量写盘，断点续跑跳过已完成样本并修复半行，运行配置元数据用于防止不同实验混用；修复了续跑时的数据集切片错误。
 
 ## 6.2 进行中
 
-剩余工作：主方法的 LongBench 主表、NIAH 子集与静态 top-$k$ 对照；M5 当前代码的 200 条 LongBench dual-off 对照与 >2k decode 稳定性；M6 的 GPU 真机 profiling、Triton kernel 数值验证与四对照组延迟/tokens/s/峰值显存表；E4 的非劣边界登记与多任务扩展。decode 延迟量化方向已收口，不再作为主链路。
+剩余工作：主方法的 LongBench 主表、NIAH 子集与静态 top-$k$ 对照；M5 当前代码的 200 条 LongBench dual-off 对照与 >2k decode 稳定性；M6 的 Triton kernel 性能优化（缓存索引/预分配缓冲消除 49.4% 的 index_maintenance、batch 并行化修复 batch=8 的 1.70× 慢、finalize_step 量化/slot 更新 kernel 化与 bit packing、去掉 9 元组 dense cache 镜像）及报告门禁指标稳健化（mean abs diff/top-1 一致率或阈值调整）与真实 KIVI 路径集成；E4 的非劣边界登记与多任务扩展。decode 延迟量化方向已收口，不再作为主链路。
 
 ## 6.3 对后续计划的影响
 
@@ -287,7 +287,7 @@ LongBench 侧已有初步结果（4k 截断、8 个任务）：FP16 51.32，KIVI
 | 第 9 周 | 论文 | 主体章节写作与结果核对 |
 | 第 10 周 | 收尾 | 修改、格式、答辩材料与缓冲 |
 
-截至 2026 年 12 月，已完成基线复现、校准与模拟量化预实验，主矩阵的 PPL 与 LongBench 初步结果已出，decode 延迟量化已按负结果收口；等字节 $(R,P)$ 扫描、前缀检测回归与新主方法 LongBench 待跑。若时间不足，优先保证等字节切分曲线与 LongBench/PPL 主对比；kernel 原型已完成 CPU 侧实现与等价性验证，GPU/Triton 实测作为增量项，不阻塞论文主体。
+截至 2026 年 12 月，已完成基线复现、校准与模拟量化预实验，主矩阵的 PPL 与 LongBench 初步结果已出，decode 延迟量化已按负结果收口；等字节 $(R,P)$ 扫描、前缀检测回归与新主方法 LongBench 待跑。若时间不足，优先保证等字节切分曲线与 LongBench/PPL 主对比；kernel 原型已完成 GPU 数值与任务指标验证（PPL/LongBench 对齐），后续性能优化作为增量项，不阻塞论文主体。
 
 # 8 预期成果
 

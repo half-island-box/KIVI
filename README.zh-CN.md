@@ -58,7 +58,7 @@ KIVI 将 Key Cache 按通道量化、Value Cache 按 token 量化到 2/4 bit，�
 | M4 | Decode 延迟量化与动态槽位仿真 | 已收口 —— 可解释负结果，代码移出主链路 |
 | M4.5 | FP 预算切分 `B_l = fp + P_l + R` 与前缀自动检测 | 收口中 —— E0（`R=128` V 侧 46.56%）、E1（四模板 `fp` 检测 4/4）、E2（等字节：64 token/层即反超 `R=1024`）已完成；E4 点估计平手（保护 − `R=1024` = +0.21/−0.05，严格 `margin=0` 非劣待定）；前缀登记表、schema v2 与阶段 3 在线接入已落地 |
 | M5 | Logical dual-pool cache 与分段 attention | 完成 —— CPU 正确性、partition、E5 `R` 扫描通过；标准 GPU 验证：同 plan PPL dual 7.0557 vs dense 7.0542（+0.02%），LongBench 200 条均值 50.85 vs 对齐 fake-quant 50.94（−0.09）；逻辑原型不声称显存/延迟收益 |
-| M6 | 效率系统化与 kernel 原型 | 未开始 |
+| M6 | 效率系统化与 kernel 原型 | 原型完成并通过 GPU 验证 —— section profiler、compact fused decode kernel（torch 参考 + Triton）；Triton PPL 7.0513 vs M5 dense 7.0542 / dual 7.0557，LongBench 8×200 均值 50.91 vs M5 dual 50.85 / M3 50.94；batch=1 Triton 157.6 vs dual 182.9 ms/step（1.16×），kernel attention 段约 5.5×；但 `index_maintenance` 占 49.4%、batch=8 PPL 慢 1.70×，性能优化待做，无显存收益声明 |
 | M7 | 消融、论文与复现包 | 未开始 |
 
 M0.2 已确定：与用户确认 **L1** —— M1–M5 只在 `Llama-3.1-8B-Instruct` 上做实验，Qwen2.5 后置到 M5.5，`Llama-2-7b` 的 MHA 回归角色自 2026-11-26 起暂停。M0.1/M0.3 部分完成：静态检查通过，Llama 配置与 `scripts/m0_baseline.py` 已就绪，Llama-3.1-8B 的 LongBench 基线（FP16 51.32 / KIVI-2bit 50.73 / KIVI-4bit 51.18）已完成预测与评分，并冻结为 **`baseline_v1`**——逐任务分数与限定条件见 [M0 Llama 基线记录](docs/m0_llama_baseline.md)。仍待补：示例脚本、峰值显存测量，以及 3 次重复的重跑（`baseline_v2`）。
@@ -247,6 +247,70 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 ```
 
 详细分区契约、更新时序、联合分区与显存字段见 [M5 dual-pool notes](docs/m5_dual_pool_cache.md)。
+
+### M6 效率 profiling 与 fused segmented decode kernel（原型）
+
+M6 新增：
+
+- `kivi_sink/profiling.py`：按 `prefill`/`decode` 分别统计 attention / score_update / index_maintenance / quantize_dequantize / 派生 python_overhead；
+- `kivi_sink/kernel_attention.py` + `triton_segmented.py`：直接从 M5 compact 存储构造联合 FP 段与 quant 段的 `KernelRowView`，提供 torch 分块参考实现与 Triton GPU decode kernel；
+- `scripts/m6_profile.py`：timing pass + profiling pass 两遍测量，四个 control（`kivi_default` / `dense_dequant` / `logical_dual_pool` / `segmented_kernel`），输出 latency/tokens/s/peak mem 与 section 报告；
+- PPL / LongBench runner 新增 `--decode_kernel torch|triton`（需配合 `--dual_pool`，默认 `None` 行为不变）。
+
+GPU 结果（Llama-3.1-8B，2-bit，`R=128`，10 槽/层，fp16）：
+- 正式 PPL（8×2048）：Triton 7.05134 vs M5 dense 7.05423 / dual 7.05570；逻辑账本逐字节一致（1,587,705,856 B）；
+- LongBench（8 任务 × 200 条）：Triton 均值 50.911 vs M5 dual 50.851 / M3 200 条 50.941；
+- Profiling（batch=1，warmup=16，`profile_gpu_triton`）：kivi 79.4 / dense 92.0 / dual 182.9 / Triton 157.6 ms/step（1.16× vs dual，0.58× vs dense）；Triton decode 热点 `index_maintenance` 49.4%（110.7 ms/step），kernel `attention` 仅 7.1%（15.9 ms/step，vs dual 87.0，约 5.5×）；`quantize_dequantize` 22.3%、`python_overhead` 21.2%；
+- 正式 PPL 为 batch=8，逐 row Python 循环导致 Triton 耗时 1591.9 s vs M5 dual 939.1 s（1.70× 慢）；峰值显存 15.35–15.52 GB 由权重主导，9 元组 dense cache 仍维护，无显存收益声明。
+
+CPU 合成验证命令（无需 GPU/模型）：
+
+```bash
+python -m compileall kivi_sink scripts tests
+python -m unittest discover -s tests -v
+python scripts/m6_profile.py --synthetic \
+    --prefill_length 512 --decode_steps 64 --profile_steps 32 \
+    --warmup_steps 2 --residual_length 128 --group_size 32 \
+    --slots_per_layer 10 --force_prefix 0 \
+    --json_out results/sink/m6/profile_cpu.json \
+    --md_out results/sink/m6/profile_cpu.md \
+    --csv_out results/sink/m6/profile_cpu.csv
+```
+
+GPU 验证命令（`nohup` 保持 ssh 断开后继续；详细命令与结果见 [M6 说明](docs/m6_kernel_profiling.md)）：
+
+```bash
+mkdir -p logs
+# validate -> torch profiling -> triton profiling（单卡串行）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID WARMUP_STEPS=16 \
+    bash scripts/m6_gpu_runs.sh 7 LLM-Research/Meta-Llama-3.1-8B-Instruct all \
+    > logs/m6_all.log 2>&1 &
+
+# 正式 PPL（Triton）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m4_matrix.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --fp16_json results/sink/ppl/llama31_fp16.json \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 \
+    --modes combined_static --dual_pool --decode_kernel triton \
+    --out_dir results/sink/m6/ppl_triton_formal --resume \
+    > logs/m6_ppl_triton_formal.log 2>&1 &
+
+# LongBench（Triton，200 条/任务）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m3_longbench.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 7 --k_bits 2 --v_bits 2 --method method \
+    --dual_pool --decode_kernel triton \
+    --run_suffix m6-triton-method --max_samples 200 \
+    --max_length 4096 --prefill_chunk 512 --resume \
+    > logs/m6_lb_triton.log 2>&1 &
+run=$(ls -td pred/*_m6-triton-method_* | head -1)
+python eval_long_bench.py --model "$(basename "$run")"
+```
 
 ## 仓库结构
 

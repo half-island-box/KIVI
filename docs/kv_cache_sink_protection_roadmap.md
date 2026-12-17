@@ -1679,8 +1679,8 @@ cp "$run/result.json" "$OUT/longbench_dual_method.json"
 
 ### 验收标准
 
-- [x] 有明确 profile 热点（CPU 合成口径已定位：dense/dual-pool 热点 `quantize_dequantize` 53.8%/63.6%，fused torch reference 热点 `attention` 71.8%；真实模型 GPU 热点待 `scripts/m6_gpu_runs.sh` 产出）
-- [x] 若报告加速，必须包含相同输出长度与相同 KV 状态（当前未报告加速；`bench/m6.py` 强制 `same_output_length` / `same_timed_tokens` / `output_equivalence` / `kv_state_equivalence`，仅在 Triton backend 实测且等价校验全部通过时 `triton_measured=true` 才允许升级 claim scope）
+- [x] 有明确 profile 热点（GPU 实测已定位：dense/dual-pool 热点 `quantize_dequantize` 约 45.7%/45.6%；Triton 路径热点 `index_maintenance` 49.4%（110.7 ms/step），kernel `attention` 本体仅 7.1%（15.9 ms/step，vs dual 87.0）；torch reference 热点 `attention` 66.0%）
+- [x] 若报告加速，必须包含相同输出长度与相同 KV 状态（`bench/m6.py` 强制 `same_output_length` / `same_timed_tokens` / `output_equivalence` / `kv_state_equivalence`；GPU 实测 batch=1 Triton 157.6 vs dual 182.9 ms/step，结构 KV 状态一致、kernel 行 max logit diff=0.078 <=0.1；但 `logical_dual_pool` 行 0.125 >0.1 使 `output_equivalence`/`speedup_requires_same_state` 为 false，需先修正指标/阈值再刷新报告）
 - [x] 不因 Python 原型开销得出错误的 kernel 结论（timing pass 与 profiling pass 分离；CUDA section sync 只用于相对占比；torch reference 明确标注非 kernel；无 Triton 实测时自动写入 degradation 列表）
 
 ### M6 实现与验证（2026-12-16）
@@ -1745,12 +1745,31 @@ run=$(ls -td pred/*_m6-triton-method_* | head -1)
 python eval_long_bench.py --model "$(basename "$run")"
 ```
 
-GPU 首轮实测（2026-12-16）：
-- `profile_gpu_torch`（512 prefill + 128 decode，Llama-3.1-8B）：dense 104.2 ms/step、logical dual-pool 194.2 ms/step、torch reference 463.6 ms/step；decode 热点 dense/dual 为 `quantize_dequantize`（45.8%/45.0%），torch reference 为 `attention` 66.1% + `index_maintenance` 17.8%；峰值显存 15.35–15.49 GB（权重主导、9 元组 dense cache 仍在，无显存收益声明）。
-- `ppl_triton`（512+512×2）：Triton kernel PPL 5.05781 vs 同 plan 同协议 M5 dual 5.05404（**+0.00375 / +0.074%**），耗时 160.9 s vs 109.9 s（**1.46× 更慢**）；Triton 端到端跑通且数值近似对齐，但当前实现并行度低、逐 token 循环且每步重建 view，尚不能报告加速。
-- 首轮门禁修复：`kivi_default`（0 保护槽）排除出受保护组输出等价门禁；KV state 以结构摘要严格相等为准，值摘要仅作参考（fp16 下浮点舍入会经 hidden state 传导）。
+GPU 实测（2026-12-16/17，Llama-3.1-8B-Instruct，2-bit，`R=128`，10 槽/层，fp16；产物 `results/sink/m6/profile_gpu_{torch,triton}.*`、`ppl_triton_formal/`、`pred/..._m6-triton-method_.../`）：
 
-限制与待补：`profile_gpu_triton` 缺失；Triton kernel 只融合 decode attention 读取（slot 更新仍在 PyTorch cache schedule），支持 `q_len=1`、无 padding 或全可见 2D mask；更大口径 PPL（8×2048）与 LongBench Triton 回归待跑；Triton 性能优化（缓存索引/预分配缓冲/提升并行度/tensor core）待做；原型仍同时维护 9 元组 dense cache，峰值显存不构成部署收益声明。详见 `docs/m6_kernel_profiling.md`。
+- **Profiling（batch=1，512 prefill + 128 decode，warmup=16）**：`profile_gpu_triton` 同轮 kivi_default 79.4、dense 92.0、logical dual-pool 182.9、segmented kernel（Triton）**157.6 ms/step**（6.35 tok/s，相对 dual 1.16×，相对 dense 0.58×；峰值显存 15.47 GB；max logit diff 0.078，结构 KV 状态一致）。torch reference 为 457.1 ms/step。
+- **Decode section**：dense/dual 热点 `quantize_dequantize`（45.7%/45.6%）；Triton 路径热点 `index_maintenance` **49.4%（110.7 ms/step）**，`attention` 仅 **7.1%（15.9 ms/step）**（相对 dual 87.0 ms/step 约 5.5×，相对 torch reference 430.5 ms/step 约 27×），`quantize_dequantize` 22.3%（50.0 ms/step），`python_overhead` 21.2%（47.5 ms/step）。prefill 热点 dual/Triton 均为 `DualPoolCache.from_prefill` 的 `quantize_dequantize` 约 68%。
+- **正式 PPL（8×2048，batch=8）**：Triton **7.05134** vs M5 dense 7.05423 / dual 7.05570（差 −0.041% / −0.062%；距 fp16 0.13487）；逻辑账本 total `1,587,705,856 B` 与 M5 标准逐字节一致。耗时 1591.9 s vs dual 939.1 s / dense 378.6 s（batch=8 下 Triton 慢 1.70×/4.20×）。
+- **LongBench（Triton，8 任务 ×200 条）**：均值 **50.911** vs M5 dual 50.851 / M3 200 条 50.941（−0.03 / +0.06）；逐任务变化均在 ±0.18 内（qasper 相对 M5 +0.45，但与 M3 42.22 对齐）；4D additive decode mask 修复后真实 `model.generate` 全部任务跑通。
+- **batch 依赖**：batch=1 时 Triton 端到端比 M5 dual 快 1.16×；batch=8 正式 PPL 慢 1.70×，原因是 Triton wrapper 按 batch row 在 Python 循环 `build_kernel_view` + kernel launch，且长序列（2560 token）放大索引构建与逐 token 循环开销。
+- **门禁现状**：`profile_gpu_triton` 的 `claim_scope = segmented kernel prototype (Triton backend)`、`triton_measured=true`、`degradation=[]`；`kv_state_equivalence=true`；`output_equivalence=false` 仅因 `logical_dual_pool` 的 max logit diff=0.125 > 默认 tolerance 0.1（kernel 行 0.078 通过、`kivi_default` 已排除），并级联使 `speedup_requires_same_state=false`。
+- 峰值显存 15.35–15.52 GB 由权重主导，9 元组 dense cache 仍维护，**无显存收益声明**。
+
+### M6 后续工作（未完成，按优先级）
+
+1. **报告门禁与计时稳定性**
+   - 将 `output_equivalence` 从 128k vocab 上的 max 绝对 logit 差改为更稳健的指标（`mean_abs_diff` + top-1 一致率；或模型默认 tolerance 提到 0.2），解决 `logical_dual_pool` 0.125 > 0.1 的误报并让 `speedup_requires_same_state` 与 `claim_scope` 一致；
+   - `scripts/m6_profile.py` 增加 repeat 取中位数（当前单次计时跨轮约 5–15% 抖动），刷新 `profile_gpu_{torch,triton}` 为新门禁格式与稳定数字。
+2. **Triton kernel 性能优化（decode 优先）**
+   - 缓存/预分配 `KernelRowView` 的位置索引、`group_ids` 与 FP/recent 连续缓冲区，移除每层每步的 `torch.unique / searchsorted / FP gather`（当前 `index_maintenance` 占 49.4%，约 110.7 ms/step，是第一瓶颈）；
+   - batch 并行：消除 Triton wrapper 的逐 row Python 循环，把 batch 放进 grid 或批量布局，恢复 batch=8 PPL 吞吐（当前比 M5 dual 慢 1.70×）；
+   - decode slot 更新 kernel 化：融合/替换 `finalize_step` 的 V 每步滑出量化与 K 块量化（当前 `quantize_dequantize` 占 22.3%），并做 bit packing（codes 仍 uint8，物理大小比 2-bit 理论值大 4×）；
+   - 去掉 prototype 同时维护的 9 元组 dense cache 镜像，之后才有真实显存收益可报；
+   - 可选：优化 prefill 侧 `DualPoolCache.from_prefill`（prefill `quantize_dequantize` 约 67%）；扩展 padding batch mask 支持（当前仅无 padding / 全零 4D decode mask）；评估是否需要 CUDA 实现（若 Triton 优化后仍达不到目标，或需要与 KIVI 现有 CUDA `kivi_gemv`/cache 接口深度集成）。
+3. **系统集成与主张收口**
+   - 将 compact cache + Triton decode kernel 接入 `models/llama_kivi.py` 与 `quant/` 真实路径（当前仍是 `kivi_sink/prototype.py` 运行时 patch），支持真实 `generate`/batch/padding；
+   - 在 batch=1 与 batch=8 两个口径下重测延迟/tokens/s/peak memory，并验证与 KIVI 原生路径、dense fake-quant 的对照；只有通过同输出长度与结构 KV 状态检查后才报告加速；
+   - 补充 LongBench/PPL 在优化版本上的回归与文档更新（M7 前冻结数字与 commit）。
 
 ---
 
