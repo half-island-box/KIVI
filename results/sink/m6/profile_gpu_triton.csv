@@ -1,0 +1,5 @@
+control,backend,timed_steps,tokens,ms_per_step,tokens_per_s,speedup_vs_dense,speedup_vs_logical,peak_mem_gb,output_max_abs_diff,output_comparable,output_ok,state_matches_reference,state_value_matches_reference,hotspot_section,hotspot_fraction
+kivi_default,cuda_kivi,128,128,79.42505188111681,12.590485952678975,1.1579435434078782,2.303300821920858,15.355228424072266,2.31494140625,False,,,,,
+dense_dequant,torch,128,128,91.96972601057496,10.873143189368825,1.0,1.98913050211597,15.44343614578247,0.0,True,True,,,quantize_dequantize,0.4571843640208829
+logical_dual_pool,torch,128,128,182.93978727888316,5.466279451148299,0.5027322234193451,1.0,15.517134666442871,0.125,True,False,True,True,quantize_dequantize,0.45561825271957623
+segmented_kernel,triton,128,128,157.55750708922278,6.346888945340528,0.5837216373225155,1.1610985135432912,15.472702026367188,0.078125,True,True,True,False,index_maintenance,0.4938362121169585
