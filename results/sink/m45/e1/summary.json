@@ -1,0 +1,345 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-08T13:28:38+00:00",
+  "config": {
+    "expectations": {
+      "default": [
+        2
+      ],
+      "no_template": [
+        0,
+        1
+      ],
+      "no_bos": [
+        0,
+        1
+      ],
+      "system": "any"
+    },
+    "stability_threshold": 0.9,
+    "registry": [
+      "results/sink/m45/e1/registry_default.json",
+      "results/sink/m45/e1/registry_no_template.json",
+      "results/sink/m45/e1/registry_no_bos.json",
+      "results/sink/m45/e1/registry_system.json"
+    ]
+  },
+  "cases": [
+    {
+      "label": "default",
+      "path": "results/sink/m45/e1/default.json",
+      "fp": 2,
+      "support": [
+        0,
+        29,
+        29,
+        29,
+        29,
+        29,
+        29,
+        29
+      ],
+      "k_max": 8,
+      "tau": 0.5,
+      "theta": 0.5,
+      "prefix_token_ids": [
+        128000,
+        128000
+      ],
+      "bootstrap": {
+        "n_boot": 1000,
+        "seed": 0,
+        "ci": 0.95,
+        "base_fp": 2,
+        "stable_fp": 2,
+        "stability": 1.0,
+        "matches_full": 1.0,
+        "distribution": {
+          "2": 1000
+        },
+        "ci_low": 2,
+        "ci_high": 2
+      },
+      "identity": {
+        "model_id": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+        "template_hash": "9de4b64693b59a14",
+        "calibration_hash": "85121c95b2cfeb0f",
+        "key": "a6abe0f443bb99fe"
+      },
+      "template_hash": "9de4b64693b59a14",
+      "system_prompt": null,
+      "no_special_tokens": false
+    },
+    {
+      "label": "no_template",
+      "path": "results/sink/m45/e1/no_template.json",
+      "fp": 1,
+      "support": [
+        26,
+        26,
+        26,
+        27,
+        27,
+        28,
+        28,
+        28
+      ],
+      "k_max": 8,
+      "tau": 0.5,
+      "theta": 0.5,
+      "prefix_token_ids": [
+        128000
+      ],
+      "bootstrap": {
+        "n_boot": 1000,
+        "seed": 0,
+        "ci": 0.95,
+        "base_fp": 1,
+        "stable_fp": 1,
+        "stability": 1.0,
+        "matches_full": 1.0,
+        "distribution": {
+          "1": 1000
+        },
+        "ci_low": 1,
+        "ci_high": 1
+      },
+      "identity": {
+        "model_id": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+        "template_hash": "1c1c34eec4be68f1",
+        "calibration_hash": "4e2dd1849f27f42c",
+        "key": "7123980aaf094b06"
+      },
+      "template_hash": "1c1c34eec4be68f1",
+      "system_prompt": null,
+      "no_special_tokens": false
+    },
+    {
+      "label": "no_bos",
+      "path": "results/sink/m45/e1/no_bos.json",
+      "fp": 1,
+      "support": [
+        25,
+        25,
+        25,
+        26,
+        26,
+        27,
+        27,
+        27
+      ],
+      "k_max": 8,
+      "tau": 0.5,
+      "theta": 0.5,
+      "prefix_token_ids": [
+        3246
+      ],
+      "bootstrap": {
+        "n_boot": 1000,
+        "seed": 0,
+        "ci": 0.95,
+        "base_fp": 1,
+        "stable_fp": 1,
+        "stability": 1.0,
+        "matches_full": 1.0,
+        "distribution": {
+          "1": 1000
+        },
+        "ci_low": 1,
+        "ci_high": 1
+      },
+      "identity": {
+        "model_id": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+        "template_hash": "d360233e7fe1a420",
+        "calibration_hash": "fbf176242c9f1265",
+        "key": "5db2c1927ec4ba82"
+      },
+      "template_hash": "d360233e7fe1a420",
+      "system_prompt": null,
+      "no_special_tokens": true
+    },
+    {
+      "label": "system",
+      "path": "results/sink/m45/e1/system.json",
+      "fp": 2,
+      "support": [
+        0,
+        29,
+        29,
+        29,
+        29,
+        29,
+        29,
+        29
+      ],
+      "k_max": 8,
+      "tau": 0.5,
+      "theta": 0.5,
+      "prefix_token_ids": [
+        128000,
+        128000
+      ],
+      "bootstrap": {
+        "n_boot": 1000,
+        "seed": 0,
+        "ci": 0.95,
+        "base_fp": 2,
+        "stable_fp": 2,
+        "stability": 1.0,
+        "matches_full": 1.0,
+        "distribution": {
+          "2": 1000
+        },
+        "ci_low": 2,
+        "ci_high": 2
+      },
+      "identity": {
+        "model_id": "LLM-Research/Meta-Llama-3.1-8B-Instruct",
+        "template_hash": "a3f8e7173f8c768c",
+        "calibration_hash": "7b9e653cb417da24",
+        "key": "f6315f07e3ce32fe"
+      },
+      "template_hash": "a3f8e7173f8c768c",
+      "system_prompt": "You are a helpful assistant.",
+      "no_special_tokens": false
+    }
+  ],
+  "checks": [
+    {
+      "name": "default:fp",
+      "ok": true,
+      "detail": "fp=2, expected [2]"
+    },
+    {
+      "name": "no_template:fp",
+      "ok": true,
+      "detail": "fp=1, expected [0, 1]"
+    },
+    {
+      "name": "no_bos:fp",
+      "ok": true,
+      "detail": "fp=1, expected [0, 1]"
+    },
+    {
+      "name": "system:fp",
+      "ok": true,
+      "detail": "fp=2 (any)"
+    },
+    {
+      "name": "default:token-ids",
+      "ok": true,
+      "detail": "2 ids for fp=2"
+    },
+    {
+      "name": "default:bootstrap-stability",
+      "ok": true,
+      "detail": "stability=1.000 >= 0.90; distribution={'2': 1000}"
+    },
+    {
+      "name": "default:bootstrap-matches-full",
+      "ok": true,
+      "detail": "base_fp=2 vs fp=2"
+    },
+    {
+      "name": "no_template:token-ids",
+      "ok": true,
+      "detail": "1 ids for fp=1"
+    },
+    {
+      "name": "no_template:bootstrap-stability",
+      "ok": true,
+      "detail": "stability=1.000 >= 0.90; distribution={'1': 1000}"
+    },
+    {
+      "name": "no_template:bootstrap-matches-full",
+      "ok": true,
+      "detail": "base_fp=1 vs fp=1"
+    },
+    {
+      "name": "no_bos:token-ids",
+      "ok": true,
+      "detail": "1 ids for fp=1"
+    },
+    {
+      "name": "no_bos:bootstrap-stability",
+      "ok": true,
+      "detail": "stability=1.000 >= 0.90; distribution={'1': 1000}"
+    },
+    {
+      "name": "no_bos:bootstrap-matches-full",
+      "ok": true,
+      "detail": "base_fp=1 vs fp=1"
+    },
+    {
+      "name": "system:token-ids",
+      "ok": true,
+      "detail": "2 ids for fp=2"
+    },
+    {
+      "name": "system:bootstrap-stability",
+      "ok": true,
+      "detail": "stability=1.000 >= 0.90; distribution={'2': 1000}"
+    },
+    {
+      "name": "system:bootstrap-matches-full",
+      "ok": true,
+      "detail": "base_fp=2 vs fp=2"
+    },
+    {
+      "name": "default:registry-entry",
+      "ok": true,
+      "detail": "key=a6abe0f443bb99fe"
+    },
+    {
+      "name": "default:registry-fp",
+      "ok": true,
+      "detail": "entry fp=2 vs detected 2"
+    },
+    {
+      "name": "no_template:registry-entry",
+      "ok": true,
+      "detail": "key=7123980aaf094b06"
+    },
+    {
+      "name": "no_template:registry-fp",
+      "ok": true,
+      "detail": "entry fp=1 vs detected 1"
+    },
+    {
+      "name": "no_bos:registry-entry",
+      "ok": true,
+      "detail": "key=5db2c1927ec4ba82"
+    },
+    {
+      "name": "no_bos:registry-fp",
+      "ok": true,
+      "detail": "entry fp=1 vs detected 1"
+    },
+    {
+      "name": "system:registry-entry",
+      "ok": true,
+      "detail": "key=f6315f07e3ce32fe"
+    },
+    {
+      "name": "system:registry-fp",
+      "ok": true,
+      "detail": "entry fp=2 vs detected 2"
+    },
+    {
+      "name": "registry:distinct-keys",
+      "ok": true,
+      "detail": "4 distinct / 4 cases"
+    },
+    {
+      "name": "registry:distinct-template-hashes",
+      "ok": true,
+      "detail": [
+        "9de4b64693b59a14",
+        "1c1c34eec4be68f1",
+        "d360233e7fe1a420",
+        "a3f8e7173f8c768c"
+      ]
+    }
+  ],
+  "passed": true
+}

@@ -1,0 +1,3 @@
+mode,accuracy,correct,total,mean_new_tokens,seconds,peak_mem_gb,kept,quantized,evicted,ms_per_step,prefix,skipped
+kivi_default,0.705,141,200,86.88,1591.2916575782,15.506484031677246,,,,,,False
+combined_static,0.77,154,200,83.345,1710.3758071176708,15.650444984436035,0,0,0,,"{'entry_fp': 1, 'sequences': 200, 'matched_sequences': 200, 'degraded_sequences': 0, 'batches': 200, 'used_fp': {'1': 200}}",False
