@@ -1,7 +1,7 @@
 # 抽样 Query Attention Proxy：方案设计与实施计划
 
 > 对应路线图：`docs/kv_cache_sink_protection_roadmap.md` 的 M1（proxy 模式）与 `docs/m1_sink_calibration.md`。
-> 状态日期：2026-12-21。状态：**P1–P3 代码已实现并通过 CPU 单测；P4 只读 hook 已加入 KIVI flash attention（默认关闭）；GPU 校准/PPL/回归实验待执行**。
+> 状态日期：2026-12-21。状态：**P1–P3 代码已实现；P2 GPU 校准与 P3 GPU PPL 已通过，效果达到可替代 exact 的水平；P4 只读 hook 已加入 KIVI flash attention（默认关闭），4k 长上下文与默认路径回归待执行**。结果见 `docs/sink_protection_results.md` 的「M1 proxy：抽样 query attention」小节。
 
 ---
 
@@ -254,7 +254,7 @@ GPU 选择端到端 PPL（同层计划，对照 attention 7.0635 / key_norm 7.11
 nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     python scripts/m2_oracle.py \
     --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
-    --device 0 --k_bits 2 --v_bits 2 \
+    --device 1 --k_bits 2 --v_bits 2 \
     --prefill_length 512 --decode_length 2048 --windows 8 \
     --total_budget 320 --force_prefix 0 --selection sampled_query \
     --proxy_num_queries 16 --query_fraction 0.25 \
@@ -267,8 +267,10 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 ## 7. 当前实现状态（2026-12-21）
 
 - `kivi_sink/sampled_query_proxy.py`：`sample_query_positions`、`sampled_query_attention_scores`、`apply_rope_qk` 已实现；
-- `tests/test_sampled_query_proxy.py`：17 项 CPU 单测通过（全量 proxy 与 exact 等价、分块等价、GQA、padding mask、RoPE 等）；
+- `tests/test_sampled_query_proxy.py`：19 项 CPU 单测通过（全量 proxy 与 exact 等价、分块等价、GQA、padding mask、RoPE、capture hooks 等；全量 500 项测试通过）；
 - `kivi_sink/bench/calibration.py`：`--proxy-method sampled_query` 及采样参数、`SampledQueryCapture`（hook q/k_proj + position_embeddings/rotary_emb，支持 eager 与 SDPA）、合成模式均已接入；
 - `kivi_sink/prototype.py` / `kivi_sink/selection.py` / `scripts/m2_oracle.py`：`mode/--selection sampled_query` 已接入在线选择与 PPL runner（`proxy_num_queries` 等参数）；
 - `models/llama_kivi.py`：`LlamaFlashAttention_KIVI.forward` 增加默认关闭的只读 `sampled_proxy_hook` 调用点；
-- 待 GPU 执行：P2 校准相关性/recall、P3 PPL 与 $s$ 扫描、P4 4k 长上下文与默认路径回归。
+- **GPU P2 已通过**（`llama31_proxy_sampledq.json`，8×512，s=16，qf=0.25）：token Spearman 0.9374、层 $A_l$ Spearman 0.9955、残差区 recall@4 0.7148（chance 0.0078）、稳定性 0.9763；
+- **GPU P3 已通过**（`llama31_oracle_sampledq.json`，320 槽，`configs attention`）：PPL **7.05416**（vs exact attention 旧口径 7.0635 / key_norm 7.1104 / KIVI default 7.4027），耗时 360.95 s，峰值 20.33 GB；
+- **待 GPU 执行**：同 commit exact attention 对照、$s$/`query_fraction` 扫描、LongBench 8 任务、4k/8k 长上下文与默认路径回归。

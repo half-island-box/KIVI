@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 __all__ = [
+    "EXTRA_METHODS",
     "M3_MATRIX",
     "MethodSpec",
     "aggregate_seed_records",
@@ -69,7 +70,13 @@ class MethodSpec:
 
     def stores_indices(self) -> bool:
         """Only score-ranked selection needs to persist per-token indices."""
-        return self.selection in ("attention", "static", "random", "oracle")
+        return self.selection in (
+            "attention",
+            "sampled_query",
+            "static",
+            "random",
+            "oracle",
+        )
 
 
 # The frozen M3 matrix.  ``main`` rows form the four-group main table; the
@@ -179,11 +186,29 @@ M3_MATRIX: Tuple[MethodSpec, ...] = (
 )
 
 
+EXTRA_METHODS: Tuple[MethodSpec, ...] = (
+    MethodSpec(
+        key="sampled_query_attention",
+        label="SinkBudget: A_l allocation + sampled-query attention selection (fp=0, 320)",
+        allocation="attention",
+        selection="sampled_query",
+        force_prefix=0,
+        total_budget=320,
+        main=False,
+        note=(
+            "Flash-compatible proxy row: same layer plan as method, but token "
+            "scores come from sampled query attention rows instead of exact "
+            "attention."
+        ),
+    ),
+)
+
+
 def get_method(key: str) -> MethodSpec:
-    for spec in M3_MATRIX:
+    for spec in (*M3_MATRIX, *EXTRA_METHODS):
         if spec.key == key:
             return spec
-    known = ", ".join(spec.key for spec in M3_MATRIX)
+    known = ", ".join(spec.key for spec in (*M3_MATRIX, *EXTRA_METHODS))
     raise KeyError(f"unknown M3 method {key!r}; choose from: {known}")
 
 

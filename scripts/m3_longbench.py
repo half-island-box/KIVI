@@ -51,7 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from kivi_sink.bench.m3 import M3_MATRIX, get_method  # noqa: E402
+from kivi_sink.bench.m3 import EXTRA_METHODS, M3_MATRIX, get_method  # noqa: E402
 
 DEFAULT_TASKS = (
     "triviaqa",
@@ -66,7 +66,11 @@ DEFAULT_TASKS = (
 REFERENCE_METHODS = ("fp16", "kivi_default")
 # all_prefill protects every prefill token, so its budget is the actual prompt
 # length.  LongBench prompts vary; the ceiling row stays in the PPL matrix.
-RUN_METHODS = tuple(spec.key for spec in M3_MATRIX if spec.key != "all_prefill") + ("fp16",)
+RUN_METHODS = (
+    tuple(spec.key for spec in M3_MATRIX if spec.key != "all_prefill")
+    + tuple(spec.key for spec in EXTRA_METHODS)
+    + ("fp16",)
+)
 
 
 def _log(message: str) -> None:
@@ -136,6 +140,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefill_chunk", type=int, default=512,
                         help="chunked eager prefill (0 = monolithic; 512 fits 4k on 24GB)")
     parser.add_argument("--query_fraction", type=float, default=0.25)
+    parser.add_argument("--proxy_num_queries", type=int, default=16)
+    parser.add_argument(
+        "--proxy_query_mode",
+        default="stratified",
+        choices=("stratified", "last", "random"),
+    )
+    parser.add_argument("--proxy_query_seed", type=int, default=0)
+    parser.add_argument("--proxy_chunk_size", type=int, default=0)
     parser.add_argument(
         "--residual_side",
         choices=("v", "k", "none"),
@@ -213,6 +225,10 @@ def _options_for_method(method: str, plan, args, num_layers: int, static_positio
         dual_pool=getattr(args, "dual_pool", False),
         decode_kernel=getattr(args, "decode_kernel", None),
         residual_side=getattr(args, "residual_side", "v"),
+        proxy_num_queries=getattr(args, "proxy_num_queries", 16),
+        proxy_query_mode=getattr(args, "proxy_query_mode", "stratified"),
+        proxy_query_seed=getattr(args, "proxy_query_seed", 0),
+        proxy_chunk_size=getattr(args, "proxy_chunk_size", 0),
     )
     return matrix._options_for_spec(
         spec, plan, helper_args, num_layers, seed=args.seed,

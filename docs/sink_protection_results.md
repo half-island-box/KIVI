@@ -61,6 +61,54 @@
 
 ---
 
+## M1 proxy：抽样 query attention（`sampled_query`，2026-12-21）
+
+**产物**：`results/sink/calibration/llama31_proxy_sampledq.{json,csv}`（校准，`--mode both`）、`results/sink/m2/llama31_oracle_sampledq.json`（PPL 选择）。
+
+**口径**：Llama-3.1-8B-Instruct，KIVI 2-bit，group size 32，residual length 128；校准 `max_length=512`、8 样本、`query_fraction=0.25`、`num_proxy_queries=16`、`proxy_query_mode=stratified`；PPL 为 8 窗口 ×（512 prefill + 2048 decode），320 个散落保护槽，`force_prefix=0`，`configs attention`，`selection sampled_query`。
+
+### 1. 校准：proxy 与 exact 的相关性
+
+| 指标 | sampled_query proxy | 旧版 key_norm |
+| --- | ---: | ---: |
+| token 级 Spearman（逐层均值；范围） | **0.9374**（0.9059–0.9720） | −0.485（32/32 层为负） |
+| 层间 $A_l$ Spearman（逐样本均值） | **0.9955** | −0.236（去前缀 +0.058） |
+| 残差区 `recall@4`（均值；中位；范围） | **0.7148**（0.7188；0.625–0.8125） | 0.000 |
+| 残差区 `jaccard@4` | **0.5839** | — |
+| 残差区 chance recall | 0.0078 | 0.0078 |
+| proxy 跨样本稳定性 Spearman | **0.9763** | 0.452 |
+| exact 跨样本稳定性 Spearman | 0.9809 | — |
+
+判读：
+
+- token 级相关性从反相关（−0.485）提升到 0.94 左右；层间 $A_l$ 排序与 exact 几乎一致（0.9955），说明 proxy 可直接支撑 `A_l` 分配、前缀 `c_l(k)` 检测等依赖层分数的下游用途；
+- 残差区 recall@4 约为 chance 的 **91 倍**，说明它选回了 exact 认为重要的 sink token（key_norm 为 0）；跨样本稳定性 0.9763 接近 exact 的 0.9809，抽样 query 平均没有引入明显额外噪声；
+- 达到文档草案的门禁（建议 recall@8 ≥ 0.25、层 $A_l$ Spearman ≥ 0.6）；本表按 `top_m=4` 报告的是 recall@4。
+
+### 2. PPL 选择端到端
+
+| 配置 | PPL | Δ vs KIVI 7.4027 | 恢复 all_prefill 上界收益（7.4027→7.0314） | 耗时 (s) | 峰值显存 (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KIVI default（全量化） | 7.4027 | — | — | — | — |
+| exact attention 选择（M3 主方法，12-03 旧口径） | 7.0635 | +0.3392 | 91.4% | — | — |
+| **sampled_query 选择（本次）** | **7.05416** | **+0.34854** | **93.9%** | **360.95** | **20.33** |
+| key_norm 选择（旧 proxy，不同层计划） | 7.1104 | +0.2923 | — | — | — |
+| all_prefill（prefill 全保护上界） | 7.0314 | +0.3713 | 100% | — | — |
+| FP16 | 6.9165 | — | — | — | — |
+
+判读：
+
+- sampled_query 相对 key_norm 改善约 **0.056 PPL**，恢复到与 exact attention 同一水平（恢复 93.9% 的 all_prefill 收益）；
+- 数值上比 12-03 的 exact attention 行低 0.0093，但二者不是同一次运行/同一 commit，**不能据此主张 proxy 优于 exact**；需要同 commit 同 plan 重跑 `--selection attention` 作严格对照；
+- 耗时 360.95 s（约 6 分钟，与 8×2048 单配置历史耗时量级一致），说明 sampled_query 的额外 prefill 计算开销很小；峰值显存 20.33 GB，接近 24GB 卡上限，长上下文/大 batch 需注意 OOM 或用 `--proxy-chunk-size` 分块。
+
+### 3. 结论与待补
+
+- **结论**：抽样 query attention proxy 在相关性、残差区 recall、稳定性和 PPL 端到端四个口径上都达到"可替代 exact attention 信号"的水平，旧 key_norm 不可用的问题得到解决；flash 路径的只读 Q/K hook 已验证接入点（默认关闭）。
+- **待补**：① 同 commit 重跑 exact attention 对照；② 扫 `--num-proxy-queries`（1/4/8/16/32）与 `--query_fraction`（0.25/0.5/1.0）确定成本/精度拐点；③ LongBench 8 任务上跑 sampled_query 选择；④ 4k/8k 长上下文校准与在线开销 profiling；⑤ 多 seed / 误差棒与结果归档。
+
+---
+
 ## M2：Fake-quant 保护（主结果）
 
 来源：`llama31_oracle.json`（层分配）、`llama31_full_320.json`（qf=0.25 口径）、`llama31_keynorm_selection.json`、`llama31_ceiling.json`、`llama31_uniform_fixed_window.json`、`llama31_uniform_random.json`。

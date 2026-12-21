@@ -327,6 +327,12 @@ def _options_for_spec(
             dual_pool=dual_pool,
             decode_kernel=decode_kernel,
             residual_side=getattr(args, "residual_side", "v"),
+            proxy_num_queries=int(getattr(args, "proxy_num_queries", 16)),
+            proxy_query_mode=str(
+                getattr(args, "proxy_query_mode", "stratified")
+            ),
+            proxy_query_seed=int(getattr(args, "proxy_query_seed", 0)),
+            proxy_chunk_size=int(getattr(args, "proxy_chunk_size", 0)),
         )
         option.validate()
         if budget > args.prefill_length:
