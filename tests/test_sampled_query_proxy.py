@@ -3,10 +3,13 @@
 
 import math
 import unittest
+from types import SimpleNamespace
 
 import torch
+from torch import nn
 
 from kivi_sink.attention_stats import causal_attention_mass
+from kivi_sink.bench.calibration import SampledQueryCapture
 from kivi_sink.sampled_query_proxy import (
     apply_rope_qk,
     sample_query_positions,
@@ -174,6 +177,100 @@ class SampledQueryScoresTest(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             sampled_query_attention_scores(query, key, positions, mode="bad")
+
+
+class _StubSelfAttn(nn.Module):
+    def __init__(self, num_heads=4, kv_heads=2, head_dim=8, hidden=32):
+        super().__init__()
+        self.q_proj = nn.Linear(hidden, num_heads * head_dim, bias=False)
+        self.k_proj = nn.Linear(hidden, kv_heads * head_dim, bias=False)
+
+    def forward(
+        self,
+        hidden_states,
+        attention_mask=None,
+        position_ids=None,
+        position_embeddings=None,
+    ):
+        query = self.q_proj(hidden_states)
+        key = self.k_proj(hidden_states)
+        return query, key
+
+
+class _StubCaptureModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.config = SimpleNamespace(
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=8,
+            hidden_size=32,
+        )
+        layer = nn.Module()
+        layer.self_attn = _StubSelfAttn()
+        model = nn.Module()
+        model.layers = nn.ModuleList([layer])
+        self.model = model
+
+
+class SampledQueryCaptureTest(unittest.TestCase):
+    def test_hooks_capture_post_rope_qk_scores(self):
+        torch.manual_seed(10)
+        model = _StubCaptureModel()
+        hidden = torch.randn(1, 12, 32)
+        cos = torch.ones(1, 12, 8)
+        sin = torch.zeros(1, 12, 8)
+        capture = SampledQueryCapture(
+            model,
+            num_queries=4,
+            query_fraction=0.5,
+            query_mode="stratified",
+        )
+        capture.set_context(
+            valid_mask=torch.ones(1, 12, dtype=torch.bool),
+        )
+        capture.start()
+        try:
+            with torch.no_grad():
+                query_raw, key_raw = model.model.layers[0].self_attn(
+                    hidden,
+                    attention_mask=torch.ones(1, 12, dtype=torch.long),
+                    position_ids=torch.arange(12).unsqueeze(0),
+                    position_embeddings=(cos, sin),
+                )
+        finally:
+            capture.stop()
+        query = query_raw.view(1, 12, 4, 8).transpose(1, 2)
+        key = key_raw.view(1, 12, 2, 8).transpose(1, 2)
+        expected = sampled_query_attention_scores(
+            query,
+            key,
+            torch.arange(12).unsqueeze(0),
+            valid_mask=torch.ones(1, 12, dtype=torch.bool),
+            num_queries=4,
+            query_fraction=0.5,
+            mode="stratified",
+        )[0]
+        self.assertIn(0, capture.scores)
+        self.assertTrue(torch.allclose(capture.scores[0], expected, atol=1e-6))
+
+    def test_clear_resets_scores(self):
+        model = _StubCaptureModel()
+        capture = SampledQueryCapture(model, num_queries=2, query_fraction=1.0)
+        capture.start()
+        try:
+            hidden = torch.randn(1, 6, 32)
+            cos = torch.ones(1, 6, 8)
+            sin = torch.zeros(1, 6, 8)
+            with torch.no_grad():
+                model.model.layers[0].self_attn(
+                    hidden, position_embeddings=(cos, sin)
+                )
+            self.assertIn(0, capture.scores)
+            capture.clear()
+            self.assertEqual(capture.scores, {})
+        finally:
+            capture.stop()
 
 
 class ApplyRopeTest(unittest.TestCase):
