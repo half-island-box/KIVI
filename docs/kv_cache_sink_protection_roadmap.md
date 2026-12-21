@@ -1393,7 +1393,7 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
 - [x] E0 重叠诊断：`R=128`、`T=512` 下 V 侧静态索引重叠 46.56% > 5%，确认阶段 3 按侧排除残差窗（2026-12-08）；
 - [x] E1 GPU 回归 4/4 通过：default 检出 `fp=2`（29/32 层支持）、no_template / no_bos 检出 `fp=1`、system 检出 `fp=2`，四个用例 bootstrap 均 1000/1000，4 个 registry key 互异；PPL 7.0635 由相同 `fp` 与前缀 token id 等价沿用（显式重跑可选）；
 - [x] 登记表在换模板时不会误用旧值（key 含 `template_hash` / `calibration_hash`；单测与 E1 汇总脚本均检查 key 互异）；
-- [x] 在线接入：batch 内前缀 token id 全部匹配才启用 `fp`，否则降级为 0；`P_l` 不变，plan `force_prefix` 与条目 `fp` 不一致时早失败；
+- [x] 在线接入：batch 内前缀 token id 全部匹配才启用 `fp`，否则降级为 0，并把 `fp` 个前缀槽均匀并入 `P_l`（`P_l' = P_l + fp`）以保持每层 `B_l` 不变；plan `force_prefix` 与条目 `fp` 不一致时早失败；
 - [x] 等字节曲线产出：`B_l ∈ {32,64,128}` × `(R, P_l)` 切分（2026-12-09；`uniform` 10 个 cell：`B_l=64/128` 最优切分分别为 `(32,32)`/`(96,32)`，较全残差降 0.307/0.342 PPL；`R=0` 近似点已排除）；
 - [x] 至少一个任务指标（`multi_news`）复现"保护不输大残差窗"（2026-12-10；200 条配对：保护 − `R=1024` = +0.21 / [−0.25,+0.67]、registry 行 −0.05 / [−0.55,+0.46]，sign test 不显著；严格 `margin=0` 非劣未通过，待登记 margin）；
 - [x] M4 负结果与切分结论写入 `docs/project_pivot.md` 与 `docs/sink_protection_results.md`。

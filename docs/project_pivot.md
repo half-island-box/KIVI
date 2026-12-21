@@ -92,9 +92,9 @@ B_l      = fp + P_l + R
 2. 保护集合 = `[0, fp)` ∪ 在 `[fp, T − r_side)` 上按当前序列注意力选出的 top-`P_l`（E0 结论：`r_v = min(T,R)`，`r_k = T % R`）；
 3. 写三段 cache：`QUANTIZED` / `PROTECTED` / `RECENT`。
 
-**已接入（2026-12-08）**：`kivi_sink/prefix_runtime.py` 在 `enable_fake_quant` 保存的 `m2_base_options` 之上按 batch 重写每层选项。runner 从 `--prefix_registry` + `--a_l_json` 的 `prefix_detection.registry_identity`（或显式 `--prefix_key`）解析条目；batch 内所有序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0，`P_l = budget − force_prefix` 保持不变。已接入 `m2_oracle.py`、`m3_matrix.py`、`m4_matrix.py`（PPL）、`benchmarks/gsm8k.py`、`m3_longbench.py` 与 `m4_longbench.py`（后者通过 `pred_long_bench.get_pred(pre_forward=...)` 在 `generate` 前逐样本校验）。plan 的 `force_prefix` 必须等于条目 `fp`，否则早失败，避免静默扩大预算。
+**已接入（2026-12-08；2026-12-21 修正降级口径）**：`kivi_sink/prefix_runtime.py` 在 `enable_fake_quant` 保存的 `m2_base_options` 之上按 batch 重写每层选项。runner 从 `--prefix_registry` + `--a_l_json` 的 `prefix_detection.registry_identity`（或显式 `--prefix_key`）解析条目；batch 内所有序列的前 `fp` 个 token 都匹配才启用 `fp`，否则该 batch 降级为 0，并把释放出的 `fp` 个前缀槽均匀并入各层散落保护预算（`P_l' = P_l + fp`，`force_prefix=0`、`budget=fp+P_l` 保持不变），使每层 FP 预算 `B_l = fp + P_l + R` 在匹配与降级两种情况下相同。已接入 `m2_oracle.py`、`m3_matrix.py`、`m4_matrix.py`（PPL）、`benchmarks/gsm8k.py`、`m3_longbench.py` 与 `m4_longbench.py`（后者通过 `pred_long_bench.get_pred(pre_forward=...)` 在 `generate` 前逐样本校验）。plan 的 `force_prefix` 必须等于条目 `fp`，否则早失败，避免静默扩大预算。
 
-**口径提醒**：PPL 语料按 `add_special_tokens=False` 分词，chat-template 条目（`fp=2`，BOS+header）在 WikiText PPL 上会校验失败并降级为 0；`no_template` 条目（`fp=1`，BOS）能匹配 GSM8K 这类带 BOS 的原始文本，但匹配不了无 BOS 的 PPL。降级是安全的（位置 0 重新进入候选，在线选择通常会重选），但**不能用“混合了 prefix 校验”的结果去等价对照手工 `--force_prefix` 的旧数**。
+**口径提醒**：PPL 语料按 `add_special_tokens=False` 分词，chat-template 条目（`fp=2`，BOS+header）在 WikiText PPL 上会校验失败并降级为 0；`no_template` 条目（`fp=1`，BOS）能匹配 GSM8K 这类带 BOS 的原始文本，但匹配不了无 BOS 的 PPL。降级是安全的（位置 0 重新进入候选，在线选择通常会重选，且 `B_l` 不变），但**不能用“混合了 prefix 校验”的结果去等价对照手工 `--force_prefix` 的旧数**。
 
 **已定（E0，2026-12-08）**：按侧排除各自的预填残差窗。V 用 `r_v = min(T, R)`，K 用 `r_k = T % R`（`T < R` 时为 `T`；`T % R == 0` 时无残差窗）。选择区间为 `[fp, T − r_side)`。依据见 §5 的 E0 结果：静态冻结选择在 `R=128`、`T=512` 下有 **46.56%** 的保护槽落在 V 残差尾部；K 在 `T % R != 0` 时同样有 43–46% 落在其残差窗内。`T % R == 0` 时 K 的残差窗为空，区间退化为 `[fp, T)`，无需特判。
 
@@ -229,7 +229,7 @@ K 侧按 `r_k = T % R` 扫描（静态索引，`R=128`）：
 - **system prompt 仍是 `fp=2`，但 key 改变**：前两个 token 仍是 BOS + header，检测值不变；`template_hash` 把 system prompt 纳入 key，旧条目不会静默复用，E1 的 4/4 互异断言通过。
 - bootstrap 稳定性只覆盖“同一校准集的抽样波动”（8 个 narrativeqa 样本），不覆盖换数据集/换任务的波动；论文里不宜把它表述为跨校准集稳定。
 - **未直接测 PPL 7.0635 对照**：检出 `fp=2` 且前缀 token id 与手工 `fp=2` 一致，构造出的 plan 相同，因此该行可等价沿用；若要显式记录，需在 GPU 上用同一 plan 重跑一行 `combined_static`。
-- **登记表已接入在线 prefill（阶段 3）**：`prefix_runtime.py` 按 batch 校验前 `fp` 个 token，全匹配才启用、否则降级 0，`P_l` 不变；m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench 已接入。GSM8K 等价验证：manual fp=1 与 registry 的 `combined_static` 均为 77.0%，registry 200/200 匹配、0 降级。
+- **登记表已接入在线 prefill（阶段 3）**：`prefix_runtime.py` 按 batch 校验前 `fp` 个 token，全匹配才启用、否则降级 0 并把 `fp` 个前缀槽均匀并入 `P_l`（保持 `B_l` 不变）；m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench 已接入。GSM8K 等价验证：manual fp=1 与 registry 的 `combined_static` 均为 77.0%，registry 200/200 匹配、0 降级。
 
 ### E2：`(R, P)` 等字节扫描（GPU，主实验）
 
@@ -371,7 +371,7 @@ python scripts/e4_residual_window.py \
 | --- | --- | --- | --- |
 | 1 | E0 重叠诊断 | `scripts/prefix_overlap.py`（已实现） | **完成**：`R=128` 下 V 侧 46.56% 重叠 → 阶段 3 按侧排除 |
 | 2 | 代码改造 1–5（登记表、schema、选择区间、M4 下线） | 无 | **完成**：400 CPU 单测全绿；`build_plan` 输出 `(fp, R, P_l, B_l)`；M4 decode 路径已下线 |
-| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench；batch 全匹配才启用 `fp`，否则降级 0；GSM8K 等价验证 77.0% vs 77.0%、0 降级 |
+| 2b | 阶段 3 在线接入（registry 校验 + 降级） | 2 | **完成**：`prefix_runtime.py` 接入 m2/m3/m4 PPL、GSM8K 与 m3/m4 LongBench；batch 全匹配才启用 `fp`，否则降级 0 且前缀槽均匀并入 `P_l`、`B_l` 不变；GSM8K 等价验证 77.0% vs 77.0%、0 降级 |
 | 3 | E1 前缀检测回归 | 代码改造 2 | **完成**：默认检出 2；去模板/去 BOS 均检出 1（最低档）；4/4 key 互异；bootstrap 1000/1000 |
 | 4 | E2 `(R, P)` 等字节（GPU；`scripts/e2_equal_byte.py` 已实现，默认 uniform） | 无 | **完成（2026-12-09）**：B=64/128 等字节改善 0.307/0.342；64 token/层即反超 `R=1024`；B=128 内部最优很平 |
 | 5 | E4 长任务对照（GPU） | 无 | **点估计完成（2026-12-10）**：`R=1024` 未超过保护（+0.21 / −0.05，符号检验不显著）；严格 margin=0 非劣未通过，需登记 margin（建议 1.0）或补样本 |

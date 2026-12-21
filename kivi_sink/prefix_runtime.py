@@ -10,12 +10,17 @@ the fake-quant prefill:
 2. validate the leading token ids of every sequence in the batch;
 3. if all rows match, keep ``fp``; otherwise degrade to ``fp = 0`` for that
    batch (conservative: a wrong header must never protect the wrong tokens);
-4. rewrite each layer's ``LayerOptions`` from its base options so the budget
-   stays ``fp_actual + P_l`` (``P_l = budget - force_prefix`` is invariant).
+4. rewrite each layer's ``LayerOptions`` from its base options while keeping
+   the per-layer FP budget ``B_l = fp + P_l + R`` fixed: on a match the layer
+   uses ``(force_prefix=fp, budget=fp+P_l)``; on a mismatch the ``fp`` prefix
+   slots are merged uniformly into the scattered protection budget, i.e.
+   ``(force_prefix=0, budget=fp+P_l)``, so ``P_l' = P_l + fp``.
 
-The selection interval remains ``[fp, T - r_side)`` (E0); changing ``fp`` only
-moves the lower bound.  ``P_l`` is never spent on the prefix: degrading ``fp``
-returns those slots to the online selector.
+The selection interval is ``[fp, T - r_side)`` when the prefix matches and
+``[0, T - r_side)`` after degradation, where ``T - r_side`` excludes KIVI's
+own FP residual window (E0).  Reallocating the prefix slots keeps the byte
+budget identical across matched and degraded batches while never forcing the
+wrong leading token ids.
 """
 
 from __future__ import annotations
@@ -164,12 +169,16 @@ def apply_prefix_to_model(
     Returns per-call statistics.  A batch is all-or-nothing: if any row does
     not start with the registered ids, the whole batch degrades to ``fp = 0``
     (the selection is batched, so mixed prefix lengths are not representable
-    without a per-row mask).
+    without a per-row mask).  The per-layer FP budget ``budget = fp + P_l`` is
+    kept unchanged in both cases: on a match the ``fp`` slots are forced to the
+    leading prefix, on a mismatch they are merged uniformly into the online
+    scattered budget (``P_l' = P_l + fp``, ``force_prefix = 0``).
     """
     if entry is None:
         return {
             "entry_fp": None,
             "used_fp": None,
+            "reallocated_fp": None,
             "batch_size": None,
             "matched_rows": None,
             "degraded": None,
@@ -184,6 +193,8 @@ def apply_prefix_to_model(
 
     matched = bool(batch_matches_prefix(entry, input_ids))
     used_fp = entry.fp if matched else 0
+    # Slots moved from the forced prefix into the scattered online budget.
+    reallocated_fp = entry.fp - used_fp
 
     updated_layers = 0
     for layer in model.model.layers:
@@ -203,10 +214,11 @@ def apply_prefix_to_model(
                 f"plan force_prefix={base_fp} but registry entry fp={entry.fp}; "
                 "rebuild the plan for this entry"
             )
-        residual = base_budget - base_fp
         option = _copy_options(base)
         option.force_prefix = used_fp
-        option.budget = used_fp + residual
+        # Keep B_l = fp + P_l fixed: the fp prefix slots become scattered slots
+        # on mismatch (P_l' = P_l + fp) instead of shrinking the budget.
+        option.budget = base_budget
         option.validate()
         attention.m2_options = option
         updated_layers += 1
@@ -214,6 +226,7 @@ def apply_prefix_to_model(
     return {
         "entry_fp": int(entry.fp),
         "used_fp": int(used_fp),
+        "reallocated_fp": int(reallocated_fp),
         "batch_size": int(batch_size),
         "matched_rows": int(batch_size) if matched else 0,
         "degraded": not matched,

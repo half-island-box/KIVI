@@ -130,6 +130,7 @@ class OptionsTest(unittest.TestCase):
             model, entry, torch.tensor([[128000, 128006, 42]])
         )
         self.assertEqual(stats["used_fp"], 2)
+        self.assertEqual(stats["reallocated_fp"], 0)
         self.assertFalse(stats["degraded"])
         self.assertEqual(attention.m2_options.force_prefix, 2)
         self.assertEqual(attention.m2_options.budget, 5)
@@ -140,10 +141,12 @@ class OptionsTest(unittest.TestCase):
         model, attention = _model(budget=5, force_prefix=2)
         stats = apply_prefix_to_model(model, entry, torch.tensor([[1, 2, 3]]))
         self.assertEqual(stats["used_fp"], 0)
+        self.assertEqual(stats["reallocated_fp"], 2)
         self.assertTrue(stats["degraded"])
         self.assertEqual(attention.m2_options.force_prefix, 0)
-        # P_l = 5 - 2 = 3 slots stay protected, just not as a prefix.
-        self.assertEqual(attention.m2_options.budget, 3)
+        # B_l stays fixed: the fp=2 prefix slots join the scattered budget,
+        # so P_l' = P_l + fp = 3 + 2 = 5 slots are chosen online.
+        self.assertEqual(attention.m2_options.budget, 5)
 
     def test_apply_skips_zero_budget_layers(self):
         entry = _entry()
