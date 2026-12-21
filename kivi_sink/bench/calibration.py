@@ -87,6 +87,10 @@ from kivi_sink.attention_stats import (
     key_norm_scores_from_projection,
 )
 from kivi_sink.bench.proxy_metrics import top_m_overlap
+from kivi_sink.sampled_query_proxy import (
+    apply_rope_qk,
+    sampled_query_attention_scores,
+)
 from kivi_sink.prefix_registry import (
     DEFAULT_PREFIX_K_MAX,
     DEFAULT_PREFIX_TAU,
@@ -138,6 +142,7 @@ EVAL_TASKS = frozenset(
 
 SCHEMA_VERSION = 1
 _K_PROJ_PATTERN = re.compile(r"(?:^|\.)layers\.(\d+)\.self_attn\.k_proj$")
+_SELF_ATTN_PATTERN = re.compile(r"(?:^|\.)layers\.(\d+)\.self_attn$")
 _DTYPE_CHOICES = ("auto", "float16", "bfloat16", "float32")
 
 
@@ -207,6 +212,205 @@ class KProjCapture:
         self.captured = {}
 
     def __enter__(self) -> "KProjCapture":
+        return self.start()
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.stop()
+
+    @property
+    def num_layers(self) -> int:
+        return len(self._targets)
+
+
+class SampledQueryCapture:
+    """Flash-compatible proxy via sampled query attention rows.
+
+    Hooks only read tensors that already exist inside the attention forward:
+    the pre-RoPE ``q_proj`` / ``k_proj`` outputs and the rotation embeddings
+    (``position_embeddings`` kwarg in transformers >= 4.43, or the layer's
+    ``rotary_emb`` output in older versions).  A forward hook on ``self_attn``
+    applies RoPE and computes :func:`sampled_query_attention_scores` right after
+    the layer's attention runs, then releases the captured tensors.
+
+    Works for both eager (``--mode both``) and SDPA (``--mode proxy``) models.
+    """
+
+    def __init__(
+        self,
+        model: torch.nn.Module,
+        *,
+        num_queries: int = 16,
+        query_fraction: float = 0.25,
+        query_mode: str = "stratified",
+        seed: int = 0,
+        chunk_size: Optional[int] = None,
+    ):
+        self.model = model
+        self.num_queries = int(num_queries)
+        self.query_fraction = float(query_fraction)
+        self.query_mode = str(query_mode)
+        self.seed = int(seed)
+        self.chunk_size = int(chunk_size) if chunk_size else None
+        self.scores: Dict[int, torch.Tensor] = {}
+        self._pending: Dict[int, Dict[str, torch.Tensor]] = {}
+        self._valid_mask: Optional[torch.Tensor] = None
+        self._query_positions: Optional[torch.Tensor] = None
+        self._handles: List[torch.utils.hooks.RemovableHandle] = []
+        self._targets = self._discover()
+
+    def _discover(self) -> List[Tuple[int, torch.nn.Module]]:
+        targets: Dict[int, torch.nn.Module] = {}
+        for name, module in self.model.named_modules():
+            match = _SELF_ATTN_PATTERN.search(name)
+            if match is not None:
+                targets[int(match.group(1))] = module
+        if not targets:
+            raise RuntimeError(
+                "no 'layers.<i>.self_attn' modules found; sampled_query proxy "
+                "supports Llama/Mistral/Qwen2-style models"
+            )
+        for layer, module in targets.items():
+            if not hasattr(module, "q_proj") or not hasattr(module, "k_proj"):
+                raise RuntimeError(
+                    f"layer {layer} self_attn has no q_proj/k_proj; "
+                    "sampled_query proxy requires standard HF attention modules"
+                )
+        return sorted(targets.items())
+
+    def set_context(
+        self,
+        *,
+        valid_mask: Optional[torch.Tensor] = None,
+        query_positions: Optional[torch.Tensor] = None,
+    ) -> None:
+        """Set per-sample mask/positions before running a forward pass."""
+        self._valid_mask = None if valid_mask is None else valid_mask.detach().bool().cpu()
+        self._query_positions = (
+            None if query_positions is None else query_positions.detach().long().cpu()
+        )
+
+    def _pending_for(self, layer: int) -> Dict[str, torch.Tensor]:
+        return self._pending.setdefault(layer, {})
+
+    def _make_qk_hook(self, layer: int, key: str):
+        def capture(module, inputs, output):
+            self._pending_for(layer)[key] = output.detach()
+
+        return capture
+
+    def _make_pos_emb_pre_hook(self, layer: int):
+        def capture(module, args, kwargs):
+            embeddings = kwargs.get("position_embeddings")
+            if embeddings is not None:
+                cos, sin = embeddings
+                pending = self._pending_for(layer)
+                pending["cos"] = cos.detach()
+                pending["sin"] = sin.detach()
+
+        return capture
+
+    def _make_rotary_hook(self, layer: int):
+        def capture(module, inputs, output):
+            cos, sin = output
+            pending = self._pending_for(layer)
+            pending["cos"] = cos.detach()
+            pending["sin"] = sin.detach()
+
+        return capture
+
+    def _make_attn_post_hook(self, layer: int, num_heads: int, num_kv_heads: int, head_dim: int):
+        def compute(module, inputs, output):
+            pending = self._pending.pop(layer, {})
+            if "q" not in pending or "k" not in pending:
+                return
+            if "cos" not in pending or "sin" not in pending:
+                raise RuntimeError(
+                    f"layer {layer}: sampled_query proxy could not find rotation "
+                    "embeddings (position_embeddings or rotary_emb); unsupported "
+                    "transformers version/model layout"
+                )
+            q_raw = pending["q"]
+            k_raw = pending["k"]
+            batch, seq_len = int(q_raw.shape[0]), int(q_raw.shape[1])
+            query = q_raw.view(batch, seq_len, num_heads, head_dim).transpose(1, 2)
+            key = k_raw.view(batch, seq_len, num_kv_heads, head_dim).transpose(1, 2)
+            cos = pending["cos"]
+            sin = pending["sin"]
+            # Match the model dtype during RoPE, then let the proxy upcast.
+            query, key = apply_rope_qk(query, key, cos, sin)
+            if self._query_positions is not None:
+                positions = self._query_positions
+            else:
+                positions = torch.arange(seq_len, dtype=torch.long).unsqueeze(0).expand(batch, -1)
+            positions = positions.to(device=query.device)
+            valid_mask = None
+            if self._valid_mask is not None:
+                valid_mask = self._valid_mask.to(device=query.device)
+            scores = sampled_query_attention_scores(
+                query,
+                key,
+                positions,
+                valid_mask=valid_mask,
+                num_queries=self.num_queries,
+                query_fraction=self.query_fraction,
+                mode=self.query_mode,
+                seed=self.seed,
+                chunk_size=self.chunk_size,
+            )
+            self.scores[layer] = scores[0].float().cpu()
+            self._pending.pop(layer, None)
+
+        return compute
+
+    def start(self) -> "SampledQueryCapture":
+        if self._handles:
+            raise RuntimeError("SampledQueryCapture is already started")
+        config = getattr(self.model, "config", None)
+        if config is None:
+            raise RuntimeError("model has no config; cannot infer head layout")
+        num_heads = int(config.num_attention_heads)
+        num_kv_heads = int(getattr(config, "num_key_value_heads", None) or num_heads)
+        head_dim = getattr(config, "head_dim", None)
+        if not head_dim:
+            head_dim = int(config.hidden_size) // num_heads
+        head_dim = int(head_dim)
+        for layer, module in self._targets:
+            self._handles.append(
+                module.q_proj.register_forward_hook(self._make_qk_hook(layer, "q"))
+            )
+            self._handles.append(
+                module.k_proj.register_forward_hook(self._make_qk_hook(layer, "k"))
+            )
+            self._handles.append(
+                module.register_forward_pre_hook(
+                    self._make_pos_emb_pre_hook(layer), with_kwargs=True
+                )
+            )
+            rotary = getattr(module, "rotary_emb", None)
+            if rotary is not None:
+                self._handles.append(
+                    rotary.register_forward_hook(self._make_rotary_hook(layer))
+                )
+            self._handles.append(
+                module.register_forward_hook(
+                    self._make_attn_post_hook(
+                        layer, num_heads, num_kv_heads, head_dim
+                    )
+                )
+            )
+        return self
+
+    def stop(self) -> None:
+        for handle in self._handles:
+            handle.remove()
+        self._handles = []
+        self._pending.clear()
+
+    def clear(self) -> None:
+        self.scores = {}
+        self._pending.clear()
+
+    def __enter__(self) -> "SampledQueryCapture":
         return self.start()
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
@@ -416,6 +620,12 @@ def _proxy_scores(
         for layer, projection in capture.captured.items()
     }
 
+
+def _sampled_proxy_scores(
+    capture: SampledQueryCapture,
+) -> Dict[int, torch.Tensor]:
+    return {layer: score.float().cpu() for layer, score in capture.scores.items()}
+
 # 模型跑前向并收集sink数据
 def _collect_model_scores(
     args: argparse.Namespace,
@@ -427,8 +637,19 @@ def _collect_model_scores(
     model, tokenizer = _load_model(path, dtype, device, eager=eager)
 
     capture = None
+    proxy_method = str(getattr(args, "proxy_method", "key_norm"))
     if args.mode in ("proxy", "both"):
-        capture = KProjCapture(model)
+        if proxy_method == "sampled_query":
+            capture = SampledQueryCapture(
+                model,
+                num_queries=int(getattr(args, "num_proxy_queries", 16)),
+                query_fraction=float(args.query_fraction),
+                query_mode=str(getattr(args, "proxy_query_mode", "stratified")),
+                seed=int(getattr(args, "proxy_query_seed", 0) or 0),
+                chunk_size=int(getattr(args, "proxy_chunk_size", 0) or 0) or None,
+            )
+        else:
+            capture = KProjCapture(model)
 
     texts = load_calibration_records(args) # 记载校准数据
     results: List[_SampleResult] = []
@@ -460,6 +681,8 @@ def _collect_model_scores(
 
             if capture is not None:
                 capture.clear()
+                if isinstance(capture, SampledQueryCapture):
+                    capture.set_context(valid_mask=attention_mask)
                 capture.start()
             try:
                 with torch.no_grad():
@@ -495,7 +718,10 @@ def _collect_model_scores(
 
             proxy = None
             if capture is not None:
-                proxy = _proxy_scores(capture, model.config) # capture.captured 算 key norm
+                if isinstance(capture, SampledQueryCapture):
+                    proxy = _sampled_proxy_scores(capture)
+                else:
+                    proxy = _proxy_scores(capture, model.config) # capture.captured 算 key norm
                 if exact is not None and set(proxy) != set(exact):
                     raise RuntimeError(
                         "captured k_proj layers do not match attention layers: "
@@ -552,6 +778,22 @@ def _collect_model_scores(
         "chat_template_mode": str(getattr(args, "chat_template", "auto")),
         "no_special_tokens": bool(getattr(args, "no_special_tokens", False)),
         "system_prompt": getattr(args, "system_prompt", None),
+        "proxy_method": proxy_method,
+        "proxy_num_queries": (
+            int(getattr(args, "num_proxy_queries", 16))
+            if proxy_method == "sampled_query"
+            else None
+        ),
+        "proxy_query_mode": (
+            str(getattr(args, "proxy_query_mode", "stratified"))
+            if proxy_method == "sampled_query"
+            else None
+        ),
+        "proxy_chunk_size": (
+            int(getattr(args, "proxy_chunk_size", 0) or 0) or None
+            if proxy_method == "sampled_query"
+            else None
+        ),
     }
     del model
     if device.type == "cuda":
@@ -570,8 +812,12 @@ def _collect_synthetic_scores(
     query_heads, kv_heads, head_dim = 4, 2, 16
     want_exact = args.mode in ("exact", "both")
     want_proxy = args.mode in ("proxy", "both")
+    proxy_method = str(getattr(args, "proxy_method", "key_norm"))
     generator = torch.Generator()
     results: List[_SampleResult] = []
+    positions = (
+        torch.arange(args.max_length, dtype=torch.long).unsqueeze(0)
+    )
     for sample_index in range(args.samples):
         generator.manual_seed(args.seed + sample_index)
         exact: Optional[Dict[int, torch.Tensor]] = {} if want_exact else None
@@ -590,7 +836,21 @@ def _collect_synthetic_scores(
                     query, key, args.query_fraction
                 )[0]
             if proxy is not None:
-                proxy[layer] = key_norm_scores(key)[0]
+                if proxy_method == "sampled_query":
+                    proxy[layer] = sampled_query_attention_scores(
+                        query,
+                        key,
+                        positions,
+                        num_queries=int(getattr(args, "num_proxy_queries", 16)),
+                        query_fraction=args.query_fraction,
+                        mode=str(getattr(args, "proxy_query_mode", "stratified")),
+                        seed=int(getattr(args, "proxy_query_seed", 0) or 0),
+                        chunk_size=(
+                            int(getattr(args, "proxy_chunk_size", 0) or 0) or None
+                        ),
+                    )[0]
+                else:
+                    proxy[layer] = key_norm_scores(key)[0]
         results.append(
             _SampleResult(
                 sample_id=f"synthetic-{sample_index}",
@@ -607,6 +867,7 @@ def _collect_synthetic_scores(
         "synthetic_query_heads": query_heads,
         "synthetic_kv_heads": kv_heads,
         "synthetic_head_dim": head_dim,
+        "proxy_method": proxy_method,
     }
     return results, [], metadata
 
@@ -876,7 +1137,7 @@ def _summarize(
         ]
         layer_correlation.update(
             {
-                "proxy": "key_norm",
+                "proxy": str(getattr(args, "proxy_method", "key_norm")),
                 "token_spearman_per_layer": token_spearman,
                 "token_spearman_mean": _nanmean(token_spearman),
                 "layer_A_spearman_per_sample": per_sample_layer_corr,
@@ -1247,6 +1508,36 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=1.0,
         help="Fraction of the last prefill queries used for token scores.",
+    )
+    parser.add_argument(
+        "--proxy-method",
+        default="key_norm",
+        choices=("key_norm", "sampled_query"),
+        help="Proxy token-score source when --mode is proxy/both.",
+    )
+    parser.add_argument(
+        "--num-proxy-queries",
+        type=int,
+        default=16,
+        help="Number of sampled query rows (--proxy-method sampled_query).",
+    )
+    parser.add_argument(
+        "--proxy-query-mode",
+        default="stratified",
+        choices=("stratified", "last", "random"),
+        help="Query sampling rule (--proxy-method sampled_query).",
+    )
+    parser.add_argument(
+        "--proxy-query-seed",
+        type=int,
+        default=0,
+        help="Local seed for --proxy-query-mode random.",
+    )
+    parser.add_argument(
+        "--proxy-chunk-size",
+        type=int,
+        default=0,
+        help="Key-axis chunk size for sampled_query (0 disables chunking).",
     )
     parser.add_argument(
         "--top-m",
