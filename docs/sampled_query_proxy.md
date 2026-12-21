@@ -1,7 +1,7 @@
 # 抽样 Query Attention Proxy：方案设计与实施计划
 
 > 对应路线图：`docs/kv_cache_sink_protection_roadmap.md` 的 M1（proxy 模式）与 `docs/m1_sink_calibration.md`。
-> 状态日期：2026-12-21。状态：**方案设计（未实现）**。
+> 状态日期：2026-12-21。状态：**P1–P3 代码已实现并通过 CPU 单测；P4 只读 hook 已加入 KIVI flash attention（默认关闭）；GPU 校准/PPL/回归实验待执行**。
 
 ---
 
@@ -179,14 +179,18 @@ def sampled_query_attention_scores(
 ) -> torch.Tensor:                                # [B, T] float32 scores
 ```
 
-校准 CLI 草案（在现有 `kivi_sink/bench/calibration.py` 参数基础上增加）：
+校准 CLI（已实现，在现有 `kivi_sink/bench/calibration.py` 参数基础上增加）：
 
 ```text
---mode proxy --proxy_method sampled_query
---num_proxy_queries 16 --query_fraction 0.25
+--mode proxy --proxy-method sampled_query
+--num-proxy-queries 16 --query-fraction 0.25
+--proxy-query-mode {stratified,last,random} --proxy-query-seed 0
+--proxy-chunk-size 0
 ```
 
-校准 JSON 中 proxy 字段复用现有 schema，并记录 `proxy_method`、`num_queries`、`query_fraction`、query 采样位置或采样规则摘要，便于复现。
+选择端到端 CLI（已实现）：`scripts/m2_oracle.py --selection sampled_query --proxy_num_queries 16 --query_fraction 0.25`（另支持 `--proxy_query_mode` / `--proxy_query_seed` / `--proxy_chunk_size`）。
+
+校准 JSON 中 proxy 字段复用现有 schema，并记录 `proxy_method`、`proxy_num_queries`、`proxy_query_mode`、`proxy_chunk_size`，便于复现。KIVI flash 路径的只读 hook 点为 `LlamaFlashAttention_KIVI.forward` 中 RoPE 之后、flash attention 之前：仅当调用方在 attention 实例上设置 `sampled_proxy_hook` 可调用对象时才触发，默认路径不做任何额外工作。
 
 ## 4. 实现阶段划分与计划
 
@@ -217,26 +221,54 @@ def sampled_query_attention_scores(
 | 精度不足以替代 attention | PPL 接近 key_norm 或 recall 仍低 | 增加 $s$ / 改窗口；调整 head 聚合或按 head 加权；与 activation outlier 等辅助信号组合；若仍不达标，回退为"仅用于长上下文诊断"并明确结论 |
 | 对默认推理路径的侵入 | 影响 KIVI cache 契约或基线复现 | proxy 计算默认关闭、只读；不改 9 元组与量化流程；P4 做逐位/容差回归 |
 
-## 6. 验证命令（草案）
+## 6. 验证命令
 
-CPU 单测：
+CPU 单测（已通过）：
 
 ```bash
-python -m pytest tests/test_sampled_query_proxy.py -q
+python -m unittest tests.test_sampled_query_proxy -v
+python -m unittest discover -s tests -v
+python -m kivi_sink.bench.calibration --synthetic --mode both \
+    --proxy-method sampled_query --num-proxy-queries 16 \
+    --query-fraction 0.25 --samples 2 --max-length 64 \
+    --output results/sink/calibration/synthetic_sampledq.json
 ```
 
 GPU 校准（proxy 有效性，独立校准进程；GPU 任务用 `nohup` 保持后台运行）：
 
 ```bash
-nohup python -m kivi_sink.bench.calibration \
-    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.bench.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
     --device 0 --mode both \
-    --proxy_method sampled_query --num_proxy_queries 16 \
-    --query_fraction 0.25 --max_length 512 --samples 8 \
+    --proxy-method sampled_query --num-proxy-queries 16 \
+    --query-fraction 0.25 --max-length 512 --samples 8 \
     --output results/sink/calibration/llama31_proxy_sampledq.json \
     > logs/proxy_sampledq_calibration.log 2>&1 &
 ```
 
-（具体参数名以 P2 实现后的 CLI 为准；`--mode both` / 同一样本对照用于报告 proxy 与 exact 的相关性。）
+GPU 选择端到端 PPL（同层计划，对照 attention 7.0635 / key_norm 7.1104）：
 
-选择端到端 PPL 与相关性/recall 报告复用现有校准与选择 runner，参数在 P2/P3 实现时同步到 README 与路线图文档。
+```bash
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 --selection sampled_query \
+    --proxy_num_queries 16 --query_fraction 0.25 \
+    --configs attention \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle_sampledq.json \
+    > logs/m2_oracle_sampledq.log 2>&1 &
+```
+
+## 7. 当前实现状态（2026-12-21）
+
+- `kivi_sink/sampled_query_proxy.py`：`sample_query_positions`、`sampled_query_attention_scores`、`apply_rope_qk` 已实现；
+- `tests/test_sampled_query_proxy.py`：17 项 CPU 单测通过（全量 proxy 与 exact 等价、分块等价、GQA、padding mask、RoPE 等）；
+- `kivi_sink/bench/calibration.py`：`--proxy-method sampled_query` 及采样参数、`SampledQueryCapture`（hook q/k_proj + position_embeddings/rotary_emb，支持 eager 与 SDPA）、合成模式均已接入；
+- `kivi_sink/prototype.py` / `kivi_sink/selection.py` / `scripts/m2_oracle.py`：`mode/--selection sampled_query` 已接入在线选择与 PPL runner（`proxy_num_queries` 等参数）；
+- `models/llama_kivi.py`：`LlamaFlashAttention_KIVI.forward` 增加默认关闭的只读 `sampled_proxy_hook` 调用点；
+- 待 GPU 执行：P2 校准相关性/recall、P3 PPL 与 $s$ 扫描、P4 4k 长上下文与默认路径回归。

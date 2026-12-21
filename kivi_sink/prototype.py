@@ -1,31 +1,7 @@
 # coding=utf-8
-"""Fake-quant KIVI attention prototype (M2).
+"""运行时链路的主干 (在线prefill).
+包括层forward的fake-quant替换、通过LayerOptions挂接逻辑双池和kernel
 
-This module replaces a layer's ``self_attn.forward`` with a plain-PyTorch
-attention that reproduces the KIVI cache schedule *numerically* without the
-CUDA kernels:
-
-- prefill attention reads the freshly projected full-precision K/V (as KIVI
-  does); the cache is then built with K quantised up to the last
-  ``residual_length`` boundary and V quantised up to the last
-  ``residual_length`` tokens;
-- decode attention reads a fake-quantised cache: K/V groups that KIVI would
-  have packed are replaced by ``fake_quantize_*`` values, while the recent FP
-  window and the selected protected tokens stay full precision;
-- protected tokens are selected **online at prefill** by
-  :mod:`kivi_sink.selection` (attention, key-norm proxy, oracle or random).
-
-Nothing here is imported by ``models/``.  The runner calls
-:func:`enable_fake_quant`, which monkeypatches each attention instance, so the
-real KIVI path and its ``use_flash`` assertion are untouched.
-
-The cache tuple is prototype-local (not the 9/11-tuple KIVI cache)::
-
-    (k_quant, k_full, v_quant, v_full, k_prot, v_prot,
-     protect_idx, protect_mask, kv_seq_len)
-
-``kv_seq_len`` stays last so ``LlamaModel_KIVI.forward`` can read
-``past_key_values[0][-1]`` unchanged.
 """
 
 from __future__ import annotations
@@ -47,6 +23,7 @@ from kivi_sink.dual_pool_cache import DualPoolCache
 from kivi_sink.fake_quant import fake_quantize_k, fake_quantize_v
 from kivi_sink.kernel_attention import fused_decode_attention
 from kivi_sink.profiling import profile_section
+from kivi_sink.sampled_query_proxy import sampled_query_attention_scores
 from kivi_sink.segmented_attention import segmented_attention
 from kivi_sink.selection import (
     residual_upper_bound,
@@ -101,6 +78,13 @@ class LayerOptions:
     # ("torch" chunked reference, or "triton" on GPU) instead of rebuilding
     # dense segments through DualPoolCache.segments().  Requires dual_pool.
     decode_kernel: Optional[str] = None
+    # Sampled-query attention proxy (selection mode "sampled_query"): average
+    # attention rows over a deterministic subset of queries instead of all
+    # queries.  Flash-compatible: needs post-RoPE Q/K, no [T, T] matrix.
+    proxy_num_queries: int = 16
+    proxy_query_mode: str = "stratified"
+    proxy_query_seed: int = 0
+    proxy_chunk_size: int = 0
 
     def validate(self) -> "LayerOptions":
         if not isinstance(self.dual_pool, bool):
@@ -146,6 +130,20 @@ class LayerOptions:
         if not (0.0 < self.query_fraction <= 1.0):
             raise ValueError(
                 f"query_fraction must be in (0, 1], got {self.query_fraction}"
+            )
+        if self.proxy_num_queries < 1:
+            raise ValueError(
+                "proxy_num_queries must be >= 1, got "
+                f"{self.proxy_num_queries}"
+            )
+        if self.proxy_query_mode not in ("stratified", "last", "random"):
+            raise ValueError(
+                "proxy_query_mode must be 'stratified', 'last' or 'random', "
+                f"got {self.proxy_query_mode!r}"
+            )
+        if self.proxy_chunk_size < 0:
+            raise ValueError(
+                f"proxy_chunk_size must be >= 0, got {self.proxy_chunk_size}"
             )
         return self
 
@@ -565,6 +563,9 @@ def _select_for_layer(
     attention_scores: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
+    query: Optional[torch.Tensor] = None,
+    position_ids: Optional[torch.Tensor] = None,
+    attention_mask: Optional[torch.Tensor] = None,
 ) -> TokenSelection:
     batch = key.shape[0]
     if options is None or options.budget == 0:
@@ -576,6 +577,38 @@ def _select_for_layer(
         scores = attention_scores
     elif options.mode == "key_norm":
         scores = key_norm_scores(key)
+    elif options.mode == "sampled_query":
+        if query is None:
+            raise ValueError(
+                "mode='sampled_query' requires the post-RoPE query tensor"
+            )
+        seq_len = int(key.shape[2])
+        if position_ids is not None:
+            positions = position_ids
+        else:
+            positions = (
+                torch.arange(seq_len, dtype=torch.long, device=key.device)
+                .unsqueeze(0)
+                .expand(batch, -1)
+            )
+        valid_mask = None
+        if (
+            attention_mask is not None
+            and attention_mask.dim() == 2
+            and attention_mask.shape == (batch, seq_len)
+        ):
+            valid_mask = attention_mask.to(torch.bool)
+        scores = sampled_query_attention_scores(
+            query,
+            key,
+            positions,
+            valid_mask=valid_mask,
+            num_queries=int(options.proxy_num_queries),
+            query_fraction=float(options.query_fraction),
+            mode=str(options.proxy_query_mode),
+            seed=int(options.proxy_query_seed) + int(options.seed),
+            chunk_size=int(options.proxy_chunk_size) or None,
+        )
     else:
         scores = torch.zeros(
             (batch, key.shape[2]), dtype=torch.float32, device=key.device
@@ -583,7 +616,7 @@ def _select_for_layer(
     if options.mode == "oracle":
         scores = oracle_token_scores(scores, _token_quant_errors(self, key, value))
     selection_mode = options.mode
-    if selection_mode == "key_norm":
+    if selection_mode in ("key_norm", "sampled_query"):
         selection_mode = "attention"
 
     # LongBench prompts can be shorter than the planned budget.  Protect what
@@ -726,7 +759,16 @@ def fake_quant_attention_forward(
             )
         # 在线选保护的token
         with profile_section(profiler, "score_update"):
-            selection = _select_for_layer(self, options, attention_scores, key, value)
+            selection = _select_for_layer(
+                self,
+                options,
+                attention_scores,
+                key,
+                value,
+                query=query,
+                position_ids=position_ids,
+                attention_mask=attention_mask,
+            )
             _record_stats(self, options, attention_scores, key, value)
         self.m2_last_selection = selection
         # 建立cache

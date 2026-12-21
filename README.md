@@ -289,6 +289,28 @@ python -m kivi_sink.bench.calibration \
     --output results/sink/calibration/llama31_proxy.json \
     --save-token-scores results/sink/calibration/llama31_proxy.npz
 
+# Sampled-query attention proxy (flash-compatible: uses post-RoPE Q/K only, no T x T matrix)
+# Exact vs sampled-query proxy correlation on a short diagnostic window
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.bench.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode both --proxy-method sampled_query \
+    --num-proxy-queries 16 --query-fraction 0.25 \
+    --max-length 512 --samples 8 \
+    --output results/sink/calibration/llama31_both_sampledq.json \
+    > logs/sampledq_calibration.log 2>&1 &
+
+# Long-context sampled-query proxy calibration (SDPA, no attention matrix)
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.bench.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode proxy --proxy-method sampled_query \
+    --num-proxy-queries 16 --query-fraction 0.25 \
+    --max-length 4096 --samples 16 \
+    --output results/sink/calibration/llama31_proxy_sampledq.json \
+    > logs/sampledq_proxy.log 2>&1 &
+
 # Prefix-aware pass: treat the first K tokens as always-protected, report the
 # prefix mass c_l and the residual A_l (top-M computed after excluding 0..K-1).
 # nohup keeps the GPU run alive after the ssh session ends.
@@ -320,6 +342,7 @@ python -m kivi_sink.bench.report \
     --json-out results/sink/calibration/llama31_both.report.json
 
 # Unit tests (CPU only)
+python -m unittest tests.test_sampled_query_proxy -v
 python -m unittest discover -s tests -v
 ```
 
@@ -363,6 +386,19 @@ nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
     --a_l_json results/sink/calibration/llama31_both_prefix2.json \
     --json_out results/sink/m2/llama31_oracle.json \
     > logs/m2_oracle.log 2>&1 &
+
+# GPU: PPL with sampled-query proxy token selection (nohup keeps it alive)
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 --selection sampled_query \
+    --proxy_num_queries 16 --query_fraction 0.25 \
+    --configs attention \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle_sampledq.json \
+    > logs/m2_oracle_sampledq.log 2>&1 &
 ```
 
 The baseline is un-protected KIVI-2bit; `all_prefill` is the protection ceiling. `--configs` only takes layer-allocation strategies — `oracle`, `key_norm`, `random`, `first` and `fixed_window` are **token-selection modes** passed via `--selection` (e.g. `--selection oracle` ranks by attention × per-token quantisation error; `--selection key_norm` is a **proxy-mode** diagnostic — it will be improved, its current numbers belong to the old proxy, and it is **never a control**; `--selection fixed_window` protects the same contiguous positions in every layer), so compare them by rerunning with a different `--selection`. LongBench wiring is M3; the FP16 reference still comes from `ppl_eval.py`. See the [M2 notes](docs/m2_fake_quant_protection.md) (Chinese) for the quantisation contract, budget semantics, and acceptance criteria.

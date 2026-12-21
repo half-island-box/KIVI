@@ -1,5 +1,5 @@
 # coding=utf-8
-"""Online prefill token selection (M2).
+"""prefill阶段的在线token选择(在线prefill).
 
 The offline plan decides *how many* slots each layer gets (``P_l``); this module
 decides *which* tokens fill them for the current sequence.  The leading
@@ -82,6 +82,7 @@ SELECTION_MODES = (
     "attention",
     "oracle",
     "key_norm",
+    "sampled_query",
     "random",
     "first",
     "fixed_window",
@@ -272,7 +273,7 @@ def select_tokens(
             eligible = torch.arange(
                 prefix_count, eligible_end, device=tensor.device, dtype=torch.long
             )
-            if mode in ("attention", "oracle", "key_norm"):
+            if mode in ("attention", "oracle", "key_norm", "sampled_query"):
                 row_scores = tensor[batch_index, prefix_count:eligible_end]
                 selected = top_m_indices(row_scores, remaining) # 拿到top-m的token索引
                 chosen = eligible[selected]

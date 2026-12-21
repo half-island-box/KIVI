@@ -200,6 +200,61 @@ class PrefillCacheTest(unittest.TestCase):
         self.assertTrue(torch.isfinite(output).all())
         self.assertEqual(tuple(cache[6].shape), (2, 4))
 
+    def test_sampled_query_matches_attention_when_all_queries_sampled(self):
+        torch.manual_seed(21)
+        attention = _StubAttention()
+        hidden = torch.randn(2, 16, attention.hidden_size)
+        position_ids = torch.arange(16).unsqueeze(0).expand(2, -1)
+        attention.m2_options = LayerOptions(
+            budget=4,
+            force_prefix=2,
+            mode="attention",
+            query_fraction=1.0,
+            residual_side="none",
+        )
+        with torch.no_grad():
+            _, _, cache_attention = fake_quant_attention_forward(
+                attention,
+                hidden,
+                position_ids=position_ids,
+                use_cache=True,
+            )
+        attention.m2_options = LayerOptions(
+            budget=4,
+            force_prefix=2,
+            mode="sampled_query",
+            query_fraction=1.0,
+            residual_side="none",
+            proxy_num_queries=16,
+        )
+        with torch.no_grad():
+            output, _, cache_proxy = fake_quant_attention_forward(
+                attention,
+                hidden,
+                position_ids=position_ids,
+                use_cache=True,
+            )
+        self.assertTrue(torch.isfinite(output).all())
+        self.assertEqual(
+            cache_proxy[6].tolist(), cache_attention[6].tolist()
+        )
+
+    def test_sampled_query_subset_runs(self):
+        attention = _StubAttention()
+        attention.m2_options = LayerOptions(
+            budget=4,
+            force_prefix=2,
+            mode="sampled_query",
+            query_fraction=0.25,
+            residual_side="none",
+            proxy_num_queries=4,
+        )
+        output, cache = _run_prefill(attention, seq_len=16, batch=2)
+        self.assertTrue(torch.isfinite(output).all())
+        self.assertEqual(tuple(cache[6].shape), (2, 4))
+        for row in cache[6]:
+            self.assertEqual(len(set(row.tolist())), 4)
+
 
 class DecodeCacheTest(unittest.TestCase):
     def setUp(self):

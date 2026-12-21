@@ -312,6 +312,14 @@ class LlamaFlashAttention_KIVI(LlamaAttention_KIVI):
             kv_seq_len += past_key_value[-1]
         cos, sin = self.rotary_emb(value_states, position_ids)
         query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin, position_ids)
+        # Optional read-only sampled-query proxy hook (M1 proxy mode). Disabled
+        # unless the caller attaches `sampled_proxy_hook`; receives post-RoPE
+        # Q/K before flash attention / any KV-cache update.
+        proxy_hook = getattr(self, "sampled_proxy_hook", None)
+        if proxy_hook is not None:
+            proxy_hook(
+                self, query_states, key_states, position_ids, attention_mask, q_len
+            )
         # assert self.num_key_value_groups == 1
         # [bsz, nh, t, hd]
         if past_key_value is not None:

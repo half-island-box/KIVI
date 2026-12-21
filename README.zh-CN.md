@@ -215,6 +215,43 @@ python scripts/m0_baseline.py run --name llama2_kivi2_longbench --repeat 3 -- \
 
 原始记录写入 `results/m0_baselines/`（已被 git 忽略）。整理后的状态、固定 KIVI 配置、L1 选型记录与 GPU TODO 清单见 [M0 Llama 基线记录](docs/m0_llama_baseline.md)。
 
+### M1 proxy：抽样 query attention（flash-compatible）
+
+`kivi_sink/sampled_query_proxy.py` 在 RoPE 后的 Q/K 上对少量抽样 query 精确计算注意力行，不物化 $T\times T$ 矩阵；设计见 [docs/sampled_query_proxy.md](docs/sampled_query_proxy.md)。默认 key-norm 仍可复现，新 proxy 默认关闭。
+
+```bash
+# CPU：单测 + 合成校准
+python -m unittest tests.test_sampled_query_proxy -v
+python -m kivi_sink.bench.calibration --synthetic --mode both \
+    --proxy-method sampled_query --num-proxy-queries 16 \
+    --query-fraction 0.25 --samples 2 --max-length 64 \
+    --output results/sink/calibration/synthetic_sampledq.json
+
+# GPU：exact vs sampled_query 相关性（nohup 保持后台运行）
+mkdir -p logs
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python -m kivi_sink.bench.calibration \
+    --model LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --mode both --proxy-method sampled_query \
+    --num-proxy-queries 16 --query-fraction 0.25 \
+    --max-length 512 --samples 8 \
+    --output results/sink/calibration/llama31_both_sampledq.json \
+    > logs/sampledq_calibration.log 2>&1 &
+
+# GPU：sampled_query 选择端到端 PPL（nohup 保持后台运行）
+nohup env CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    python scripts/m2_oracle.py \
+    --model_name_or_path LLM-Research/Meta-Llama-3.1-8B-Instruct \
+    --device 0 --k_bits 2 --v_bits 2 \
+    --prefill_length 512 --decode_length 2048 --windows 8 \
+    --total_budget 320 --force_prefix 0 --selection sampled_query \
+    --proxy_num_queries 16 --query_fraction 0.25 \
+    --configs attention \
+    --a_l_json results/sink/calibration/llama31_both_prefix2.json \
+    --json_out results/sink/m2/llama31_oracle_sampledq.json \
+    > logs/m2_oracle_sampledq.log 2>&1 &
+```
+
 ### M5 logical dual-pool cache（原型）
 
 M5 默认关闭（`LayerOptions.dual_pool=False`，或 runner 的 `--dual_pool`）。开启后 cache 拆成三段：散落 FP 保护池、uint8 codes + scale/min 的量化池、最近 `residual_length` 个 FP token 的 recent window；decode 读取改用 FP/quant 两段 + online softmax 合并。`models/`、`quant/`、CUDA kernel 与 9 元组契约均未修改，仍属逻辑原型，不声称真实显存/延迟收益。

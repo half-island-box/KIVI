@@ -59,7 +59,14 @@ CONFIG_NAMES = (
     "combined",
     "all_prefill",
 )
-SELECTION_MODES = ("attention", "oracle", "key_norm", "random", "first")
+SELECTION_MODES = (
+    "attention",
+    "oracle",
+    "key_norm",
+    "sampled_query",
+    "random",
+    "first",
+)
 PLAN_CONFIGS = tuple(name for name in CONFIG_NAMES if name not in ("baseline", "all_prefill"))
 
 
@@ -110,8 +117,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--query_fraction", type=float, default=0.25,
                         help="fraction of the last prefill queries used for token scores")
     parser.add_argument("--selection", choices=(
-        "attention", "oracle", "key_norm", "random", "first", "fixed_window"
+        "attention", "oracle", "key_norm", "sampled_query", "random", "first",
+        "fixed_window"
     ), default="attention")
+    parser.add_argument("--proxy_num_queries", type=int, default=16,
+                        help="sampled_query proxy: number of sampled query rows")
+    parser.add_argument("--proxy_query_mode", default="stratified",
+                        choices=("stratified", "last", "random"),
+                        help="sampled_query proxy: query sampling rule")
+    parser.add_argument("--proxy_query_seed", type=int, default=0)
+    parser.add_argument("--proxy_chunk_size", type=int, default=0,
+                        help="sampled_query proxy: key-axis chunk size (0 off)")
     parser.add_argument("--selection_offset", type=int, default=2,
                         help="absolute start position for --selection fixed_window")
     parser.add_argument("--residual_side", choices=("v", "k", "none"),
@@ -377,6 +393,16 @@ def _options_for(plan, args, num_layers):
                 seed=args.seed + layer,
                 offset=args.selection_offset,
                 residual_side=getattr(args, "residual_side", "v"),
+                proxy_num_queries=int(getattr(args, "proxy_num_queries", 16)),
+                proxy_query_mode=str(
+                    getattr(args, "proxy_query_mode", "stratified")
+                ),
+                proxy_query_seed=int(
+                    getattr(args, "proxy_query_seed", 0)
+                ),
+                proxy_chunk_size=int(
+                    getattr(args, "proxy_chunk_size", 0)
+                ),
             )
         )
         if options[-1].budget > args.prefill_length:
