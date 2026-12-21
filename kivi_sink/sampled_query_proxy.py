@@ -315,12 +315,20 @@ def sampled_query_attention_scores(
             f"{query.shape[-2]} and {key.shape[-2]}"
         )
     batch, num_heads, seq_len, _ = query.shape
+    if query_positions.dim() == 1:
+        query_positions = query_positions.unsqueeze(0)
+    if query_positions.shape == (1, seq_len) and batch > 1:
+        query_positions = query_positions.expand(batch, seq_len)
     if query_positions.shape != (batch, seq_len):
         raise ValueError(
             f"query_positions must be [{batch}, {seq_len}], got "
             f"{tuple(query_positions.shape)}"
         )
     if valid_mask is not None:
+        if valid_mask.dim() == 1:
+            valid_mask = valid_mask.unsqueeze(0)
+        if valid_mask.shape == (1, seq_len) and batch > 1:
+            valid_mask = valid_mask.expand(batch, seq_len)
         if valid_mask.shape != (batch, seq_len):
             raise ValueError(
                 f"valid_mask must be [{batch}, {seq_len}], got "

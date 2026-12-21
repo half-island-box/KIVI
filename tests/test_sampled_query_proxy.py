@@ -163,6 +163,31 @@ class SampledQueryScoresTest(unittest.TestCase):
         self.assertTrue((first >= 0).all())
         self.assertTrue(torch.isfinite(first).all())
 
+    def test_broadcasts_batch_one_positions_and_mask(self):
+        torch.manual_seed(7)
+        query = torch.randn(4, 4, 10, 8)
+        key = torch.randn(4, 2, 10, 8)
+        positions = torch.arange(10).unsqueeze(0)  # [1, T] like HF position_ids
+        mask = torch.ones(1, 10, dtype=torch.bool)
+        scores = sampled_query_attention_scores(
+            query,
+            key,
+            positions,
+            valid_mask=mask,
+            num_queries=4,
+            query_fraction=0.5,
+        )
+        expected = sampled_query_attention_scores(
+            query,
+            key,
+            positions.expand(4, -1),
+            valid_mask=mask.expand(4, -1),
+            num_queries=4,
+            query_fraction=0.5,
+        )
+        self.assertEqual(tuple(scores.shape), (4, 10))
+        self.assertTrue(torch.allclose(scores, expected, atol=1e-6))
+
     def test_invalid_inputs(self):
         query = torch.zeros(1, 2, 4, 8)
         key = torch.zeros(1, 2, 4, 8)

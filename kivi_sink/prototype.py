@@ -595,7 +595,10 @@ def _select_for_layer(
         if (
             attention_mask is not None
             and attention_mask.dim() == 2
-            and attention_mask.shape == (batch, seq_len)
+            and attention_mask.shape in (
+                (batch, seq_len),
+                (1, seq_len),
+            )
         ):
             valid_mask = attention_mask.to(torch.bool)
         scores = sampled_query_attention_scores(
